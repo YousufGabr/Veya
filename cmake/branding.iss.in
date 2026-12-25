@@ -1,0 +1,5 @@
+#define AppName "@WB_APP_NAME@"
+#define AppId "@WB_APP_ID@"
+#define AppVersion "@WB_APP_VERSION@"
+#define FileExtension "@WB_FILE_EXTENSION@"
+#define AppIcon "@WB_ICON@"

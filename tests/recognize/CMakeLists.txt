@@ -1,0 +1,6 @@
+add_library(recognize_drawings STATIC Drawings.h Drawings.cpp)
+target_link_libraries(recognize_drawings PUBLIC wb_core wb_recognize wb_testkit)
+wb_options(recognize_drawings)
+foreach(t hold shapes adjust scribble)
+  wb_add_test(recognize_test_${t} SOURCES test_${t}.cpp LIBS recognize_drawings LABELS recognize)
+endforeach()

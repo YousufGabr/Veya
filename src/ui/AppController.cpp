@@ -1,0 +1,265 @@
+#include "AppController.h"
+#include "Branding.h"
+#include "ExportController.h"
+#include "KeyMap.h"
+#include <QScreen>
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QFontDatabase>
+#include <QGuiApplication>
+#include <QStandardPaths>
+#include <qt_windows.h>
+
+namespace wb {
+AppController::AppController(Services& s, WindowEvents& e, BoardController& b)
+    : m_services(s), m_events(e), m_board(b), m_boards(*s.library) {
+    readMotion();
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState st) { if (st == Qt::ApplicationActive) readMotion(); });
+    const auto show = [this](const QString& text) { say(text); };
+    connect(s.router, &IPointerRouter::message, this, show);
+    connect(s.router, &IPointerRouter::penButtonSeen, &e, &WindowEvents::penButton);
+    connect(s.import, &IContentImport::failed, this, show);
+    connect(s.library, &IBoardLibrary::failed, this, show);
+    connect(s.library, &IBoardLibrary::changed, this, &AppController::folderChanged);
+    connect(s.library, &IBoardLibrary::folderProgress, this, [this](int done, int total) {
+        m_folderProgress = done < total ? double(done) / total : -1;
+        emit folderChanged();
+    });
+}
+AppController::~AppController() = default;
+
+QString AppController::name() const { return QStringLiteral(WB_APP_NAME); }
+QString AppController::version() const { return QStringLiteral(WB_APP_VERSION); }
+QString AppController::extension() const { return QStringLiteral(WB_FILE_EXTENSION); }
+QString AppController::folder() const { return QDir::toNativeSeparators(m_services.library->folder()); }
+
+void AppController::readMotion() {
+    BOOL on = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0);
+    if (m_reducedMotion == !on) return;
+    m_reducedMotion = !on;
+    emit reducedMotionChanged();
+}
+void AppController::attachWindow(QQuickWindow* w) {
+    m_events.attach(w);
+    m_window = w;
+    if (w) {
+        m_windowTimer.setSingleShot(true);
+        m_windowTimer.setInterval(300);        // after the state has settled as well
+        connect(&m_windowTimer, &QTimer::timeout, this, &AppController::windowMoved, Qt::UniqueConnection);
+        for (auto signal : {&QWindow::xChanged, &QWindow::yChanged, &QWindow::widthChanged, &QWindow::heightChanged})
+            connect(w, signal, &m_windowTimer, qOverload<>(&QTimer::start));
+        connect(w, &QWindow::visibilityChanged, &m_windowTimer, qOverload<>(&QTimer::start));
+        connect(qApp, &QCoreApplication::aboutToQuit, this, &AppController::saveWindowPlace, Qt::UniqueConnection);
+        if (m_maximized && w->isVisible()) w->showMaximized();
+    }
+    if (!m_early.isEmpty()) QTimer::singleShot(0, this, [this] { say(std::exchange(m_early, {})); });
+}
+
+// Saved as "x y width height" and "maximized". Without a saved place, or if its screen is gone: in the middle.
+QRect AppController::windowPlace() {
+    const QStringList p = m_services.settings->windowPlace().split(u' ');
+    const QRect saved(p.value(0).toInt(), p.value(1).toInt(), p.value(2).toInt(), p.value(3).toInt());
+    m_maximized = p.size() > 4;
+    for (const QScreen* s : QGuiApplication::screens()) {
+        const QRect a = s->availableGeometry(), seen = a & saved;
+        if (seen.width() >= 200 && seen.height() >= 200 && saved.width() <= a.width() + 40 && saved.height() <= a.height() + 40 && saved.top() >= a.top()) return m_place = saved;
+    }
+    const QRect a = QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->availableGeometry() : QRect(0, 0, 1280, 820);
+    QRect r(0, 0, std::min(1280, a.width() * 9 / 10), std::min(820, a.height() * 88 / 100));
+    r.moveCenter(a.center());
+    return m_place = r;
+}
+void AppController::windowMoved() {
+    if (!m_window) return;
+    if (m_window->visibility() == QWindow::Windowed) { m_place = m_window->geometry(); m_maximized = false; }
+    else if (m_window->visibility() == QWindow::Maximized) m_maximized = true;
+}
+void AppController::saveWindowPlace() {
+    if (m_windowTimer.isActive()) windowMoved();
+    if (!m_window || !m_place.isValid()) return;
+    m_services.settings->setWindowPlace(QStringLiteral("%1 %2 %3 %4%5").arg(m_place.x()).arg(m_place.y()).arg(m_place.width()).arg(m_place.height())
+                                            .arg(m_maximized ? QStringLiteral(" maximized") : QString()));
+}
+
+void AppController::setScreen(const QString& s) {
+    if (s == m_screen) return;
+    m_screen = s;
+    m_boards.setActive(s == u"home");
+    emit screenChanged();
+}
+void AppController::setLoading(bool l) {
+    if (l == m_loading) return;
+    m_loading = l;
+    emit loadingChanged();
+}
+
+// ---- opening
+
+void AppController::createBoard(int preset) {
+    if (m_loading || m_board.isOpen()) return;
+    const auto all = m_services.settings->presets();
+    Preset p = all.value(preset, all.value(0));
+    if (preset < 0) for (const auto& q : all) if (q.id == m_services.settings->defaultPreset()) p = q;
+    const auto r = m_services.library->create(tr("Untitled board"), p);
+    if (!r) { emit problem(QStringLiteral("failed"), r.error, {}, {}); return; }
+    openBoard(r.value->toString());
+}
+
+void AppController::openBoard(const QString& id) {
+    if (m_loading || m_board.isOpen()) return;
+    m_pending = QUuid::fromString(id);
+    setLoading(true);
+    setScreen(QStringLiteral("board"));    // its canvas calls attachCanvas
+}
+
+void AppController::openFile(const QString& path) {
+    if (m_loading || m_board.isOpen()) return;
+    const auto r = m_services.library->openFile(path);
+    if (r) openBoard(r.value->toString());
+    else emit problem(QStringLiteral("failed"), r.error, {}, {});
+}
+
+void AppController::attachCanvas(QQuickItem* canvas) {
+    m_board.setCanvas(canvas);
+    if (!canvas || !m_loading) return;
+    // Opening blocks this thread. One frame first, so that the loading display can appear meanwhile;
+    // its animation runs on the render thread.
+    auto* wait = new QObject(this);
+    const auto go = [this, wait] { wait->deleteLater(); disconnect(wait); openPending(); };
+    auto* t = new QTimer(wait);
+    t->setSingleShot(true);
+    connect(t, &QTimer::timeout, wait, go);
+    t->start(100);
+    if (QQuickWindow* w = canvas->window()) connect(w, &QQuickWindow::frameSwapped, wait, go, Qt::QueuedConnection);
+}
+
+void AppController::openPending() {
+    if (!m_loading) return;
+    if (!m_board.canvas()) { setLoading(false); setScreen(QStringLiteral("home")); return; }
+    const QString id = m_pending.toString(QUuid::WithoutBraces);
+    OpenResult r = m_services.library->open(m_pending);
+    if (!r.session) {
+        setLoading(false);
+        setScreen(QStringLiteral("home"));
+        QString backup, kind = QStringLiteral("failed"), text = r.error;
+        if (r.problem == OpenProblem::Damaged) {
+            kind = QStringLiteral("damaged");
+            if (const auto t = m_services.library->newestBackup(m_pending)) backup = BoardsModel::dateText(*t);
+        } else if (r.problem == OpenProblem::InUse) {
+            kind = QStringLiteral("inUse");
+        }
+        emit problem(kind, text, id, backup);
+        return;
+    }
+    m_board.begin(r.session);
+    setLoading(false);
+    if (!r.error.isEmpty()) say(r.error);  // e.g. single damaged objects, or a board from a newer version
+    else if (m_board.readOnly()) say(tr("This board can be viewed, but not changed."));
+}
+
+void AppController::restoreBackup(const QString& id) {
+    const auto r = m_services.library->restoreBackup(QUuid::fromString(id));
+    if (r) openBoard(r.value->toString());
+    else emit problem(QStringLiteral("failed"), r.error, {}, {});
+}
+
+// ---- leaving
+
+void AppController::showSettings() { if (!m_board.isOpen() && !m_loading) setScreen(QStringLiteral("settings")); }
+
+void AppController::showHome() {
+    if (m_loading || m_leaving) return;
+    if (!m_board.isOpen()) { setScreen(QStringLiteral("home")); return; }
+    emit m_events.closePopups();
+    if (!m_board.finishAndFlush()) {
+        m_closingWindow = false;
+        emit problem(QStringLiteral("notSaved"), m_board.saveError(), {}, {});
+        return;
+    }
+    m_leaving = true;
+    m_board.takeThumbnail([this] { finishLeaving(); });
+}
+void AppController::finishLeaving() {
+    m_leaving = false;
+    m_board.end();
+    setScreen(QStringLiteral("home"));
+}
+void AppController::leaveAnyway() {
+    m_board.end();
+    setScreen(QStringLiteral("home"));
+    if (!m_closingWindow) return;
+    m_force = true;
+    emit closeWindow();
+}
+bool AppController::mayClose() {
+    if (m_force || !m_board.isOpen()) return true;
+    m_closingWindow = true;
+    if (!m_board.finishAndFlush()) {
+        emit problem(QStringLiteral("notSaved"), m_board.saveError(), {}, {});
+        return false;
+    }
+    QEventLoop loop;                       // everything is saved; the picture takes at most half a second
+    bool done = false;
+    m_board.takeThumbnail([&] { done = true; loop.quit(); });
+    if (!done) loop.exec(QEventLoop::ExcludeUserInputEvents);
+    m_board.end();
+    return true;
+}
+
+// ---- library
+
+void AppController::renameBoard(const QString& id, const QString& title) {
+    if (!title.trimmed().isEmpty()) m_services.library->rename(QUuid::fromString(id), title.trimmed());
+}
+void AppController::removeBoard(const QString& id) {
+    const QUuid u = QUuid::fromString(id);
+    const int i = m_boards.indexOf(id);
+    const QString title = i < 0 ? QString() : m_boards.data(m_boards.index(i), BoardsModel::Title).toString();
+    m_services.library->remove(u);
+    say(tr("“%1” was deleted").arg(title), tr("Undo"), [this, u] { m_services.library->undoRemove(u); });
+}
+void AppController::setFolder(const QUrl& u, bool move) {
+    if (u.isLocalFile()) m_services.library->setFolder(u.toLocalFile(), move);
+    emit folderChanged();
+}
+QUrl AppController::suggestedCopy() const {
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    return QUrl::fromLocalFile(QDir(dir).filePath(safeFileName(m_board.title()) + QStringLiteral("." WB_FILE_EXTENSION)));
+}
+void AppController::saveCopy(const QUrl& u) {
+    if (!m_board.session() || !u.isLocalFile()) return;
+    QString path = u.toLocalFile();
+    if (!path.endsWith(QStringLiteral("." WB_FILE_EXTENSION), Qt::CaseInsensitive)) path += QStringLiteral("." WB_FILE_EXTENSION);
+    say(m_board.session()->saveCopyTo(path) ? tr("A copy was saved: %1").arg(QDir::toNativeSeparators(path))
+                                            : tr("The copy could not be saved there."));
+}
+
+// ---- small things
+
+void AppController::say(const QString& text, const QString& action, std::function<void()> run) {
+    if (!m_events.window()) { m_early = text; return; }
+    m_action = std::move(run);
+    emit message(text, action);
+}
+void AppController::messageAction() { if (const auto f = std::exchange(m_action, nullptr)) f(); }
+bool AppController::exists(const QString& url) { return QFile::exists(u':' + QUrl(url).path()); }
+static QString readText(const QString& path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+QString AppController::licence() { return readText(QStringLiteral(":/wb/ui/LICENSE")); }
+QString AppController::notices() {
+    QStringList out;
+    const QDir d(QStringLiteral(":/wb/ui/notices"));
+    for (const QString& f : d.entryList({QStringLiteral("*.txt")}, QDir::Files, QDir::Name)) out << readText(d.filePath(f)).trimmed();
+    return out.join(QStringLiteral("\n\n————————————————————\n\n"));
+}
+QStringList AppController::fontFamilies() {
+    QStringList v = QFontDatabase::families();
+    v.removeIf([](const QString& f) { return f.startsWith(u'@') || QFontDatabase::isPrivateFamily(f) || !QFontDatabase::isSmoothlyScalable(f); });
+    return v;
+}
+QString AppController::shortcut(const QString& id) { return shortcutText(id); }
+}  // namespace wb

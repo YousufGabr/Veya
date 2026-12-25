@@ -1,0 +1,271 @@
+Parts contained in Qt 6.12.1 (https://www.qt.io)
+Made by tools/qt_notice.py from the parts lists that come with Qt.
+
+PCRE2  (BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception)
+    Copyright (c) 1997-2007 University of Cambridge
+    Copyright (c) 2007-2024 Philip Hazel
+    Copyright (c) 2010-2024 Zoltan Herczeg
+
+PCRE2 stackless JIT  (BSD-2-Clause)
+    Copyright Zoltan Herczeg
+
+zlib  (Zlib)
+    (C) 1995-2026 Jean-loup Gailly and Mark Adler
+
+libpng  (Libpng AND libpng-2.0)
+    Copyright (c) 1995-2026 The PNG Reference Library Authors
+    Copyright (c) 2000-2026 Cosmin Truta
+    Copyright (c) 1998-2018 Glenn Randers-Pehrson
+    Copyright (c) 1996-1997 Andreas Dilger
+    Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+    Copyright (c) 2000-2017 Simon-Pierre Cadieux
+    Copyright (c) 2000-2017 Eric S. Raymond
+    Copyright (c) 2000-2017 Mans Rullgard
+    Copyright (c) 2000-2017 Gilles Vollant
+    Copyright (c) 2000-2017 James Yu
+    Copyright (c) 2000-2017 Mandar Sahastrabuddhe
+    Copyright (c) 1998-2000 Tom Lane
+    Copyright (c) 1998-2000 Willem van Schaik
+    Copyright (c) 1996-1997 John Bowler
+    Copyright (c) 1996-1997 Kevin Bracey
+    Copyright (c) 1996-1997 Sam Bushell
+    Copyright (c) 1996-1997 Magnus Holmgren
+    Copyright (c) 1996-1997 Greg Roelofs
+    Copyright (c) 1996-1997 Tom Tanner
+    Copyright (c) 1995-1996 Dave Martindale
+    Copyright (c) 1995-1996 Paul Schmidt
+    Copyright (c) 1995-1996 Tim Wegner
+
+libjpeg-turbo  (IJG AND BSD-3-Clause)
+    Copyright (C) 2009-2026 D. R. Commander
+    Copyright (C) 1991-1998 Thomas G. Lane
+    Copyright (C) 2009 Pierre Ossman for Cendio AB
+    Copyright (C) 1999-2006 MIYASAKA Masaru
+    Copyright (C) 1999 Ken Murchison
+    Copyright (C) 2015-2016, 2018, 2022 Matthieu Darbois
+    Copyright (C) 2018 Matthias Räncker
+    Copyright (C) 2019-2020 Arm Limited
+    Copyright (C) 2022 Felix Hanau
+    Copyright (C) 1997-1998 Thomas G. Lane, Todd Newman
+    Copyright (C) 2021 Alex Richardson
+    Copyright (C) 2015, 2020 Google, Inc.
+    Copyright (C) 2013 Linaro Limited
+    Copyright (C) 2014 Olle Liljenzin
+    Copyright (C) 1991-2020 Thomas G. Lane, Guido Vollbeding
+
+FreeType  (FTL OR GPL-2.0-only)
+    Copyright (c) 2007-2014 Adobe Systems Incorporated
+    Copyright (c) 2004-2026 Albert Chin-A-Young
+    Copyright (c) 2018-2026 Armin Hasitzka, David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2000 Computing Research Labs, New Mexico State University
+    Copyright (c) 1996-2026 David Turner, Robert Wilhelm, Dominik Röttsches, and Werner Lemberg
+    Copyright (c) 2004-2026 David Turner, Robert Wilhelm, Werner Lemberg and George Williams
+    Copyright (c) 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, and Moazin Khatti
+    Copyright (c) 2008-2026 David Turner, Robert Wilhelm, Werner Lemberg, and suzuki toshiya
+    Copyright (c) 2003-2026 David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2005-2026 David Turner
+    Copyright (c) 2007-2026 Derek Clegg and Michael Toftdal
+    Copyright (c) 2007 Dmitry Timoshkov for Codeweavers
+    Copyright (c) 2001-2015 Francesco Zappa Nardelli
+    Copyright (c) 2005, 2007, 2008, 2013 George Williams
+    Copyright (c) 2013-2026 Google, Inc. Google Author(s) Behdad Esfahbod and Stuart Gill
+    Copyright (c) 2013-2022 Google, Inc.
+    Copyright (c) 2003 Huw D M Davies for Codeweavers
+    Copyright (c) 2010-2026 Joel Klinghed
+    Copyright (c) 1996-2026 Just van Rossum, David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2003-2026 Masatake YAMATO and Redhat K.K.
+    Copyright (c) 2004-2026 Masatake YAMATO, Redhat K.K, David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2019-2026 Nikhil Ramakrishnan, David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2009-2026 Oran Agra and Mickey Gabel
+    Copyright (c) 2007-2026 Rahul Bhalerao <rahul.bhalerao@redhat.com>
+    Copyright (c) 2002-2026 Roberto Alameda
+    Copyright (c) 2015-2026 Werner Lemberg
+    Copyright (c) 2004-2026 suzuki toshiya, Masatake YAMATO, Red Hat K.K., David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2019 nyorain
+    Copyright (c) 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, George Williams, and Dominik Röttsches
+    Copyright (C) 2009, 2023  Red Hat, Inc.
+
+FreeType, BDF support  (MIT)
+    Copyright (c) 2000 Computing Research Labs, New Mexico State University
+    Copyright (c) 2001-2014 Francesco Zappa Nardelli
+
+FreeType, PCF support  (MIT AND MIT-open-group)
+    Copyright (c) 2001, 2012 David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2000-2014 Francesco Zappa Nardelli
+    Copyright (c) 1990, 1994, 1998 The Open Group
+
+HarfBuzz  (MIT)
+    Copyright © 2010-2022  Google, Inc.
+    Copyright © 2015-2020  Ebrahim Byagowi
+    Copyright © 2019,2020  Facebook, Inc.
+    Copyright © 2012,2015  Mozilla Foundation
+    Copyright © 2011  Codethink Limited
+    Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)
+    Copyright © 2009  Keith Stribley
+    Copyright © 2011  Martin Hosken and SIL International
+    Copyright © 2007  Chris Wilson
+    Copyright © 2005,2006,2020,2021,2022,2023  Behdad Esfahbod
+    Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023  Red Hat, Inc.
+    Copyright © 1998-2005  David Turner and Werner Lemberg
+    Copyright © 2016  Igalia S.L.
+    Copyright © 2022  Matthias Clasen
+    Copyright © 2018,2021  Khaled Hosny
+    Copyright © 2018,2019,2020  Adobe, Inc
+    Copyright © 2013-2015  Alexei Podtelezhnikov
+
+Unicode character database  (Unicode-3.0)
+    Copyright (C) 1991-2025 Unicode, Inc.
+
+Unicode CLDR  (Unicode-3.0)
+    Copyright (C) 2004-2025 Unicode, Inc.
+
+BLAKE2  (CC0-1.0 OR Apache-2.0)
+    Copyright 2012, Samuel Neves <sneves@dei.uc.pt>
+
+SHA-1  (SHA1-Public-Domain)
+    Copyright (C) Dominik Reichl <dominik.reichl@t-online.de>
+    Copyright (C) 2016 The Qt Company Ltd
+
+SHA-3, byte order  (BSD-2-Clause)
+    Copyright (c) 1998-2013, Brian Gladman, Worcester, UK. All rights reserved.
+
+SHA-384 and SHA-512  (BSD-3-Clause)
+    Copyright (c) 2011 IETF Trust and the persons identified as authors of the code.
+
+TinyCBOR  (MIT)
+    Copyright (C) 2015-2026 Intel Corporation
+
+double-conversion  (BSD-3-Clause)
+    Copyright 2006-2012, the V8 project authors
+
+Easing equations  (BSD-3-Clause)
+    Copyright (c) 2001 Robert Penner
+
+MIME types from Apache Tika  (Apache-2.0)
+    Copyright 2026 The Apache Software Foundation
+
+Public suffix list  (MPL-2.0)
+    The list was originally provided by Jo Hermans <jo.hermans@gmail.com>.
+    It is now maintained on github (https://github.com/publicsuffix/list).
+
+Chromium, reading of the public suffix list  (BSD-3-Clause)
+    Copyright 2014-2016 The Chromium Authors. All rights reserved.
+
+Mipmaps for Direct3D 12  (MIT)
+    Copyright (c) 2015 Microsoft
+
+FreeType, anti-aliasing  (FTL OR GPL-2.0-only)
+    Copyright 2000-2016 by David Turner, Robert Wilhelm, and Werner Lemberg.
+
+Smooth scaling  (BSD-2-Clause AND Imlib2)
+    Copyright (C) 2004, 2005 Daniel M. Duley.
+    (C) Carsten Haitzler and various contributors.
+    (C) Willem Monsuwe <willem@stack.nl>
+
+Adobe glyph list  (BSD-3-Clause)
+    Copyright 2002, 2003, 2005, 2006, 2008, 2010, 2015 Adobe Systems
+
+Elliptic arcs  (HPND-sell-variant)
+    Copyright 2002 USC/Information Sciences Institute
+
+Vulkan Memory Allocator  (MIT)
+    Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved.
+
+D3D12 Memory Allocator  (MIT)
+    Copyright (c) 2019-2026 Advanced Micro Devices, Inc. All rights reserved.
+
+Emoji segmenter  (Apache-2.0)
+    Copyright 2019 Google LLC
+
+WebGradients  (MIT)
+    Copyright (c) 2017 itmeo
+
+sRGB color profile  (ICC-License)
+    Copyright International Color Consortium, 2015
+
+MD4C  (MIT)
+    Copyright © 2016-2026 Martin Mitáš
+
+WinTab headers  (Lcs-Telegraphics)
+    Copyright 1991-1998 by LCS/Telegraphics.
+
+JavaScript macro assembler  (BSD-2-Clause)
+    Copyright (C) 2003-2018 Apple Inc. All rights reserved.
+    Copyright (C) 2007 Justin Haygood (jhaygood@reaktix.com)
+    Copyright (C) 2007-2009 Torch Mobile, Inc. All rights reserved. (http://www.torchmobile.com/)
+    Copyright (C) 2009, 2010 University of Szeged
+    Copyright (C) 2009-2011 STMicroelectronics. All rights reserved.
+    Copyright (C) 2010 MIPS Technologies, Inc. All rights reserved.
+    Copyright (C) 2010 Peter Varga (pvarga@inf.u-szeged.hu), University of Szeged
+    Copyright (C) 2010 MIPS Technologies, Inc. All rights reserved.
+    Copyright (C) 2010, 2011 Research In Motion Limited. All rights reserved.
+    Copyright (C) 2011 Google Inc. All rights reserved.
+    Copyright (C) 2013 Samsung Electronics. All rights reserved.
+    Copyright (C) 2015 Cisco Systems, Inc. All rights reserved.
+    Copyright (c) 2002-2009 Vivek Thampi
+
+Yoga  (MIT)
+    Copyright (c) Facebook, Inc. and its affiliates.
+    Copyright (c) Meta Platforms, Inc. and affiliates.
+
+libwebp  (BSD-3-Clause)
+    Copyright (c) 2010, Google Inc. All rights reserved.
+
+----------------------------------------------------------------------
+BSD-3-Clause
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+  disclaimer in the documentation and/or other materials provided with the distribution.
+* Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products
+  derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING,
+BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+----------------------------------------------------------------------
+BSD-2-Clause
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+  disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING,
+BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+----------------------------------------------------------------------
+MIT
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files
+(the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------
+Other licences
+
+The names above are the identifiers of https://spdx.org/licenses, where the full texts are. In particular:
+FreeType: portions of this software are copyright The FreeType Project (https://freetype.org). All rights reserved.
+libjpeg-turbo: this software is based in part on the work of the Independent JPEG Group.
+Public suffix list: https://publicsuffix.org/list, Mozilla Public License 2.0.

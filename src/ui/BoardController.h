@@ -1,0 +1,129 @@
+// "Board" in QML: the open board with its pens, tools, undo, saving, selection and view.
+#pragma once
+#include "PenList.h"
+#include "Services.h"
+#include "WindowEvents.h"
+#include <QElapsedTimer>
+#include <QQuickItem>
+#include <QTimer>
+
+namespace wb {
+class BoardController final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool isOpen READ isOpen NOTIFY openChanged)
+    Q_PROPERTY(bool readOnly READ readOnly NOTIFY openChanged)
+    Q_PROPERTY(QString title READ title NOTIFY titleChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
+    Q_PROPERTY(bool isEmpty READ isEmpty NOTIFY historyChanged)
+    Q_PROPERTY(QString saveState READ saveState NOTIFY saveStateChanged)   // "saved", "saving", "failing"
+    Q_PROPERTY(QString saveError READ saveError NOTIFY saveStateChanged)
+    Q_PROPERTY(wb::PenList* pens READ pens CONSTANT)
+    Q_PROPERTY(int penIndex READ penIndex NOTIFY penChanged)
+    Q_PROPERTY(QString mouseTool READ mouseTool NOTIFY toolChanged)
+    Q_PROPERTY(QString penTool READ penTool NOTIFY toolChanged)
+    Q_PROPERTY(bool tabletSeen READ tabletSeen NOTIFY toolChanged)
+    Q_PROPERTY(QString shapeKind READ shapeKind NOTIFY toolChanged)        // the last one chosen
+    Q_PROPERTY(QColor noteFill READ noteFill NOTIFY toolChanged)
+    Q_PROPERTY(double zoom READ zoom NOTIFY viewChanged)
+    Q_PROPERTY(QVariantMap selection READ selection NOTIFY selectionChanged)
+    Q_PROPERTY(QRectF selectionRect READ selectionRect NOTIFY viewChanged)  // on the canvas, pixels
+    Q_PROPERTY(bool textActive READ textActive NOTIFY formatChanged)
+    Q_PROPERTY(QVariantMap format READ format NOTIFY formatChanged)
+    Q_PROPERTY(QVariantMap style READ style NOTIFY styleChanged)
+public:
+    BoardController(Services&, WindowEvents&);
+    ~BoardController() override;
+
+    // Life of the board, called by AppController.
+    void setCanvas(QQuickItem*);
+    ICanvas* canvas() const { return m_canvas; }
+    void begin(std::shared_ptr<IBoardSession>);
+    bool finishAndFlush();                 // ends text and gestures, then writes everything
+    void takeThumbnail(std::function<void()> done);  // only if the board changed
+    void end();
+    IBoardSession* session() const { return m_session.get(); }
+
+    bool isOpen() const { return bool(m_session); }
+    bool readOnly() const { return m_session && m_session->readOnly(); }
+    QString title() const { return m_session ? m_session->title() : QString(); }
+    bool canUndo() const { return m_session && !readOnly() && m_session->document().canUndo(); }
+    bool canRedo() const { return m_session && !readOnly() && m_session->document().canRedo(); }
+    bool isEmpty() const { return !m_session || m_session->document().count() == 0; }
+    QString saveState() const { return m_saveText; }
+    QString saveError() const { return m_session ? m_session->saveError() : QString(); }
+    PenList* pens() { return &m_pens; }
+    int penIndex() const { return m_pen; }
+    QString mouseTool() const;
+    QString penTool() const;
+    bool tabletSeen() const { return m_services.router->tabletSeen(); }
+    QString shapeKind() const { return m_shape; }
+    QColor noteFill() const { return QColor(m_noteFill); }
+    double zoom() const { return m_canvas && m_session ? m_canvas->view().zoom : 1; }
+    QVariantMap selection() const { return m_selectionInfo; }
+    QRectF selectionRect() const;
+    bool textActive() const { return m_session && m_services.textEditing->active(); }
+    QVariantMap format() const;
+    QVariantMap style() const;
+
+    Q_INVOKABLE void useTool(const QString& name, const QVariantMap& options = {});
+    Q_INVOKABLE QString clickTool() const;              // the tool of the device that pressed the last button
+    Q_INVOKABLE void useShape(const QString& kind);    // also "arrow" and "doubleArrow"
+    Q_INVOKABLE void useNote(const QColor& fill);
+    Q_INVOKABLE void usePen(int index);
+    Q_INVOKABLE void run(const QString& id);           // an entry of the shortcut table
+    Q_INVOKABLE void zoomBy(double factor);
+    Q_INVOKABLE void resetZoom();
+    Q_INVOKABLE void fit();
+    Q_INVOKABLE void rename(const QString&);
+    Q_INVOKABLE void setStyle(const QVariantMap&);
+    Q_INVOKABLE void recolor(const QColor&);
+    Q_INVOKABLE void setNoteFill(const QColor&);
+    Q_INVOKABLE void applyFormat(const QVariantMap&);
+    Q_INVOKABLE void insertFiles(const QList<QUrl>&);          // in the middle of the view
+    Q_INVOKABLE void insertFilesAt(const QList<QUrl>&, QPointF canvasPos);
+    Q_INVOKABLE void importWholePdf(const QString& path, int pages);  // if the import dialog is missing
+    bool key(QKeyEvent&);                  // from WindowEvents
+signals:
+    void openChanged();
+    void titleChanged();
+    void historyChanged();
+    void saveStateChanged();
+    void penChanged();
+    void toolChanged();
+    void viewChanged();
+    void selectionChanged();
+    void formatChanged();
+    void styleChanged();
+    void exportRequested();
+    void pdfNeedsChoice(QString path, int pages, bool needsPassword);
+private slots:
+    void onView();
+private:
+    void setTool(Device, ToolId, const QVariantMap&);
+    void run(const QByteArray& id, Device, std::optional<QPointF> pointer = {});  // pointer: on the board, for pasting
+    bool plainKey(const QKeyEvent&);
+    void applyPen();
+    void updateSelection();
+    void updateSave();
+    void updatePens();
+    Device keyboardDevice() const;
+    Services& m_services;
+    WindowEvents& m_events;
+    std::shared_ptr<IBoardSession> m_session;
+    ICanvas* m_canvas = nullptr;
+    Selection m_selection;
+    std::unique_ptr<ToolContext> m_context;
+    PenList m_pens;
+    int m_pen = 0;
+    QUuid m_penId, m_lastInk, m_lastHighlighter;       // ids of pens
+    QHash<QUuid, QUuid> m_penOfBoard;
+    QString m_shape = QStringLiteral("rectangle"), m_saveText = QStringLiteral("saved");
+    QRgb m_noteFill = 0xfffff2a8;
+    QVariantMap m_selectionInfo;
+    QRectF m_selectionBounds;                          // board
+    bool m_thumbnailOld = false;
+    QTimer m_savingDelay;
+    QElapsedTimer m_penChord;                          // running after Alt+W, waiting for a digit
+};
+}  // namespace wb

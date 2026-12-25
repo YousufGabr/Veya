@@ -1,0 +1,5 @@
+#pragma once
+#define WB_APP_NAME "@WB_APP_NAME@"
+#define WB_APP_ID "@WB_APP_ID@"
+#define WB_APP_VERSION "@WB_APP_VERSION@"
+#define WB_FILE_EXTENSION "@WB_FILE_EXTENSION@"

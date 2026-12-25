@@ -1,0 +1,415 @@
+#include "BoardController.h"
+#include "KeyMap.h"
+#include "SettingsController.h"
+#include <QUrl>
+#include <algorithm>
+#include <numeric>
+
+namespace wb {
+BoardController::BoardController(Services& s, WindowEvents& e) : m_services(s), m_events(e) {
+    m_savingDelay.setSingleShot(true);
+    m_savingDelay.setInterval(600);        // saving usually takes a moment only; a flickering text would disturb
+    connect(&m_savingDelay, &QTimer::timeout, this, [this] {
+        if (m_session && m_session->saveState() == SaveState::Saving) { m_saveText = QStringLiteral("saving"); emit saveStateChanged(); }
+    });
+    m_pens.save = [this](const QVector<PenProfile>& v) { if (m_session) m_session->setPens(v); updatePens(); };
+    connect(&m_selection, &Selection::changed, this, &BoardController::updateSelection);
+    connect(s.router, &IPointerRouter::toolChanged, this, &BoardController::toolChanged);
+    connect(s.router, &IPointerRouter::tabletSeenChanged, this, &BoardController::toolChanged);
+    connect(s.textEditing, &ITextEditing::changed, this, &BoardController::formatChanged);
+    connect(s.import, &IContentImport::pdfNeedsChoice, this, &BoardController::pdfNeedsChoice);
+    e.keys = [this](QKeyEvent& k) { return key(k); };
+}
+BoardController::~BoardController() { m_events.keys = nullptr; end(); }
+
+// ---- life
+
+void BoardController::setCanvas(QQuickItem* item) {
+    end();
+    if (m_canvas) disconnect(m_canvas->item(), nullptr, this, nullptr);
+    m_canvas = item ? dynamic_cast<ICanvas*>(item) : nullptr;
+    if (item && !m_canvas) { qWarning("WhiteboardCanvas is not an ICanvas"); return; }
+    if (item) connect(item, SIGNAL(viewChanged()), this, SLOT(onView()));
+}
+
+void BoardController::begin(std::shared_ptr<IBoardSession> s) {
+    end();
+    if (!m_canvas || !s) return;
+    m_session = std::move(s);
+    Document& doc = m_session->document();
+    m_pens.load(m_session->pens());
+    m_context.reset(new ToolContext{*m_session, *m_canvas, m_selection, *m_services.settings, m_services, m_session->pens().value(0), {}});
+    m_penId = m_penOfBoard.value(m_session->boardId());
+    m_lastInk = m_lastHighlighter = {};
+    updatePens();
+    connect(&doc, &Document::historyChanged, this, &BoardController::historyChanged);
+    connect(&doc, &Document::changed, this, [this](const Command& c) {
+        m_thumbnailOld = true;
+        if (c.style) emit styleChanged();
+        emit historyChanged();             // isEmpty
+    });
+    connect(m_session.get(), &IBoardSession::titleChanged, this, &BoardController::titleChanged);
+    connect(m_session.get(), &IBoardSession::saveStateChanged, this, &BoardController::updateSave);
+    connect(m_session.get(), &IBoardSession::pensChanged, this, [this] { m_pens.load(m_session->pens()); updatePens(); });
+    m_thumbnailOld = doc.count() == 0;     // a new board has none yet
+
+    m_canvas->setSession(m_session.get());
+    m_services.edit->setContext(m_context.get());
+    m_services.textEditing->setContext(m_context.get());
+    m_services.import->setContext(m_context.get());
+    // After "edit", which removes deleted objects from the selection first.
+    connect(&doc, &Document::changed, this, &BoardController::updateSelection);
+    if (QQuickWindow* w = m_canvas->item()->window()) {
+        m_services.router->attach(w, m_context.get());
+        m_events.attach(w);                // asked before the router
+    }
+    if (readOnly()) for (const Device d : {Device::Mouse, Device::Pen}) m_services.router->setTool(d, ToolId::Pan);
+    updateSave();
+    updateSelection();
+    emit openChanged(); emit titleChanged(); emit historyChanged(); emit toolChanged(); emit styleChanged(); emit viewChanged();
+}
+
+bool BoardController::finishAndFlush() {
+    if (!m_session) return true;
+    m_services.router->cancelGesture();
+    m_services.textEditing->commit();
+    // While saving fails, a long wait would only freeze the window.
+    return m_session->flush(m_session->saveState() == SaveState::Failing ? 1500 : 10000);
+}
+
+void BoardController::takeThumbnail(std::function<void()> done) {
+    if (!m_session || !m_thumbnailOld || readOnly()) { done(); return; }
+    m_thumbnailOld = false;
+    m_selection.clear();
+    auto once = std::make_shared<std::function<void()>>(std::move(done));
+    const auto finish = [once] { if (*once) { const auto f = std::exchange(*once, nullptr); f(); } };
+    QTimer::singleShot(500, this, finish);
+    m_canvas->requestThumbnail({480, 300}, [this, finish, weak = std::weak_ptr(m_session)](const QImage& i) {
+        if (const auto s = weak.lock(); s && !i.isNull()) s->setThumbnail(i);
+        finish();
+    });
+}
+
+void BoardController::end() {
+    if (!m_session) return;
+    m_services.textEditing->setContext(nullptr);
+    m_services.router->attach(nullptr, nullptr);
+    m_services.import->setContext(nullptr);
+    m_services.edit->setContext(nullptr);
+    m_selection.clear();
+    m_canvas->setSession(nullptr);
+    if (m_services.exporter->busy()) m_services.exporter->cancel();
+    m_services.content->release(m_session->assets());
+    m_context.reset();
+    m_penOfBoard.insert(m_session->boardId(), m_penId);
+    disconnect(m_session.get(), nullptr, this, nullptr);
+    disconnect(&m_session->document(), nullptr, this, nullptr);
+    m_session->flush(m_session->saveState() == SaveState::Failing ? 0 : 10000);
+    m_session.reset();
+    m_savingDelay.stop();
+    m_saveText = QStringLiteral("saved");
+    m_penChord.invalidate();
+    emit openChanged(); emit titleChanged(); emit historyChanged(); emit saveStateChanged(); emit selectionChanged();
+}
+
+void BoardController::updateSave() {
+    if (!m_session) return;
+    switch (m_session->saveState()) {
+    case SaveState::Saving: if (m_saveText == u"saved" && !m_savingDelay.isActive()) m_savingDelay.start(); return;
+    case SaveState::Saved: m_saveText = QStringLiteral("saved"); break;
+    case SaveState::Failing: m_saveText = QStringLiteral("failing"); break;
+    }
+    m_savingDelay.stop();
+    emit saveStateChanged();
+}
+
+// ---- pens and tools
+
+void BoardController::updatePens() {
+    const auto& v = m_pens.pens();
+    if (v.isEmpty()) return;
+    const auto it = std::find_if(v.begin(), v.end(), [&](const PenProfile& p) { return p.id == m_penId; });
+    m_pen = it != v.end() ? int(it - v.begin()) : std::clamp(m_pen, 0, int(v.size()) - 1);
+    applyPen();
+}
+void BoardController::applyPen() {
+    const PenProfile& p = m_pens.pens()[m_pen];
+    m_penId = p.id;
+    (p.texture == Texture::Highlighter ? m_lastHighlighter : m_lastInk) = p.id;
+    if (m_context) m_context->pen = p;
+    emit penChanged();
+}
+QString BoardController::mouseTool() const { return toolName(m_services.router->tool(Device::Mouse)); }
+QString BoardController::penTool() const { return toolName(m_services.router->tool(Device::Pen)); }
+QString BoardController::clickTool() const { return toolName(m_services.router->tool(m_services.router->lastUiDevice())); }
+
+Device BoardController::keyboardDevice() const {
+    return m_events.lastDevice() == Device::Pen ? Device::Pen : Device::Mouse;
+}
+
+void BoardController::setTool(Device d, ToolId t, const QVariantMap& options) {
+    if (!m_session || readOnly()) return;
+    if (m_services.textEditing->active()) m_services.textEditing->commit();
+    m_services.router->setTool(d, t, options);
+    const bool selecting = m_services.router->tool(Device::Mouse) == ToolId::Select ||
+                           (tabletSeen() && m_services.router->tool(Device::Pen) == ToolId::Select);
+    if (!selecting) m_selection.clear();
+}
+void BoardController::useTool(const QString& name, const QVariantMap& options) {
+    setTool(m_services.router->lastUiDevice(), toolId(name), options);
+}
+static QPair<ToolId, QVariantMap> shapeTool(const QString& kind) {
+    if (kind == u"arrow" || kind == u"doubleArrow") return {ToolId::Arrow, {{QStringLiteral("double"), kind == u"doubleArrow"}}};
+    return {ToolId::Shape, {{QStringLiteral("shape"), kind}}};
+}
+void BoardController::useShape(const QString& kind) {
+    m_shape = kind;
+    const auto [tool, options] = shapeTool(kind);
+    setTool(m_services.router->lastUiDevice(), tool, options);
+    emit toolChanged();
+}
+void BoardController::useNote(const QColor& c) {
+    m_noteFill = c.rgb() | 0xff000000;
+    setTool(m_services.router->lastUiDevice(), ToolId::Note, {{QStringLiteral("fill"), uint(m_noteFill)}});
+    emit toolChanged();
+}
+void BoardController::usePen(int i) {
+    if (i < 0 || i >= m_pens.count() || readOnly()) return;
+    m_pen = i;
+    applyPen();
+    setTool(m_services.router->lastUiDevice(), ToolId::Draw, {});
+}
+
+// ---- view
+
+void BoardController::onView() { emit viewChanged(); }
+void BoardController::zoomBy(double f) {
+    if (m_canvas) m_canvas->zoomAt({m_canvas->item()->width() / 2, m_canvas->item()->height() / 2}, f);
+}
+void BoardController::resetZoom() { if (m_canvas) m_canvas->setView({m_canvas->view().center, 1}, true); }
+void BoardController::fit() { if (m_canvas) m_canvas->fitContent(true); }
+
+// ---- document
+
+void BoardController::rename(const QString& t) {
+    if (m_session && !readOnly() && !t.trimmed().isEmpty() && t.trimmed() != title()) m_services.library->rename(m_session->boardId(), t.trimmed());
+}
+QVariantMap BoardController::style() const {
+    const BoardStyle s = m_session ? m_session->document().style() : BoardStyle();
+    return {{QStringLiteral("background"), QColor(s.background)}, {QStringLiteral("pattern"), int(s.pattern)}, {QStringLiteral("spacing"), s.spacing}};
+}
+void BoardController::setStyle(const QVariantMap& v) {
+    if (!m_session || readOnly()) return;
+    const BoardStyle before = m_session->document().style(), after = SettingsController::withStyle(before, v);
+    if (before != after) m_session->document().apply({tr("Background"), {}, std::pair(before, after), {}});
+}
+void BoardController::recolor(const QColor& c) {
+    if (!m_session || readOnly() || !c.isValid()) return;
+    if (textActive()) m_services.textEditing->applyFormat({{QStringLiteral("color"), uint(c.rgb() | 0xff000000)}});
+    else m_services.edit->recolor(c.rgb() | 0xff000000);
+}
+void BoardController::setNoteFill(const QColor& c) {
+    if (!m_session || readOnly() || !c.isValid()) return;
+    if (textActive()) m_services.textEditing->commit();
+    m_services.edit->setNoteFill(c.rgb() | 0xff000000);
+}
+void BoardController::applyFormat(const QVariantMap& v) {
+    if (m_session && !readOnly()) m_services.textEditing->applyFormat(v);
+}
+QVariantMap BoardController::format() const {
+    if (!m_session) return {};
+    const TextRun r = m_services.textEditing->currentFormat();
+    // Empty family, size 0 and color 0 mean that the selected characters differ.
+    return {{QStringLiteral("family"), r.family}, {QStringLiteral("size"), r.size},
+            {QStringLiteral("bold"), r.bold}, {QStringLiteral("italic"), r.italic}, {QStringLiteral("underline"), r.underline},
+            {QStringLiteral("color"), QColor(r.color)}, {QStringLiteral("mixedColor"), r.color == 0}};
+}
+void BoardController::insertFiles(const QList<QUrl>& v) {
+    if (m_canvas) insertFilesAt(v, {m_canvas->item()->width() / 2, m_canvas->item()->height() / 2});
+}
+void BoardController::insertFilesAt(const QList<QUrl>& urls, QPointF pos) {
+    if (!m_session || readOnly()) return;
+    QStringList files;
+    for (const QUrl& u : urls) if (u.isLocalFile()) files << u.toLocalFile();
+    if (!files.isEmpty()) m_services.import->addFiles(files, m_canvas->toBoard(pos));
+}
+void BoardController::importWholePdf(const QString& path, int pages) {
+    if (!m_session || readOnly()) return;
+    QVector<int> all(pages);
+    std::iota(all.begin(), all.end(), 0);
+    m_services.import->addPdf(path, all, {}, m_canvas->view().center);
+}
+
+// ---- selection
+
+void BoardController::updateSelection() {
+    if (!m_session) return;
+    QVariantMap info;
+    m_selectionBounds = {};
+    int count = 0;
+    bool text = false, note = false, ink = false, rotated = false;
+    QColor color, fill;
+    for (const ObjectId& id : m_selection.ids()) {
+        const ObjectPtr o = m_session->document().object(id);
+        if (!o) continue;
+        ++count;
+        const QRectF r = worldBounds(*o);
+        m_selectionBounds = m_selectionBounds.isNull() ? r : m_selectionBounds.united(r);
+        rotated |= o->rotation != 0;
+        std::visit([&](const auto& d) {
+            if constexpr (requires { d.runs; }) {
+                text = true;
+                if (!d.runs.isEmpty()) color = QColor(d.runs.first().color);
+            } else if constexpr (requires { d.color; }) { ink = true; color = QColor(d.color); }
+            if constexpr (requires { d.fill; }) { note = true; fill = QColor(d.fill); }
+        }, o->data);
+    }
+    if (count) info = {{QStringLiteral("count"), count}, {QStringLiteral("text"), text}, {QStringLiteral("note"), note},
+                       {QStringLiteral("ink"), ink}, {QStringLiteral("rotated"), rotated},
+                       {QStringLiteral("color"), color.isValid() ? color : QColor(Qt::black)},
+                       {QStringLiteral("fill"), fill.isValid() ? fill : QColor(Qt::white)}};
+    m_selectionInfo = info;
+    emit selectionChanged();
+    emit viewChanged();
+    emit formatChanged();
+}
+QRectF BoardController::selectionRect() const {
+    if (!m_canvas || !m_session || m_selectionInfo.isEmpty()) return {};
+    return QRectF(m_canvas->toScreen(m_selectionBounds.topLeft()), m_canvas->toScreen(m_selectionBounds.bottomRight()));
+}
+
+// ---- keyboard
+
+bool BoardController::key(QKeyEvent& e) {
+    // The second part: a dialog of another module, e.g. the PDF import.
+    if (!m_session || m_events.dialogOpen() || (m_events.focusInPopup() && !m_events.popupOpen())) return false;
+    if (e.key() == Qt::Key_Alt || e.key() == Qt::Key_Control || e.key() == Qt::Key_Shift || e.key() == Qt::Key_AltGr) return false;
+    const bool chord = m_penChord.isValid() && m_penChord.elapsed() < 3000;
+    m_penChord.invalidate();
+    // Esc first stops a gesture. Only when there was none does it do anything else.
+    if (e.key() == Qt::Key_Escape && m_services.router->cancelGesture()) return true;
+    if (e.key() == Qt::Key_Escape && m_events.popupOpen()) { emit m_events.closePopups(); return true; }
+
+    const ShortcutDef* s = findShortcut(e);
+    if (textActive()) {                    // only formatting and Esc; everything else belongs to the text
+        if (e.key() == Qt::Key_Escape) { m_services.textEditing->commit(); return true; }
+        if (m_events.focusInPopup() && m_events.typing()) return false;
+        const QByteArray id = s ? s->id : "";
+        if (id != "bold" && id != "italic" && id != "underline") return false;
+        if (!e.isAutoRepeat()) run(id, Device::Mouse);
+        return true;
+    }
+    if (m_events.typing()) return false;
+    if (chord && !(e.modifiers() & ~(Qt::AltModifier | Qt::KeypadModifier))) {
+        const int k = normalKey(e).key();
+        if (k >= Qt::Key_0 && k <= Qt::Key_9) {
+            const int i = k == Qt::Key_0 ? 9 : k - Qt::Key_1;
+            if (i < m_pens.count() && !readOnly()) { m_pen = i; applyPen(); setTool(keyboardDevice(), ToolId::Draw, {}); }
+            return true;
+        }
+    }
+    if (s) {
+        std::optional<QPointF> at = m_events.canvasPointer();
+        if (at) at = m_canvas->toBoard(m_canvas->item()->mapFromScene(*at));
+        if (s->repeats || !e.isAutoRepeat()) run(s->id, keyboardDevice(), at);
+        return true;
+    }
+    return !m_events.focusInPopup() && plainKey(e);
+}
+
+void BoardController::run(const QString& id) { run(id.toLatin1(), m_services.router->lastUiDevice()); }
+
+void BoardController::run(const QByteArray& id, Device device, std::optional<QPointF> pointer) {
+    if (!m_session) return;
+    IEditActions& edit = *m_services.edit;
+    if (id == "zoomIn") { zoomBy(1.25); return; }
+    if (id == "zoomOut") { zoomBy(0.8); return; }
+    if (id == "zoom100") { resetZoom(); return; }
+    if (id == "export") { emit m_events.closePopups(); emit exportRequested(); return; }
+    if (id == "copy") { edit.copy(); return; }
+    if (id == "selectAll") { edit.selectAll(); return; }
+    if (readOnly()) return;
+    if (id == "undo" || id == "redo") {
+        if (m_services.router->cancelGesture()) return;
+        if (m_services.textEditing->active()) m_services.textEditing->commit();
+        if (id == "undo") m_session->document().undo(); else m_session->document().redo();
+        return;
+    }
+    if (id == "bold" || id == "italic" || id == "underline") {
+        if (!textActive() && !m_selectionInfo.value(QStringLiteral("text")).toBool()) return;
+        const QString k = QString::fromLatin1(id);
+        applyFormat({{k, !format().value(k).toBool()}});
+        return;
+    }
+    emit m_events.closePopups();
+    if (textActive()) m_services.textEditing->commit();   // the actions below are about whole objects
+    if (id == "cut") edit.cut();
+    else if (id == "paste") edit.paste(pointer);
+    else if (id == "duplicate") edit.duplicate();
+    else if (id == "delete") edit.deleteSelected();
+    else if (id == "toFront") edit.toFront();
+    else if (id == "toBack") edit.toBack();
+    else if (id == "rotateLeft") edit.rotateBy(-15);
+    else if (id == "rotateRight") edit.rotateBy(15);
+    else if (id == "select") setTool(device, ToolId::Select, {});
+    else if (id == "eraser") setTool(device, ToolId::Erase, {});
+    else if (id == "arrow" || id == "doubleArrow") {
+        m_shape = QString::fromLatin1(id);
+        const auto [tool, options] = shapeTool(m_shape);
+        setTool(device, tool, options);
+        emit toolChanged();
+    } else if (id == "pen" || id == "highlighter") {
+        const bool wanted = id == "highlighter";
+        const QUuid last = wanted ? m_lastHighlighter : m_lastInk;
+        int found = -1;
+        for (int i = m_pens.count() - 1; i >= 0; --i) {
+            const PenProfile& p = m_pens.pens()[i];
+            if ((p.texture == Texture::Highlighter) != wanted) continue;
+            if (found < 0 || p.id == last || m_pens.pens()[found].id != last) found = i;
+        }
+        if (found >= 0) { m_pen = found; applyPen(); }
+        if (found >= 0 || !wanted) setTool(device, ToolId::Draw, {});
+        if (!wanted) m_penChord.start();
+    }
+}
+
+bool BoardController::plainKey(const QKeyEvent& e) {
+    const auto mods = e.modifiers() & ~Qt::KeypadModifier;
+    const bool shift = mods == Qt::ShiftModifier, ctrl = mods == Qt::ControlModifier;
+    if (mods && !shift && !ctrl) return false;
+    if (e.key() == Qt::Key_Escape && !mods) {
+        m_selection.clear();
+        // Tools that place things cannot leave themselves: Esc returns to the device's usual tool.
+        const auto placing = [](ToolId t) { return t == ToolId::Emoji || t == ToolId::Note || t == ToolId::Text || t == ToolId::Shape || t == ToolId::Arrow; };
+        for (const Device d : {Device::Mouse, Device::Pen}) {
+            if (!placing(m_services.router->tool(d))) continue;
+            const ToolId usual = d == Device::Mouse ? m_services.settings->mouseTool() : m_services.settings->tabletTool();
+            setTool(d, placing(usual) ? ToolId::Select : usual, {});
+        }
+        return true;
+    }
+    if (e.key() == Qt::Key_Delete && !mods) {
+        if (!readOnly()) m_services.edit->deleteSelected();
+        return true;
+    }
+    QPointF d;
+    switch (e.key()) {
+    case Qt::Key_Left: d = {-1, 0}; break;
+    case Qt::Key_Right: d = {1, 0}; break;
+    case Qt::Key_Up: d = {0, -1}; break;
+    case Qt::Key_Down: d = {0, 1}; break;
+    default: return false;
+    }
+    if (!m_selection.isEmpty() && !readOnly()) {
+        if (shift) m_services.edit->resizeBy(d.x() > 0 || d.y() < 0 ? 1.05 : 1 / 1.05);
+        else m_services.edit->nudge(d * (ctrl ? 10 : 1));
+    } else if (shift) {
+        zoomBy(d.x() > 0 || d.y() < 0 ? 1.1 : 1 / 1.1);
+    } else if (m_canvas) {
+        Viewport v = m_canvas->view();
+        v.center += d * (80 / v.zoom);
+        m_canvas->setView(v, false);
+    }
+    return true;
+}
+}  // namespace wb

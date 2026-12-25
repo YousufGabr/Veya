@@ -1,0 +1,22 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base", "hidden": true, "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_PREFIX_PATH": "C:/Qt/6.12.1/msvc2022_64",
+        "CMAKE_IGNORE_PREFIX_PATH": "C:/Strawberry/c;C:/Strawberry/perl",
+        "CMAKE_SYSTEM_IGNORE_PREFIX_PATH": "C:/Strawberry/c;C:/Strawberry/perl",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    { "name": "phase", "inherits": "base", "binaryDir": "${sourceDir}/build/phase",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "CMAKE_JOB_POOLS": "wb=3",
+                          "CMAKE_JOB_POOL_COMPILE": "wb", "CMAKE_JOB_POOL_LINK": "wb" } },
+    { "name": "release", "inherits": "base", "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+    { "name": "debug", "inherits": "base", "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
+  ]
+}

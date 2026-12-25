@@ -1,0 +1,8 @@
+foreach(n scene pictures motion content speed)
+  wb_add_test(render_test_${n} SOURCES test_${n}.cpp RenderBoard.h LABELS render)
+  target_compile_definitions(render_test_${n} PRIVATE WB_REFERENCES="${CMAKE_CURRENT_SOURCE_DIR}/reference")
+endforeach()
+target_link_libraries(render_test_speed PRIVATE winmm)
+set_tests_properties(render_test_speed PROPERTIES RUN_SERIAL TRUE)
+wb_add_test(render_test_screen SCREEN SOURCES test_screen.cpp RenderBoard.h LABELS render)
+target_compile_definitions(render_test_screen PRIVATE WB_REFERENCES="${CMAKE_CURRENT_SOURCE_DIR}/reference")

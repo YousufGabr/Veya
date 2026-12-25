@@ -1,0 +1,3 @@
+Qt 6.12.1        GNU LGPL version 3 / GPL version 3      https://www.qt.io
+PDFium           BSD 3-Clause and Apache License 2.0     https://pdfium.googlesource.com
+                 (full texts: third_party/pdfium/LICENSE and third_party/pdfium/licenses)

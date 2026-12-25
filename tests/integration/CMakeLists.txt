@@ -1,0 +1,15 @@
+# The complete app. Built only if every module is real.
+add_executable(integration_helper helper.cpp RandomUse.h Whole.h)
+target_link_libraries(integration_helper PRIVATE wb_all wb_testkit Qt6::Test)
+wb_options(integration_helper)
+
+wb_add_test(integration_session SOURCES test_session.cpp Whole.h LABELS integration)
+foreach(part 1 2)
+  wb_add_test(integration_kill_${part} SOURCES test_kill.cpp Whole.h LABELS integration)
+  add_dependencies(integration_kill_${part} integration_helper)
+  wb_add_test(integration_random_${part} SOURCES test_random.cpp RandomUse.h Whole.h LABELS integration LIBS psapi)
+  target_compile_definitions(integration_random_${part} PRIVATE WB_PART=${part})
+endforeach()
+set_tests_properties(integration_session PROPERTIES RESOURCE_LOCK desktop)
+wb_add_test(integration_speed SOURCES test_large.cpp Whole.h LABELS integration LIBS psapi)
+set_tests_properties(integration_speed PROPERTIES RUN_SERIAL TRUE)
