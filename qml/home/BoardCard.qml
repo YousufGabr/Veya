@@ -74,7 +74,7 @@ T.AbstractButton {
             objectName: "cardMenu"
             width: 34; height: 34
             anchors { right: parent.right; bottom: parent.bottom; margins: 12 }
-            iconName: "more"; hint: qsTr("Rename or delete")
+            iconName: "more"; hint: qsTr("More options")
             focusPolicy: Qt.NoFocus
             onClicked: card.menu(dots)
         }

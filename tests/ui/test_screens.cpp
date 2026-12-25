@@ -63,6 +63,8 @@ private slots:
         t.settle();
         QVERIFY(t.click("cardMenu"));
         QVERIFY(t.click("menuDelete"));
+        shot(t, "home-delete-question");
+        QVERIFY(t.click("deleteConfirm"));
         shot(t, "home-deleted-message");
         QVERIFY(t.click("search"));
         t.type("xyz");

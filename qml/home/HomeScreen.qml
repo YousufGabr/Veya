@@ -99,7 +99,7 @@ FocusScope {
             if (!card || card.renaming) return
             if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) App.openBoard(card.boardId)
             else if (e.key === Qt.Key_F2) card.rename()
-            else if (e.key === Qt.Key_Delete) App.removeBoard(card.boardId)
+            else if (e.key === Qt.Key_Delete) deleteDialog.ask(card)
             else if (e.key === Qt.Key_Menu) card.menu(card)
             else return
             e.accepted = true
@@ -170,11 +170,28 @@ FocusScope {
         exclusive: true
         name: qsTr("Board")
         padding: 6
-        contentWidth: 180
+        contentWidth: 230
         contentItem: Column {
             WMenuRow { iconName: "board"; text: qsTr("Open"); onClicked: { cardMenu.close(); App.openBoard(cardMenu.card.boardId) } }
             WMenuRow { objectName: "menuRename"; enabled: !(cardMenu.card?.readOnly ?? false); iconName: "rename"; text: qsTr("Rename"); detail: "F2"; onClicked: { cardMenu.close(); Qt.callLater(cardMenu.card.rename) } }
-            WMenuRow { objectName: "menuDelete"; danger: true; iconName: "trash"; text: qsTr("Delete"); detail: qsTr("Del"); onClicked: { cardMenu.close(); App.removeBoard(cardMenu.card.boardId) } }
+            WMenuRow { objectName: "menuReveal"; iconName: "folder"; text: qsTr("Reveal in File Explorer"); onClicked: { cardMenu.close(); App.revealBoard(cardMenu.card.boardId) } }
+            WMenuRow { objectName: "menuDelete"; danger: true; iconName: "trash"; text: qsTr("Delete"); detail: qsTr("Del"); onClicked: { cardMenu.close(); deleteDialog.ask(cardMenu.card) } }
         }
+    }
+    WDialog {
+        id: deleteDialog
+        objectName: "deleteDialog"
+        property string boardId
+        property string boardTitle
+        // Copies, because the card may go away meanwhile.
+        function ask(card) { boardId = card.boardId; boardTitle = card.title; open() }
+        title: qsTr("Delete this board?")
+        onOpened: confirm.forceActiveFocus(Qt.TabFocusReason)
+        onClosed: if (App.screen === "home") grid.forceActiveFocus()
+        WLabel { width: parent.width; text: qsTr("“%1” will be moved to the Recycle Bin.").arg(deleteDialog.boardTitle) }
+        buttons: [
+            WButton { objectName: "deleteCancel"; text: qsTr("Cancel"); onClicked: deleteDialog.close(); Keys.onReturnPressed: click(); Keys.onEnterPressed: click() },
+            WButton { id: confirm; objectName: "deleteConfirm"; danger: true; text: qsTr("Delete"); onClicked: { deleteDialog.close(); App.removeBoard(deleteDialog.boardId) } Keys.onReturnPressed: click(); Keys.onEnterPressed: click() }
+        ]
     }
 }

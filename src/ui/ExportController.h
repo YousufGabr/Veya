@@ -50,4 +50,5 @@ private:
     double m_progress = 0;
 };
 QString safeFileName(const QString& title);
+void showInExplorer(const QString& path);   // opens its folder with the file selected
 }  // namespace wb

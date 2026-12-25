@@ -227,9 +227,19 @@ void AppController::renameBoard(const QString& id, const QString& title) {
 void AppController::removeBoard(const QString& id) {
     const QUuid u = QUuid::fromString(id);
     const int i = m_boards.indexOf(id);
-    const QString title = i < 0 ? QString() : m_boards.data(m_boards.index(i), BoardsModel::Title).toString();
+    if (i < 0) return;                     // its file went away while the question was shown
+    const QString title = m_boards.data(m_boards.index(i), BoardsModel::Title).toString();
     m_services.library->remove(u);
     say(tr("“%1” was deleted").arg(title), tr("Undo"), [this, u] { m_services.library->undoRemove(u); });
+}
+void AppController::revealBoard(const QString& id) {
+    const QUuid u = QUuid::fromString(id);
+    for (const BoardInfo& b : m_services.library->boards()) {
+        if (b.id != u) continue;
+        if (QFile::exists(b.path)) { showInExplorer(b.path); return; }   // for a missing file Explorer would open some other folder
+        break;
+    }
+    say(tr("The file of this board was not found."));
 }
 void AppController::setFolder(const QUrl& u, bool move) {
     if (u.isLocalFile()) m_services.library->setFolder(u.toLocalFile(), move);

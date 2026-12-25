@@ -47,7 +47,8 @@ public:
     Q_INVOKABLE void openBoard(const QString& id);
     void openFile(const QString& path);
     Q_INVOKABLE void renameBoard(const QString& id, const QString& title);
-    Q_INVOKABLE void removeBoard(const QString& id);
+    Q_INVOKABLE void removeBoard(const QString& id);   // at once; the home screen asks first
+    Q_INVOKABLE void revealBoard(const QString& id);   // in File Explorer
     Q_INVOKABLE void restoreBackup(const QString& id);
     Q_INVOKABLE void setFolder(const QUrl&, bool moveBoards);
     Q_INVOKABLE void saveCopy(const QUrl&);

@@ -72,9 +72,29 @@ private slots:
         QTRY_VERIFY(t.find("home"));
         t.settle();
 
-        // delete and undo
+        // the stand-in for storage has no files, so there is nothing to reveal
+        QVERIFY(t.click("cardMenu"));
+        if (!QFile::exists(t.library->boards().first().path)) {
+            QVERIFY(t.click("menuReveal"));
+            QVERIFY(t.find("message"));
+            QCOMPARE(t.find("message")->property("text").toString(), QStringLiteral("The file of this board was not found."));
+        } else {
+            QVERIFY(t.find("menuReveal"));                // would open a window of Explorer
+            t.key(Qt::Key_Escape);
+            t.settle();
+        }
+
+        // delete, which asks first, and undo
         QVERIFY(t.click("cardMenu"));
         QVERIFY(t.click("menuDelete"));
+        QVERIFY(t.opened("deleteDialog"));
+        QCOMPARE(t.library->boards().size(), 1);
+        QVERIFY(t.click("deleteCancel"));
+        QVERIFY(!t.opened("deleteDialog"));
+        QCOMPARE(t.library->boards().size(), 1);
+        QVERIFY(t.click("cardMenu"));
+        QVERIFY(t.click("menuDelete"));
+        QVERIFY(t.click("deleteConfirm"));
         QVERIFY(t.library->boards().isEmpty());
         t.settle();
         QVERIFY(t.find("empty"));
@@ -128,7 +148,16 @@ private slots:
         QVERIFY(!titles().contains("Wrong"));
         grid->setProperty("currentIndex", 0);
         t.key(Qt::Key_Delete);
+        QVERIFY(t.opened("deleteDialog"));
+        t.key(Qt::Key_Escape);
         t.settle();
+        QVERIFY(!t.opened("deleteDialog"));
+        QCOMPARE(titles().size(), 4);
+        t.key(Qt::Key_Delete);                            // the list has the focus again
+        QVERIFY(t.opened("deleteDialog"));
+        t.key(Qt::Key_Return);
+        t.settle();
+        QVERIFY(!t.session());                            // that Return was only for the question
         QCOMPARE(titles().size(), 3);
         t.key(Qt::Key_Return);
         QTRY_VERIFY(t.session());

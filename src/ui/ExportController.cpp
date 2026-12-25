@@ -88,10 +88,12 @@ void ExportController::cancel() {
     if (m_state == u"busy") setState(QStringLiteral("ready"));
 }
 void ExportController::showInFolder() const {
-    if (m_state != u"done") return;
+    if (m_state == u"done") showInExplorer(m_result);
+}
+void showInExplorer(const QString& path) {
     QProcess p;                                    // Explorer needs its own way of quoting
     p.setProgram(QStringLiteral("explorer.exe"));
-    p.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(QDir::toNativeSeparators(m_result)));
+    p.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(QDir::toNativeSeparators(path)));
     p.startDetached();
 }
 }  // namespace wb

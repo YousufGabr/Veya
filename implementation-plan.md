@@ -192,7 +192,7 @@ CREATE TABLE thumb   (id INTEGER PRIMARY KEY CHECK (id = 1), png BLOB);
 
 - Default folder: `Documents\Whiteboards`. Changing it offers to move existing boards. Each file is copied, verified, then removed from the old place.
 - The home screen lists files by reading `meta` and `thumb` only. A file watcher picks up outside changes.
-- Deleting sends the file to the Windows Recycle Bin and shows an Undo message.
+- Deleting asks first, then sends the file to the Windows Recycle Bin and shows an Undo message.
 - Settings and presets are JSON in the app data folder, written atomically with `QSaveFile`.
 - **Portable copy:** if `portable.ini` is next to the program, settings, backups and the default boards folder live in `Data\` beside it, and nothing is written elsewhere.
 - A preset holds background color, pattern (none, dots, grid, lines), pattern spacing and 1 to 10 pens. Exactly one preset is the default; it cannot be deleted until another is chosen.
