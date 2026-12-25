@@ -1,5 +1,6 @@
 // The way a user goes: create, rename, draw, change pen, close, reopen, delete, undo.
 #include "UiTest.h"
+#include <QElapsedTimer>
 #include <QSignalSpy>
 using namespace wbtest;
 
@@ -189,6 +190,13 @@ private slots:
         QVERIFY(t.click("shape-ellipse"));
         QCOMPARE(tool(), ToolId::Shape);
         QCOMPARE(t.router->toolOptions(Device::Mouse).value("shape").toString(), QStringLiteral("ellipse"));
+        QCOMPARE(t.router->toolOptions(Device::Mouse).value("style").toInt(), 0);
+        QVERIFY(t.click("tool-shapes"));
+        QVERIFY(QMetaObject::invokeMethod(t.find("shapeLineStyle"), "chosen", Q_ARG(QVariant, 1)));
+        QCOMPARE(t.router->toolOptions(Device::Mouse).value("style").toInt(), 1);
+        QCOMPARE(t.router->toolOptions(Device::Mouse).value("shape").toString(), QStringLiteral("ellipse"));
+        QVERIFY(t.click("shape-arrow"));
+        QCOMPARE(t.router->toolOptions(Device::Mouse).value("style").toInt(), 1);
         QVERIFY(t.click("tool-text"));
         QCOMPARE(tool(), ToolId::Text);
         QVERIFY(t.click("tool-note"));
@@ -206,6 +214,42 @@ private slots:
         QCOMPARE(tool(), ToolId::Note);
         t.router->device = Device::Mouse;
         QVERIFY(t.click("tool-select"));
+
+        // While a menu of the selection bar closes, it stays where it was, whether the press ends the selection or
+        // makes another one.
+        for (const QPointF board : {QPointF(-420, 250), QPointF(0, 0)}) {
+            t.canvas()->setView({{0, 0}, 1}, false);
+            t.selection().set({s.objects[0]->id});
+            t.settle();
+            QVERIFY(t.click("selColor"));
+            QVERIFY(t.opened("selColorPopup"));
+            QObject* popup = t.popup("selColorPopup");
+            const auto place = [&] {
+                auto* i = popup->property("background").value<QQuickItem*>();
+                return i->mapToScene({0, 0});
+            };
+            const QPointF was = place(), item = t.canvas()->toScreen(board);
+            const QPoint at = t.canvas()->item()->mapToScene(board.isNull() ? t.canvas()->toScreen(t.doc().object(s.objects[1]->id)->origin) : item).toPoint();
+            QTest::mousePress(t.window, Qt::LeftButton, {}, at);
+            int seen = 0;
+            const auto look = [&] {
+                QElapsedTimer timer;
+                timer.start();
+                while (timer.elapsed() < 250 && popup->property("visible").toBool()) {
+                    ++seen;
+                    const QPointF is = place();
+                    QVERIFY2(std::hypot(is.x() - was.x(), is.y() - was.y()) < 1.5, qPrintable(QStringLiteral("%1, %2 instead of %3, %4").arg(is.x()).arg(is.y()).arg(was.x()).arg(was.y())));
+                    QTest::qWait(5);
+                }
+            };
+            look();
+            QTest::mouseRelease(t.window, Qt::LeftButton, {}, at);
+            look();
+            QVERIFY(seen > 0);
+            QTRY_VERIFY(!popup->property("visible").toBool());
+            t.selection().clear();
+            t.settle();
+        }
 
         // selection bar
         QVERIFY(!t.find("selectionBar"));

@@ -123,6 +123,40 @@ private slots:
             for (const auto& ring : rings) QVERIFY(localBounds(o).adjusted(-0.1, -0.1, 0.1, 0.1).contains(ring.boundingRect()));
         }
     }
+    void lineStyles() {
+        const auto styled = [](const ObjectPtr& o, LineStyle s) { Object n = *o; std::get<ShapeData>(n.data).style = s; return makeObject(std::move(n)); };
+        for (Texture t : {Texture::Pen, Texture::Highlighter}) for (LineStyle s : {LineStyle::Dashed, LineStyle::Dotted}) for (float w : {1.f, 3.f, 12.f}) {
+            const auto count = [&](ShapeKind k, QSizeF size) {
+                Object o = *styled(wbtest::shape(k, {0, 0}, size, w), s);
+                std::get<ShapeData>(o.data).texture = t;
+                const auto rings = g.outline(o, 0.05);
+                if (const QString p = problem(rings); !p.isEmpty()) qWarning() << p;
+                for (const auto& r : rings) if (!localBounds(o).adjusted(-0.1, -0.1, 0.1, 0.1).contains(r.boundingRect())) return -1;
+                const double full = area(g.outline(ink::solid(o), 0.05)), seen = area(rings);
+                return seen > full * 0.15 && seen < full * 0.85 ? int(rings.size()) : -2;
+            };
+            QVERIFY(count(ShapeKind::Line, {300, 0}) >= 4);
+            QVERIFY(count(ShapeKind::Ellipse, {300, 200}) >= 8);
+            // A dash or dot covers every corner.
+            const auto box = styled(wbtest::shape(ShapeKind::Polygon, {0, 0}, {300, 200}, w), s);
+            QVERIFY(count(ShapeKind::Polygon, {300, 200}) >= 8);
+            const auto rings = g.outline(*box, 0.05);
+            for (const QPointF v : box->as<ShapeData>()->vertices) QVERIFY(ink::inside(rings, v * 0.9999));
+            // Both ends of a line are covered, and the gaps can be hit as well.
+            const auto line = styled(wbtest::shape(ShapeKind::Line, {0, 0}, {300, 0}, w), s);
+            const auto l = g.outline(*line, 0.05);
+            QVERIFY(ink::inside(l, {-149.9, 0}) && ink::inside(l, {149.9, 0}));
+            int gaps = 0;
+            for (double x = -149; x < 149; x += 0.5) { gaps += !ink::inside(l, {x, 0}); QVERIFY(g.hit(*line, {x, 0}, 0)); }
+            QVERIFY(gaps > 50);
+        }
+        // Tiny shapes stay visible, enormous ones do not get out of hand.
+        for (LineStyle s : {LineStyle::Dashed, LineStyle::Dotted}) for (ShapeKind k : {ShapeKind::Line, ShapeKind::Polygon, ShapeKind::Ellipse}) {
+            QVERIFY(!g.outline(*styled(wbtest::shape(k, {0, 0}, {4, 4}, 6), s), 0.05).isEmpty());
+            const auto huge = g.outline(*styled(wbtest::shape(k, {0, 0}, {1e6, 5e5}, 1), s), 1);
+            QVERIFY(huge.size() > 100 && huge.size() <= 1010);
+        }
+    }
     void hits() {
         const auto s = written(Texture::Pen, 4, 1);
         const auto r = g.ribbon(*s->as<StrokeData>(), 0.05);

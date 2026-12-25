@@ -11,6 +11,7 @@ private slots:
         b.click({50, 40});
         QVERIFY(b.editing->active());
         QVERIFY(b.edit->hasActiveFocus());
+        QCOMPARE(b.services.router->tool(Device::Mouse), ToolId::Select);   // one text, then the selection tool again
         QCOMPARE(b.d().count(), 1);
         b.type(QStringLiteral("Hello\nyou"));
         QCOMPARE(b.edit->property("text").toString(), QStringLiteral("Hello\nyou"));
@@ -37,6 +38,7 @@ private slots:
         QVERIFY(!b.editing->active());
         QCOMPARE(b.d().count(), 0);
         QVERIFY(!b.d().canUndo());
+        b.services.router->setTool(Device::Mouse, ToolId::Text);
         b.click({0, 0});                                   // existing text, emptied
         b.type(QStringLiteral("ab"));
         b.press(Qt::Key_Escape);

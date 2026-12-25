@@ -35,12 +35,6 @@ std::optional<RecognizedShape> ShapeRecognizer::recognize(const QVector<QPointF>
                                                           qint64 endUs, const std::optional<PreviousLine>& previous) const {
     fit::Fit f = fit::best(world, endUs, previous);
     if (f.kind == fit::Kind::None) return {};
-    if (f.shape == ShapeKind::Line && !f.usesPreviousLine) {
-        // Turn around the middle, so that neither end moves far.
-        const QPointF m = (f.vertices[0] + f.vertices[1]) / 2;
-        f.vertices[1] = fit::snappedEnd(m, f.vertices[1]);
-        f.vertices[0] = 2 * m - f.vertices[1];
-    }
     RecognizedShape r;
     r.shape.kind = f.shape;
     r.shape.vertices = f.vertices;
@@ -56,50 +50,47 @@ std::optional<RecognizedShape> ShapeRecognizer::recognize(const QVector<QPointF>
     return r;
 }
 
+// As in OneNote: the end of a line follows the pen; everything else turns and grows around its middle, so that
+// the place where the pen was held stays under it.
 RecognizedShape ShapeRecognizer::adjust(const RecognizedShape& start, QPointF holdPos, QPointF pen,
-                                        bool keepProportions) const {
+                                        bool steps) const {
     if (start.shape.vertices.isEmpty() || !std::isfinite(pen.x()) || !std::isfinite(pen.y())) return start;
     const QRectF box = boundsOf(start.shape);
     const double size = std::hypot(box.width(), box.height());
-    if (size <= 0 || holdPos == pen) return start;     // the drawing tool leaves out trembling, because it knows the zoom
+    if (size <= 0 || (holdPos == pen && !steps)) return start;     // the drawing tool leaves out trembling, because it knows the zoom
     RecognizedShape r = start;
-    const QPointF hold = turned(holdPos - start.origin, -start.rotation);
-    const QPointF by = turned(pen - holdPos, -start.rotation);
+    const auto snapped = [&](double angle, double period, double limit) {
+        if (steps) return std::round(angle / 45) * 45;
+        const double off = wrapped(angle, period);
+        return std::abs(off) <= limit ? angle - off : angle;
+    };
 
     if (start.shape.kind == ShapeKind::Line) {
         if (start.shape.vertices.size() < 2) return start;
-        const int moving = dist(hold, start.shape.vertices[1]) <= dist(hold, start.shape.vertices[0]) ? 1 : 0;
-        const QPointF fixed = start.shape.vertices[1 - moving], was = start.shape.vertices[moving];
-        const QPointF dir = unit(was - fixed);
-        QPointF end = was + by;
-        if (keepProportions) end = fixed + dir * dot(end - fixed, dir);       // only the length changes
-        if (dot(end - fixed, end - fixed) < MinObjectSize * MinObjectSize) return start;
-        // Snapping is meant for the board's axes, so it uses the direction on the board.
-        end = turned(fit::snappedEnd(turned(fixed, r.rotation), turned(end, r.rotation)), -r.rotation);
-        r.shape.vertices[moving] = end;
-        centre(r);
+        const auto world = [&](int i) { return start.origin + turned(start.shape.vertices[i], start.rotation); };
+        // An arrow is held at its head, which may have been drawn some way past the tip.
+        const int moving = start.shape.headStart != start.shape.headEnd ? int(start.shape.headEnd)
+                                                                        : int(dist(holdPos, world(1)) <= dist(holdPos, world(0)));
+        const QPointF fixed = world(1 - moving), d = pen - fixed;
+        if (norm(d) < MinObjectSize) return start;
+        const double angle = degrees(std::atan2(d.y(), d.x())), to = snapped(angle, 90, SnapLine);
+        const QPointF end = to == angle ? pen : fixed + turned({norm(d), 0}, to);
+        r.origin = (fixed + end) / 2;
+        r.rotation = 0;
+        r.shape.vertices[moving] = end - r.origin;
+        r.shape.vertices[1 - moving] = fixed - r.origin;
         return r;
     }
 
-    const double sideX = hold.x() < box.center().x() ? -1 : 1, sideY = hold.y() < box.center().y() ? -1 : 1;
-    const QPointF fixed(sideX < 0 ? box.right() : box.left(), sideY < 0 ? box.bottom() : box.top());
-    const double w = box.width(), h = box.height();
-    double sx = w > 0 ? (w + sideX * by.x()) / w : 1, sy = h > 0 ? (h + sideY * by.y()) / h : 1;
-    const double minX = w > 0 ? std::min(1.0, MinObjectSize / w) : 1, minY = h > 0 ? std::min(1.0, MinObjectSize / h) : 1;
-    if (keepProportions) {
-        sx = sy = std::max({(sx * w * w + sy * h * h) / (w * w + h * h), minX, minY});
-    } else {
-        sx = std::max(sx, minX);
-        sy = std::max(sy, minY);
-    }
-    if (r.shape.kind == ShapeKind::Ellipse) {
-        const QPointF centreNow(fixed.x() * (1 - sx), fixed.y() * (1 - sy));
-        r.shape.vertices[0] = {start.shape.vertices[0].x() * sx, start.shape.vertices[0].y() * sy};
-        r.origin += turned(centreNow, r.rotation);
-        return r;
-    }
-    for (auto& p : r.shape.vertices) p = {fixed.x() + (p.x() - fixed.x()) * sx, fixed.y() + (p.y() - fixed.y()) * sy};
-    centre(r);
+    const QPointF from = holdPos - start.origin, to = pen - start.origin;
+    const double least = MinObjectSize / std::max(MinObjectSize, std::min(size, std::max(box.width(), box.height())));
+    const double scale = std::max(least, norm(to) / std::max(norm(from), HoldLeastReach * size));
+    double turn = 0;
+    if (norm(from) >= HoldLeastReach * size && norm(to) > 0)
+        turn = degrees(std::atan2(cross(from, to), dot(from, to)));
+    const double angle = std::fmod(snapped(start.rotation + turn, 90, SnapTurn) + 720, 360.0);
+    r.rotation = angle;
+    for (auto& p : r.shape.vertices) p *= scale;
     return r;
 }
 

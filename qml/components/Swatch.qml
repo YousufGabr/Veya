@@ -24,7 +24,7 @@ T.AbstractButton {
                 anchors { fill: parent; margins: b.chosen ? 4 : 0 }
                 radius: width / 2
                 color: b.color
-                border { width: 1; color: "#40000000" }
+                border { width: 1; color: Theme.edge }
             }
         }
         FocusRing { visible: b.visualFocus; radius: width / 2 }

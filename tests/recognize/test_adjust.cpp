@@ -27,19 +27,25 @@ class T : public QObject {
     static bool near(QPointF a, QPointF b) { return dist(a, b) < 1e-6; }
 private slots:
     void lineEndFollows() {
-        const auto start = line({0, 0}, {100, 50});
-        auto r = s.adjust(start, {99, 52}, {129, 92}, false);            // moves by 30, 40
-        QVERIFY(near(world(r, r.shape.vertices[0]), {0, 0}));
-        QVERIFY(near(world(r, r.shape.vertices[1]), {130, 90}));
-        QVERIFY(near(r.shape.vertices[0] + r.shape.vertices[1], {0, 0}));  // origin stays the middle
-        QVERIFY(r.shape.headEnd);
-        r = s.adjust(start, {1, 1}, {-39, 1}, false);                    // the other end
-        QVERIFY(near(world(r, r.shape.vertices[0]), {-40, 0}));
-        QVERIFY(near(world(r, r.shape.vertices[1]), {100, 50}));
-        r = s.adjust(start, {100, 50}, {120, 4}, false);                 // snaps to horizontal
+        auto start = line({0, 0}, {100, 50});
+        for (const QPointF held : {QPointF(99, 52), QPointF(80, 60)}) {   // an arrow is held at its head
+            const auto r = s.adjust(start, held, {129, 92}, false);
+            QVERIFY(near(world(r, r.shape.vertices[0]), {0, 0}));
+            QVERIFY(near(world(r, r.shape.vertices[1]), {129, 92}));
+            QVERIFY(near(r.shape.vertices[0] + r.shape.vertices[1], {0, 0}));  // origin stays the middle
+            QVERIFY(r.shape.headEnd);
+        }
+        auto r = s.adjust(start, {100, 50}, {120, 2}, false);            // snaps to horizontal, but only when very near
         QCOMPARE(world(r, r.shape.vertices[1]).y(), 0.0);
-        r = s.adjust(start, {100, 50}, {170, 60}, true);                 // direction kept
-        QVERIFY(std::abs(cross(world(r, r.shape.vertices[1]), {100, 50})) < 1e-6);
+        r = s.adjust(start, {100, 50}, {120, 7}, false);
+        QVERIFY(near(world(r, r.shape.vertices[1]), {120, 7}));
+        r = s.adjust(start, {100, 50}, {100, 80}, true);                 // Shift: steps of 45 degrees
+        QVERIFY(std::abs(world(r, r.shape.vertices[1]).x() - world(r, r.shape.vertices[1]).y()) < 1e-6);
+        start.shape.headEnd = false;
+        r = s.adjust(start, {1, 1}, {-39, 1}, false);                    // without a head: the nearer end
+        QVERIFY(near(world(r, r.shape.vertices[1]), {100, 50}));
+        QVERIFY(near(world(r, r.shape.vertices[0]), {-39, 1}));
+        QCOMPARE(s.adjust(start, {1, 1}, {99, 50}, false).shape.vertices, start.shape.vertices);   // never too short
     }
     void trembling() {
         for (const auto& start : {line({0, 0}, {100, 50}), box({5, 5}, 120, 80, 20)}) {
@@ -48,27 +54,31 @@ private slots:
             QCOMPARE(r.shape.vertices, start.shape.vertices);
         }
     }
-    void oppositeCornerStays() {
+    void turnsAndGrowsAroundTheMiddle() {
         for (const auto kind : {ShapeKind::Polygon, ShapeKind::Ellipse}) for (const double angle : {0.0, 30.0, 200.0})
-            for (const bool keep : {false, true}) for (int c = 0; c < 4; ++c) {
+            for (const double by : {0.0, 25.0, 130.0, -60.0}) for (const double size : {0.5, 1.0, 3.0}) {
                 const auto start = box({40, -20}, 120, 80, angle, kind);
-                const QPointF at(c % 2 ? 60 : -60, c / 2 ? 40 : -40);
-                const QPointF corner = world(start, at), by(17, -9);
-                const auto r = s.adjust(start, corner, corner + by, keep);
-                const auto half = [](const RecognizedShape& q) {
-                    return q.shape.kind == ShapeKind::Ellipse ? q.shape.vertices[0] : q.shape.vertices[2];
-                };
-                const QPointF h = half(r), sign(c % 2 ? 1 : -1, c / 2 ? 1 : -1);
-                QVERIFY(near(world(r, {-h.x() * sign.x(), -h.y() * sign.y()}), world(start, -at)));
-                if (keep) QVERIFY(std::abs(h.x() / h.y() - 1.5) < 1e-6);
-                else QVERIFY(near(world(r, {h.x() * sign.x(), h.y() * sign.y()}), corner + by));
-                QCOMPARE(r.rotation, start.rotation);
+                const QPointF held = world(start, {-60, -40}), to = start.origin + turned(held - start.origin, by) * size;
+                const auto r = s.adjust(start, held, to, false);
+                QCOMPARE(r.origin, start.origin);
+                QVERIFY(near(r.shape.vertices[0], start.shape.vertices[0] * size));
+                QVERIFY(near(world(r, QPointF(-60, -40) * size), to));    // the held place stays under the pen
+                QVERIFY(r.rotation >= 0 && r.rotation < 360);
             }
+        const auto start = box({0, 0}, 120, 80, 0);
+        QCOMPARE(s.adjust(start, {60, 40}, turned({60, 40}, 6), false).rotation, 0.0);     // snaps when nearly upright
+        QCOMPARE(s.adjust(start, {60, 40}, turned({60, 40}, 86), false).rotation, 90.0);
+        QVERIFY(std::abs(s.adjust(start, {60, 40}, turned({60, 40}, 12), false).rotation - 12) < 1e-6);
+        QCOMPARE(s.adjust(start, {60, 40}, turned({60, 40}, 50), true).rotation, 45.0);    // Shift
     }
-    void neverFlips() {
-        const auto r = s.adjust(box({0, 0}, 100, 100, 0), {50, 50}, {-500, -500}, false);
-        QCOMPARE(r.shape.vertices[2].x() - r.shape.vertices[0].x(), 4.0);
-        QCOMPARE(r.shape.vertices[2].y() - r.shape.vertices[0].y(), 4.0);
+    void staysASize() {
+        const auto start = box({0, 0}, 100, 100, 0);
+        const auto r = s.adjust(start, {50, 50}, {0.001, 0}, false);
+        QVERIFY(std::abs(r.shape.vertices[2].x() - r.shape.vertices[0].x() - 4) < 1e-6);
+        // Held in the middle, for example after a spiral: no wild turning or growing
+        const auto m = s.adjust(start, {0.01, 0}, {0, 20}, false);
+        QCOMPARE(m.rotation, 0.0);
+        QVERIFY(m.shape.vertices[2].x() < 100);
     }
 };
 QTEST_APPLESS_MAIN(T)

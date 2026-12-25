@@ -21,7 +21,7 @@ T.Popup {
     closePolicy: T.Popup.CloseOnEscape
     T.Overlay.modal: Rectangle {
         property bool blocksCanvas: true
-        color: "#59101828"
+        color: Theme.shade
         Behavior on opacity { NumberAnimation { duration: Theme.fast } }
     }
     background: Panel { Accessible.role: Accessible.Dialog; Accessible.name: d.title }

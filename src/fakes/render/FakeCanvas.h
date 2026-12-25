@@ -28,6 +28,7 @@ public:
     void setFaded(const QSet<ObjectId>&) override;
     void setSelectionFrame(const std::optional<SelectionFrame>&) override;
     void setMarquee(const std::optional<QRectF>&) override;
+    void setLasso(const QPolygonF&) override {}
     void setEraserCircle(const std::optional<EraserCircle>&) override;
     void requestThumbnail(QSize max, std::function<void(QImage)>) override;
 signals:

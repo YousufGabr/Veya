@@ -104,7 +104,7 @@ private:
         if (phase == Phase::Press) {
             if (m_active) return true;
             if (blocked(m_window->contentItem(), e->scenePosition())) return false;
-            m_active = get(e->button() == Qt::MiddleButton ? ToolId::Pan : tool(Device::Mouse));
+            m_active = get(e->button() == Qt::MiddleButton || e->button() == Qt::RightButton ? ToolId::Pan : tool(Device::Mouse));
         }
         ITool* t = m_active ? m_active : phase == Phase::Hover ? get(tool(Device::Mouse)) : nullptr;
         if (!t) return false;

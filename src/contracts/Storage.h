@@ -102,6 +102,7 @@ public:
     WB_SETTING(TabletInput, tabletInput, TabletInput)              // default Automatic
     WB_SETTING(PenAction, penButton1, PenButton1)                  // default Select
     WB_SETTING(PenAction, penButton2, PenButton2)                  // default Select
+    WB_SETTING(ThemeMode, theme, Theme)                            // default System
     WB_SETTING(QVector<QRgb>, recentColors, RecentColors)          // newest first, at most 8
     WB_SETTING(QStringList, recentEmoji, RecentEmoji)              // newest first, at most 24
     WB_SETTING(TextRun, textFormat, TextFormat)                    // last used in text boxes; without text and color

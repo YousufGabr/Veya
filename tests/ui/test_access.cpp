@@ -50,8 +50,10 @@ private slots:
         }
         NO_WARNINGS;
     }
+    void contrast_data() { QTest::addColumn<bool>("dark"); QTest::newRow("light") << false; QTest::newRow("dark") << true; }
     void contrast() {
-        UiTest t;
+        QFETCH(bool, dark);
+        UiTest t({1200, 760}, {}, dark);
         QObject* theme = nullptr;
         {
             QQmlComponent c(t.engine.get());
@@ -61,6 +63,7 @@ private slots:
             theme = o->property("t").value<QObject*>();
         }
         QVERIFY(theme);
+        QCOMPARE(theme->property("dark").toBool(), dark);
         const auto light = [](QColor c) {
             const auto f = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
             return 0.2126 * f(c.redF()) + 0.7152 * f(c.greenF()) + 0.0722 * f(c.blueF());
@@ -72,7 +75,7 @@ private slots:
         };
         const auto col = [&](const char* n) { return theme->property(n).value<QColor>(); };
         check("text", col("surface")); check("text", col("pressed")); check("subtle", col("surface")); check("subtle", col("page")); check("subtle", col("hover"));
-        check("#ffffff", col("accent")); check("#ffffff", col("danger")); check("danger", col("surface")); check("accent", col("accentSoft")); check("accent", col("surface"));
+        check("accentText", col("accent")); check("dangerText", col("danger")); check("#ffffff", col("tip")); check("accent", col("raised")); check("text", col("page")); check("subtle", col("raised")); check("danger", col("surface")); check("accent", col("accentSoft")); check("accent", col("surface"));
     }
 };
 WB_TEST_MAIN(T)

@@ -36,6 +36,17 @@ private slots:
             QVERIFY(wbtest::same(**r.value, *o));
         }
     }
+    void lineStyles() {
+        for (const LineStyle s : {LineStyle::Solid, LineStyle::Dashed, LineStyle::Dotted}) {
+            Object o = *wbtest::shape(ShapeKind::Polygon, {0, 0}, {80, 40}, 2);
+            std::get<ShapeData>(o.data).style = s;
+            const auto r = decodeObject(encodeObject(o));
+            QVERIFY(r);
+            QCOMPARE((*r.value)->as<ShapeData>()->style, s);
+            QCOMPARE(encodeObject(**r.value), encodeObject(o));
+            QVERIFY((*r.value)->unknown.isEmpty());
+        }
+    }
     void unknownFieldsSurvive() {
         QCborMap m = QCborValue::fromCbor(encodeObject(*wbtest::emoji({1, 2}))).toMap();
         m[99] = QStringLiteral("newer");

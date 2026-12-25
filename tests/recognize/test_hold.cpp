@@ -9,13 +9,13 @@ class T : public QObject {
         for (double x = 0; x <= length; x += speed / 200, t += 5000) h.add({x, 0}, t);
     }
 private slots:
-    void triggersAfterHalfASecond() {
+    void triggersSoon() {
         HoldDetector h;
         qint64 t = 0;
         move(h, t, 100);
         const qint64 stopped = t;
         h.add({100, 0}, t);
-        QVERIFY(h.holdAtUs() >= stopped + 470'000 && h.holdAtUs() <= stopped + 500'000);
+        QVERIFY(h.holdAtUs() >= stopped + 370'000 && h.holdAtUs() <= stopped + 400'000);
         QCOMPARE(h.holdAtUs(), h.holdAtUs());          // no events: the time does not move
     }
     void tremblingDoesNotPostpone() {
@@ -27,7 +27,7 @@ private slots:
             const qint64 stopped = t;
             for (int i = 0; i < 200; ++i, t += 5000)
                 h.add({100 + wbtest::uniform(r, -1.4, 1.4), wbtest::uniform(r, -1.4, 1.4)}, t);
-            QVERIFY(h.holdAtUs() <= stopped + 520'000);
+            QVERIFY(h.holdAtUs() <= stopped + 420'000);
         }
     }
     void movingPostpones() {
@@ -38,9 +38,9 @@ private slots:
             QVERIFY(h.holdAtUs() < 0 || h.holdAtUs() > t);
         }
         // Still, then moving again: the time starts over
-        for (int i = 0; i < 80; ++i, t += 5000) h.add({200, 0}, t);
+        for (int i = 0; i < 60; ++i, t += 5000) h.add({200, 0}, t);
         h.add({215, 0}, t);
-        QCOMPARE(h.holdAtUs(), t + 500'000);
+        QCOMPARE(h.holdAtUs(), t + 400'000);
     }
     void needsALine() {
         HoldDetector h;

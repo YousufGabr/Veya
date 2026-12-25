@@ -12,7 +12,7 @@ T.TextField {
     verticalAlignment: TextInput.AlignVCenter
     font.pixelSize: Theme.fontSize
     color: Theme.text
-    selectionColor: Theme.accent; selectedTextColor: "white"
+    selectionColor: Theme.accent; selectedTextColor: Theme.accentText
     placeholderTextColor: Theme.subtle
     selectByMouse: true
     Accessible.role: Accessible.EditableText

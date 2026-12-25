@@ -128,14 +128,116 @@ void addPolygon(const QPolygonF& r, Paths64& out) {
     if (a != 0) out.push_back(std::move(p));
 }
 
+// The dashes or dots of a shape's line.
+class Dashes {
+public:
+    Dashes(const ShapeData& h, double tolerance, Paths64& out)
+        : m_half(h.thickness / 2.0), m_tolerance(tolerance), m_out(out),
+          m_round(h.texture != Texture::Highlighter || h.style == LineStyle::Dotted) {
+        const double t = h.thickness;
+        const double seen = h.style == LineStyle::Dotted ? t : std::max(tuning::DashLength * t, tuning::DashLeast);
+        const double gap = h.style == LineStyle::Dotted ? std::max(tuning::DotGap * t, tuning::DotGapLeast) : std::max(tuning::DashGap * t, tuning::DashGapLeast);
+        m_core = m_round ? seen - t : seen;           // round ends add half a thickness on each side
+        m_period = seen + gap;
+    }
+    void line(QPointF a, QPointF b) {                  // a whole dash at each end
+        const std::vector<QPointF> p{a, b};
+        const auto at = measure(p);
+        fit(at.back());
+        const double room = at.back() - m_core;
+        const int n = std::max(1, int(std::lround(room / m_period)));
+        if (room / n < m_period * 0.75) { piece(p, at, 0, at.back(), false, false); return; }
+        for (int k = 0; k <= n; ++k) piece(p, at, k * room / n, k * room / n + m_core, false, false);
+    }
+    void loop(std::vector<QPointF> p) {                // closed; the first point is not repeated
+        const size_t n = p.size();
+        std::vector<size_t> corners;
+        for (size_t i = 0; i < n; ++i) {
+            const QPointF a = p[i] - p[(i + n - 1) % n], b = p[(i + 1) % n] - p[i];
+            if (std::abs(std::atan2(cross(a, b), QPointF::dotProduct(a, b))) > tuning::DashCorner) corners.push_back(i);
+        }
+        if (corners.empty()) {
+            p.push_back(p.front());
+            const auto at = measure(p);
+            const double all = at.back();
+            fit(all);
+            const int count = int(std::lround(all / m_period));
+            if (count < 2) { addRibbon(strip(knots({p.begin(), p.begin() + qsizetype(n)}), true, m_tolerance), false, false, m_tolerance, m_out); return; }
+            for (int k = 0; k < count; ++k) {
+                const double middle = (k + 0.5) * all / count;
+                piece(p, at, middle - m_core / 2, middle + m_core / 2, false, false);
+            }
+            return;
+        }
+        double all = 0;
+        for (size_t i = 0; i < n; ++i) all += length(p[(i + 1) % n] - p[i]);
+        fit(all);
+        for (size_t c = 0; c < corners.size(); ++c) {  // from corner to corner, half a dash at each
+            const size_t from = corners[c], to = corners[(c + 1) % corners.size()] + (c + 1 == corners.size() ? n : 0);
+            std::vector<QPointF> run;
+            for (size_t i = from; i <= to; ++i) run.push_back(p[i % n]);
+            const auto at = measure(run);
+            const double l = at.back();
+            const int count = std::max(1, int(std::lround(l / m_period)));
+            if (l / count < m_period * 0.75) { piece(run, at, 0, l, true, true); continue; }
+            const double core = m_core * std::min(1.0, l / count / m_period);
+            for (int k = 0; k <= count; ++k) {
+                const double middle = k * l / count;
+                piece(run, at, std::max(0.0, middle - core / 2), std::min(l, middle + core / 2), k == 0, k == count);
+            }
+        }
+    }
+
+private:
+    static double length(QPointF d) { return std::hypot(d.x(), d.y()); }
+    static std::vector<double> measure(const std::vector<QPointF>& p) {
+        std::vector<double> at{0};
+        for (size_t i = 1; i < p.size(); ++i) at.push_back(at.back() + length(p[i] - p[i - 1]));
+        return at;
+    }
+    void fit(double all) {                             // not too many
+        const double f = all / (m_period * tuning::MaxDashes);
+        if (f > 1) { m_period *= f; m_core *= f; }
+    }
+    std::vector<Knot> knots(const std::vector<QPointF>& p) const {
+        std::vector<Knot> k;
+        for (const QPointF q : p) k.push_back({q, m_half, 0.5});
+        return k;
+    }
+    void piece(const std::vector<QPointF>& p, const std::vector<double>& at, double from, double to, bool startCorner, bool endCorner) {
+        const auto point = [&](double s, size_t i) {   // between i and i + 1
+            const double l = at[i + 1] - at[i];
+            return p[i] + (p[i + 1] - p[i]) * (l > 0 ? std::clamp((s - at[i]) / l, 0.0, 1.0) : 0.0);
+        };
+        const auto place = [&](double s) { return size_t(std::clamp<qsizetype>(std::upper_bound(at.begin(), at.end(), s) - at.begin() - 1, 0, qsizetype(at.size()) - 2)); };
+        const size_t a = place(from), b = place(to);
+        std::vector<QPointF> part{point(from, a)};
+        for (size_t i = a + 1; i <= b; ++i) part.push_back(p[i]);
+        if (to > from) part.push_back(point(to, b));
+        addRibbon(strip(knots(part), false, m_tolerance), m_round || startCorner, m_round || endCorner, m_tolerance, m_out);
+    }
+
+    const double m_half, m_tolerance;
+    Paths64& m_out;
+    const bool m_round;
+    double m_core, m_period;
+};
+
 void addShape(const ShapeData& h, double tolerance, Paths64& out) {
     const double w = h.thickness / 2.0;
+    const bool solid = h.style == LineStyle::Solid;
     if (h.kind == ShapeKind::Ellipse) {
         if (h.vertices.isEmpty()) return;
         const double rx = std::abs(h.vertices[0].x()), ry = std::abs(h.vertices[0].y());
         const int n = std::clamp(4 * arcSteps(std::max(rx, ry) + w, M_PI / 2, tolerance / 2), 16, 2000);
         std::vector<Knot> k;
         for (int i = 0; i < n; ++i) k.push_back({{rx * std::cos(2 * M_PI * i / n), ry * std::sin(2 * M_PI * i / n)}, w, 0.5});
+        if (!solid && std::max(rx, ry) > 0) {
+            std::vector<QPointF> p;
+            for (const auto& q : k) p.push_back(q.p);
+            Dashes(h, tolerance / 2, out).loop(std::move(p));
+            return;
+        }
         addRibbon(strip(k, true, tolerance / 2), false, false, tolerance / 2, out);
         return;
     }
@@ -145,27 +247,15 @@ void addShape(const ShapeData& h, double tolerance, Paths64& out) {
         const auto heads = arrowHeads(h);
         for (const auto& t : heads) addPolygon(t, out);
         if (v.size() < 2) { if (!v.isEmpty()) addRibbon(strip({{v[0], w, 0.5}}, false, tolerance), true, true, tolerance, out); return; }
-        // Under an arrowhead the line ends flat at the head's base, so the tip stays sharp.
-        const QPointF d = unit(v[1] - v[0]);
-        const double len = std::hypot(v[1].x() - v[0].x(), v[1].y() - v[0].y());
-        const auto shorter = [&](const QPolygonF& head) {
-            const QPointF base = (head[1] + head[2]) / 2;
-            return std::hypot(head[0].x() - base.x(), head[0].y() - base.y()) * 0.9 - w;
-        };
-        double a = 0, b = len;
-        qsizetype i = 0;
-        const bool end = h.headEnd && i < heads.size();
-        if (end) b -= std::max(0.0, shorter(heads[i++]));
-        const bool start = h.headStart && i < heads.size();
-        if (start) a += std::max(0.0, shorter(heads[i]));
-        if (b <= a) return;
+        if (!solid) { Dashes(h, tolerance, out).line(v[0], v[1]); return; }
         const bool round = h.texture != Texture::Highlighter;
-        addRibbon(strip({{v[0] + d * a, w, 0.5}, {v[0] + d * b, w, 0.5}}, false, tolerance), round && !start, round && !end, tolerance, out);
+        addRibbon(strip({{v[0], w, 0.5}, {v[1], w, 0.5}}, false, tolerance), round || h.headStart, round || h.headEnd, tolerance, out);
         return;
     }
     if (v.size() > 1 && v.first() == v.last()) v.removeLast();
     const qsizetype n = v.size();
     if (n == 0) return;
+    if (!solid && n > 2) { Dashes(h, tolerance, out).loop({v.begin(), v.end()}); return; }
     for (qsizetype i = 0; i < n; ++i) {       // edges
         const QPointF a = v[i], b = v[(i + 1) % n], m = normalOf(unit(b - a)) * w;
         if (a != b) addPolygon({a - m, b - m, b + m, a + m}, out);
@@ -201,6 +291,11 @@ double distance(QPointF a, QPointF b, QPointF c, QPointF d) {
     const double u = cross(b - a, c - a), v = cross(b - a, d - a), s = cross(d - c, a - c), t = cross(d - c, b - c);
     if (((u > 0 && v < 0) || (u < 0 && v > 0)) && ((s > 0 && t < 0) || (s < 0 && t > 0))) return 0;
     return std::min({distance(a, c, d), distance(b, c, d), distance(c, a, b), distance(d, a, b)});
+}
+
+Object solid(Object o) {
+    if (auto* h = std::get_if<ShapeData>(&o.data)) h->style = LineStyle::Solid;
+    return o;
 }
 
 QPointF toLocal(const Object& o, QPointF world) {
@@ -327,7 +422,8 @@ bool Geometry::hit(const Object& o, QPointF world, double tolerance) const {
         }
         return false;
     }
-    const auto rings = outline(o, 0.1);
+    // The gaps of a dashed line belong to it, or it would be hard to take hold of.
+    const auto rings = outline(solid(o), 0.1);
     if (inside(rings, p)) return true;
     for (const auto& r : rings)
         for (qsizetype i = 0, n = r.size(), j = n - 1; i < n; j = i++) if (distance(p, r[j], r[i]) <= tolerance) return true;

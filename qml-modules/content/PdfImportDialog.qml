@@ -13,10 +13,15 @@ Popup {
     property bool checking
     property string message
     property var waiting: []                  // files asked for while the dialog is open
-    readonly property color accent: "#2a63d6"
-    readonly property color ink: "#1f2328"
-    readonly property color subtle: "#5b6470"
-    readonly property color danger: "#c22f2f"
+    readonly property bool dark: Application.styleHints.colorScheme === Qt.ColorScheme.Dark    // as in Theme.qml
+    readonly property color accent: dark ? "#7fa8ff" : "#2a63d6"
+    readonly property color onAccent: dark ? "#0f1a2e" : "#ffffff"
+    readonly property color ink: dark ? "#eceef1" : "#1f2328"
+    readonly property color subtle: dark ? "#a9b2be" : "#5b6470"
+    readonly property color danger: dark ? "#ff8a80" : "#c22f2f"
+    readonly property color surface: dark ? "#24272c" : "#ffffff"
+    readonly property color outline: dark ? "#7a8491" : "#8a94a1"
+    readonly property color hover: dark ? "#30343b" : "#eef1f5"
     readonly property string file: path.substring(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)
     readonly property string range: some.checked ? field.text : ""
     readonly property var choice: Content.choosePages(range, pages)
@@ -78,10 +83,10 @@ Popup {
     padding: 24
     modal: true; focus: true
     closePolicy: Popup.CloseOnEscape
-    Overlay.modal: Rectangle { property bool blocksCanvas: true; color: "#59101828" }
+    Overlay.modal: Rectangle { property bool blocksCanvas: true; color: dialog.dark ? "#99000000" : "#59101828" }
     background: Rectangle {
         property bool blocksCanvas: true
-        radius: 12; color: "white"; border.color: "#dfe3e8"
+        radius: 12; color: dialog.surface; border.color: dialog.dark ? "#3b414a" : "#dfe3e8"
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("Add PDF")
     }
@@ -96,11 +101,11 @@ Popup {
         font.pixelSize: 14
         color: dialog.ink
         placeholderTextColor: dialog.subtle
-        selectionColor: dialog.accent; selectedTextColor: "white"
+        selectionColor: dialog.accent; selectedTextColor: dialog.onAccent
         selectByMouse: true
         background: Rectangle {
-            radius: 8; color: "white"
-            border { width: f.activeFocus || f.invalid ? 2 : 1; color: f.invalid ? dialog.danger : f.activeFocus ? dialog.accent : "#8a94a1" }
+            radius: 8; color: dialog.surface
+            border { width: f.activeFocus || f.invalid ? 2 : 1; color: f.invalid ? dialog.danger : f.activeFocus ? dialog.accent : dialog.outline }
         }
     }
     component Choice: RadioButton {
@@ -110,7 +115,8 @@ Popup {
         indicator: Rectangle {
             x: r.leftPadding; y: (r.height - height) / 2
             width: 18; height: 18; radius: 9
-            border { width: r.checked ? 5 : 1.5; color: r.checked ? dialog.accent : "#8a94a1" }
+            color: dialog.surface
+            border { width: r.checked ? 5 : 1.5; color: r.checked ? dialog.accent : dialog.outline }
             Rectangle { anchors { fill: parent; margins: -3 } radius: 12; color: "transparent"; border { width: 2; color: dialog.accent } visible: r.visualFocus }
         }
         contentItem: Text { leftPadding: 26; text: r.text; font: r.font; color: dialog.ink; verticalAlignment: Text.AlignVCenter }
@@ -122,14 +128,14 @@ Popup {
         font.pixelSize: 14
         contentItem: Text {
             text: b.text; font: b.font; textFormat: Text.PlainText
-            color: !b.enabled ? "#a5adb8" : b.highlighted ? "white" : dialog.ink
+            color: !b.enabled ? (dialog.dark ? "#656e7a" : "#a5adb8") : b.highlighted ? dialog.onAccent : dialog.ink
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
         }
         background: Rectangle {
             radius: 8
-            color: !b.enabled ? "#eef1f5" : b.highlighted ? (b.down ? "#1c479e" : b.hovered ? "#2356bd" : dialog.accent)
-                                                          : b.down ? "#e0e5ec" : b.hovered ? "#eef1f5" : "white"
-            border { width: b.highlighted || !b.enabled ? 0 : 1; color: "#8a94a1" }
+            color: !b.enabled ? dialog.hover : b.highlighted ? (b.down ? (dialog.dark ? "#b4ccff" : "#1c479e") : b.hovered ? (dialog.dark ? "#9abaff" : "#2356bd") : dialog.accent)
+                                                          : b.down ? (dialog.dark ? "#3b4048" : "#e0e5ec") : b.hovered ? dialog.hover : dialog.surface
+            border { width: b.highlighted || !b.enabled ? 0 : 1; color: dialog.outline }
             Rectangle { anchors { fill: parent; margins: -3 } radius: 11; color: "transparent"; border { width: 2; color: dialog.accent } visible: b.visualFocus }
         }
     }

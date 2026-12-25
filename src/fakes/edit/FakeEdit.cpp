@@ -64,6 +64,8 @@ struct Actions final : QObject, IEditActions {
         m->session.document().apply(c);
         m->selection.set(ids);
     }
+    void setLineStyle(LineStyle) override {}
+    bool holds(QPointF) const override { return false; }
     void copy() override { if (const auto s = selected(); !s.isEmpty()) m_clipboard = s; }
     void cut() override { copy(); deleteSelected(); }
     void paste(std::optional<QPointF> at) override {

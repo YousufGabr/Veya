@@ -176,7 +176,7 @@ struct UiTest {
     std::unique_ptr<QQmlApplicationEngine> engine;
     QQuickWindow* window = nullptr;
 
-    explicit UiTest(QSize size = {1200, 760}, const QString& early = {}) {
+    explicit UiTest(QSize size = {1200, 760}, const QString& early = {}, bool dark = qEnvironmentVariableIsSet("WB_DARK")) {
         g_warnings.clear();
         g_previous = qInstallMessageHandler(collect);
         Services& s = services;
@@ -189,6 +189,7 @@ struct UiTest {
         installContent(s); installRender(s); installEdit(s); installExport(s); installInput(s);
         s.exporter = exporter = s.make<TestExporter>(*s.exporter);
         s.router = router = s.make<TestRouter>(*s.router);
+        s.settings->setTheme(dark ? ThemeMode::Dark : ThemeMode::Light);   // not the computer's
         installUi(s);
         if (!early.isEmpty()) router->tell(early);
         start(size);

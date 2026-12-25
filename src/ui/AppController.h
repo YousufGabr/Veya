@@ -16,6 +16,7 @@ class AppController final : public QObject {
     Q_PROPERTY(QString screen READ screen NOTIFY screenChanged)        // "home", "board", "settings"
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY reducedMotionChanged)
+    Q_PROPERTY(bool dark READ dark NOTIFY darkChanged)                 // colors of the interface
     Q_PROPERTY(wb::BoardsModel* boards READ boards CONSTANT)
     Q_PROPERTY(QString folder READ folder NOTIFY folderChanged)
     Q_PROPERTY(QRect windowPlace READ windowPlace CONSTANT)   // where the window opens
@@ -29,6 +30,7 @@ public:
     QString screen() const { return m_screen; }
     bool loading() const { return m_loading; }
     bool reducedMotion() const { return m_reducedMotion; }
+    static bool dark();
     BoardsModel* boards() { return &m_boards; }
     QString folder() const;
     QRect windowPlace();
@@ -62,6 +64,7 @@ signals:
     void screenChanged();
     void loadingChanged();
     void reducedMotionChanged();
+    void darkChanged();
     void folderChanged();
     void message(QString text, QString action);
     // kind: "damaged", "inUse", "failed", "notSaved". backup: time of the newest one, or empty
@@ -73,6 +76,7 @@ private:
     void saveWindowPlace();
     void setLoading(bool);
     void readMotion();
+    void applyTheme();
     void openPending();
     void finishLeaving();
     Services& m_services;

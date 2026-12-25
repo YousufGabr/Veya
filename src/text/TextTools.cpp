@@ -33,8 +33,8 @@ struct TextTool final : ITool {
             m_down = false;
             if (m_dragging) c.canvas.setMarquee({});
             if (!m_target.isNull()) m_editing.start(m_target, m_start);
-            else if (m_dragging) place(c, QRectF(m_start, e.board).normalized());
-            else if (!m_ignore) place(c, {});
+            else if (m_dragging) place(c, e.device, QRectF(m_start, e.board).normalized());
+            else if (!m_ignore) place(c, e.device, {});
             break;
         case Phase::Cancel: cancel(c); break;
         case Phase::Hover: break;
@@ -56,7 +56,8 @@ private:
         }
         return {};
     }
-    void place(ToolContext&, const QRectF& area) {
+    void place(ToolContext& c, Device device, const QRectF& area) {
+        if (c.session.readOnly()) return;
         // The size of an empty line in the current format, so that typing starts where the click was.
         TextRun sample = m_editing.newTextFormat(false);
         sample.text = QStringLiteral("x");
@@ -74,6 +75,8 @@ private:
         const double top = area.isNull() ? m_start.y() - height / 2 : area.top();
         const double left = area.isNull() ? m_start.x() : area.left();
         o.origin = {left + t.width / 2, top + height / 2};
+        // One text at a time, as in Microsoft Whiteboard. Before the editing starts, because a change of the tool ends it.
+        if (c.services.router) c.services.router->setTool(device, ToolId::Select);
         m_editing.create(o);
     }
     TextEditing& m_editing;

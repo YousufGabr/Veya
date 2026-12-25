@@ -23,7 +23,7 @@ T.AbstractButton {
     }
     background: Rectangle {
         radius: 6
-        color: b.checked ? Theme.surface : b.hovered ? Theme.pressed : "transparent"
+        color: b.checked ? Theme.raised : b.hovered ? Theme.pressed : "transparent"
         border { width: b.checked ? 1 : 0; color: Theme.accent }
         FocusRing { visible: b.visualFocus }
     }

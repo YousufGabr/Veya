@@ -6,7 +6,7 @@
 namespace wb::fit {
 
 enum class Kind { None, Line, Arrow, DoubleArrow, Circle, Ellipse, Triangle, Square, Rectangle, Diamond, Quad,
-                  Pentagon, Hexagon };
+                  Pentagon, Hexagon, Star, Heart };
 
 struct Fit {
     Kind kind = Kind::None;
@@ -22,10 +22,12 @@ geo::Points prepared(const geo::Points& raw);        // without repeated points 
 Fit line(const geo::Points& prepared);
 Fit arrow(const geo::Points& prepared);
 Fit headOnLine(const geo::Points& prepared, const PreviousLine&);
-Fit closedShape(const geo::Points& prepared);        // None if it is open or unclear
+Fit closedShape(const geo::Points& prepared);        // None if it is open
 Fit best(const geo::Points& raw, qint64 endUs, const std::optional<PreviousLine>&);
 
-// Turns the end around the fixed one if the line is nearly horizontal or vertical.
-QPointF snappedEnd(QPointF fixed, QPointF end);
+// For a closed outline of evenly spaced points
+Fit star(const geo::Points& outline, double size);
+Fit heart(const geo::Points& outline, double size);
+void tidyPolygon(Fit&);                              // makes sides, angles and direction regular
 
 }  // namespace wb::fit

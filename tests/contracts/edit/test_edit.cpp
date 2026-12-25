@@ -79,12 +79,14 @@ private slots:
         wbtest::TestBoard b;
         for (const char* k : {"line", "rectangle", "ellipse", "triangle", "diamond"}) {
             const auto t = b.services.newTool(ToolId::Shape);
+            b.selection.clear();                // as choosing the tool does; the handles of the last shape would come first
             b.use(*t, {{0, 0}, {50, 40}, {100, 80}}, {{QStringLiteral("shape"), QString::fromLatin1(k)}});
             const auto o = b.doc().inOrder().last();
             QCOMPARE(o->type(), ObjectType::Shape);
             QCOMPARE(o->as<ShapeData>()->thickness, b.context->pen.thickness);
             QVERIFY(QLineF(o->origin, {50, 40}).length() < 1);
         }
+        b.selection.clear();
         const auto t = b.services.newTool(ToolId::Arrow);
         b.use(*t, {{0, 0}, {50, 40}, {100, 80}}, {{QStringLiteral("double"), true}});
         QVERIFY(b.doc().inOrder().last()->as<ShapeData>()->headStart && b.doc().inOrder().last()->as<ShapeData>()->headEnd);

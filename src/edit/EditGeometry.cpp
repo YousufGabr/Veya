@@ -1,4 +1,5 @@
 #include "EditGeometry.h"
+#include <QLineF>
 #include <QTextDocument>
 #include <algorithm>
 #include <cmath>
@@ -82,7 +83,7 @@ QRectF coreBounds(const Object& o) {
     return localBounds(o);
 }
 
-SelectionFrame frameOf(const QVector<ObjectPtr>& objects) {
+SelectionFrame boxOf(const QVector<ObjectPtr>& objects) {
     if (objects.size() == 1) {
         const Object& o = *objects.first();
         const QRectF r = localBounds(o);
@@ -91,6 +92,34 @@ SelectionFrame frameOf(const QVector<ObjectPtr>& objects) {
     Extent e;
     for (const auto& o : objects) e.add(worldBounds(*o));
     return {e.rect().center(), e.rect().size(), 0, true, {}};
+}
+
+bool isLine(const Object& o) {
+    const auto* s = o.as<ShapeData>();
+    return s && s->kind == ShapeKind::Line && s->vertices.size() == 2;
+}
+std::pair<QPointF, QPointF> lineEnds(const Object& o) {
+    const auto& v = o.as<ShapeData>()->vertices;
+    return {o.origin + turned(v[0], o.rotation), o.origin + turned(v[1], o.rotation)};
+}
+ObjectPtr withEnds(const ObjectPtr& line, QPointF from, QPointF to) {
+    Object o = *line;
+    const QPointF half = turned((to - from) / 2, -o.rotation);
+    std::get<ShapeData>(o.data).vertices = {-half, half};
+    o.origin = (from + to) / 2;
+    return makeObject(std::move(o));
+}
+
+SelectionFrame frameOf(const QVector<ObjectPtr>& objects) {
+    if (objects.size() != 1 || !isLine(*objects.first())) return boxOf(objects);
+    const auto [a, b] = lineEnds(*objects.first());
+    const QPointF d = b - a;
+    double angle = d.isNull() ? 0 : qRadiansToDegrees(std::atan2(d.y(), d.x()));
+    if (angle > 90) angle -= 180;              // the rotation handle is always on the upper side
+    else if (angle <= -90) angle += 180;
+    SelectionFrame f{(a + b) / 2, {std::hypot(d.x(), d.y()), double(objects.first()->as<ShapeData>()->thickness)}, angle, true, {}};
+    f.line = true;
+    return f;
 }
 
 QPointF inFrameAxes(const SelectionFrame& f, QPointF board) { return turned(board - f.center, -f.rotation); }
@@ -112,6 +141,10 @@ std::optional<Handle> handleAt(const SelectionFrame& f, const ICanvas& canvas, Q
         const double d = p[axis] - side * half[axis];
         return std::abs(d) <= (d * side > 0 ? reach : std::min(reach, half[axis] / 2));
     };
+    if (f.line) {                              // the closer end
+        const int end = p[0] < 0 ? -1 : 1;
+        return near(0, end) && std::abs(p[1]) <= reach ? std::optional(Handle{end, 0}) : std::nullopt;
+    }
     std::optional<Handle> best;
     double bestDistance = INFINITY;
     for (const Handle h : {Handle{-1, -1}, {1, -1}, {1, 1}, {-1, 1}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
@@ -156,6 +189,34 @@ double shareInside(const Object& o, const QRectF& r) {
         last = p;
     }
     return all > 0 ? inside / all : first ? 1 : 0;
+}
+
+double shareInside(const Object& o, const QPolygonF& area) {
+    const auto in = [&](QPointF p) { return area.containsPoint(p, Qt::WindingFill); };
+    const QTransform t = worldTransform(o);
+    QVector<QPointF> line;     // as above: lines by their length, everything else by its area
+    if (const auto* s = o.as<StrokeData>()) for (const auto& p : s->points) line << t.map(QPointF(p.x, p.y));
+    else if (isLine(o)) for (const QPointF p : o.as<ShapeData>()->vertices) line << t.map(p);
+    int inside = 0;
+    if (line.isEmpty()) {
+        constexpr int Grid = 9;
+        const QRectF b = localBounds(o);
+        for (int y = 0; y < Grid; ++y) for (int x = 0; x < Grid; ++x)
+            inside += in(t.map(QPointF(b.left() + (x + 0.5) / Grid * b.width(), b.top() + (y + 0.5) / Grid * b.height())));
+        return double(inside) / (Grid * Grid);
+    }
+    constexpr int Samples = 64;
+    double all = 0;
+    for (qsizetype i = 1; i < line.size(); ++i) all += QLineF(line[i - 1], line[i]).length();
+    if (!(all > 0)) return in(line.first());
+    double at = 0;
+    int k = 0;
+    for (qsizetype i = 1; i < line.size() && k < Samples; ++i) {
+        const double l = QLineF(line[i - 1], line[i]).length();
+        for (double next; k < Samples && (next = (k + 0.5) / Samples * all) <= at + l; ++k) inside += in(line[i - 1] + (line[i] - line[i - 1]) * (l > 0 ? (next - at) / l : 0));
+        at += l;
+    }
+    return double(inside) / std::max(k, 1);
 }
 
 // ---- resizing

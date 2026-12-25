@@ -22,6 +22,7 @@ Paths64 parts(const Ribbon&, double tolerance);
 int arcSteps(double radius, double angle, double tolerance);   // straight pieces for a part of a circle
 double distance(QPointF p, QPointF a, QPointF b);              // to a straight piece
 double distance(QPointF a, QPointF b, QPointF c, QPointF d);   // between two straight pieces
+Object solid(Object);                                          // a dashed shape without its gaps
 QPointF toLocal(const Object&, QPointF world);
 bool inside(const QVector<QPolygonF>&, QPointF);               // odd-even
 

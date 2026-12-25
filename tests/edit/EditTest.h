@@ -32,9 +32,10 @@ struct SpyCanvas final : ICanvas {
     void setFaded(const QSet<ObjectId>& s) override { faded = s; real.setFaded(s); }
     void setSelectionFrame(const std::optional<SelectionFrame>& f) override { frame = f; real.setSelectionFrame(f); }
     void setMarquee(const std::optional<QRectF>& r) override { marquee = r; real.setMarquee(r); }
+    void setLasso(const QPolygonF& p) override { lasso = p; real.setLasso(p); }
     void setEraserCircle(const std::optional<EraserCircle>& e) override { circle = e; real.setEraserCircle(e); }
     void requestThumbnail(QSize s, std::function<void(QImage)> f) override { real.requestThumbnail(s, std::move(f)); }
-    bool clean() const { return preview.isEmpty() && lifted.isEmpty() && hidden.isEmpty() && faded.isEmpty() && !marquee; }
+    bool clean() const { return preview.isEmpty() && lifted.isEmpty() && hidden.isEmpty() && faded.isEmpty() && !marquee && lasso.isEmpty(); }
     ICanvas& real;
     bool forward = true;       // false: previews are not drawn, to measure only this module
     QVector<ObjectPtr> preview;
@@ -42,6 +43,7 @@ struct SpyCanvas final : ICanvas {
     QTransform liftedBy;
     std::optional<SelectionFrame> frame;
     std::optional<QRectF> marquee;
+    QPolygonF lasso;
     std::optional<EraserCircle> circle;
 };
 

@@ -10,11 +10,19 @@ constexpr double LeastDragPx = 4, SnapDegrees = 15;
 
 class ShapeTool final : public ITool {
 public:
-    ShapeTool(Actions& a, bool arrow) : m_actions(a), m_arrow(arrow) {}
+    ShapeTool(Actions& a, bool arrow) : m_actions(a), m_select(makeSelectTool(a)), m_arrow(arrow) {}
     ~ShapeTool() override { m_actions.end(this); }
 
     void event(const PointerEvent& e, ToolContext& c) override {
         if (e.phase == Phase::Cancel) { cancel(c); return; }
+        // The shape drawn last is still selected and shows its handles, so they have to work.
+        if (e.phase == Phase::Hover || e.phase == Phase::Press)
+            m_handle = !m_down && m_actions.editable() && m_actions.frame() && handleAt(*m_actions.frame(), c.canvas, e.screen);
+        if (m_handle) {
+            m_select->event(e, c);
+            if (e.phase == Phase::Release) m_handle = false;
+            return;
+        }
         if (e.phase == Phase::Press) {
             cancel(c);
             if (c.services.textEditing && c.services.textEditing->active()) c.services.textEditing->commit();
@@ -36,12 +44,13 @@ public:
         }
     }
     void cancel(ToolContext& c) override {
+        if (std::exchange(m_handle, false)) m_select->cancel(c);
         if (!m_down) return;
         m_down = false;
         c.canvas.setPreview({});
         m_actions.end(this);
     }
-    QCursor cursor() const override { return Qt::CrossCursor; }
+    QCursor cursor() const override { return m_handle ? m_select->cursor() : QCursor(Qt::CrossCursor); }
 
 private:
     ObjectPtr build(const PointerEvent& e, const ToolContext& c) const {
@@ -52,6 +61,7 @@ private:
         s.texture = c.pen.texture;
         s.color = c.pen.color;
         s.thickness = c.pen.thickness;
+        s.style = LineStyle(std::clamp(c.options.value(QStringLiteral("style")).toInt(), 0, 2));
         if (kind == u"line") {
             if (shift) {
                 const double l = std::hypot(to.x(), to.y()), step = qDegreesToRadians(SnapDegrees);
@@ -80,8 +90,9 @@ private:
     }
 
     Actions& m_actions;
+    const std::unique_ptr<ITool> m_select;
     const bool m_arrow;
-    bool m_down = false;
+    bool m_down = false, m_handle = false;    // drawing; or at a handle of the selection
     PointerEvent m_start;
     ObjectId m_id;
 };

@@ -28,8 +28,9 @@ public:
     virtual ~IShapeRecognizer() = default;
     virtual std::optional<RecognizedShape> recognize(const QVector<QPointF>& world, const PenProfile&,
                                                      qint64 endUs, const std::optional<PreviousLine>&) const = 0;
+    // The pen moved on while it is held down. steps: only angles in steps of 45 degrees (Shift).
     virtual RecognizedShape adjust(const RecognizedShape& start, QPointF holdPos, QPointF pen,
-                                   bool keepProportions) const = 0;
+                                   bool steps) const = 0;
 };
 class IScribbleDetector {
 public:

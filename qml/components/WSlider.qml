@@ -24,7 +24,7 @@ T.Slider {
         x: s.leftPadding + s.visualPosition * (s.availableWidth - width)
         y: Math.round((s.height - height) / 2)
         width: 18; height: 18; radius: 9
-        color: "white"
+        color: Theme.surface
         border { width: s.pressed ? 6 : 5; color: Theme.accent }
         FocusRing { visible: s.visualFocus; radius: 12 }
     }

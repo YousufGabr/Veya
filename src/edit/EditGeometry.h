@@ -14,13 +14,18 @@ struct Handle {
 
 QPointF turned(QPointF, double degrees);
 QRectF coreBounds(const Object&);              // local, without line thickness and arrow heads
-SelectionFrame frameOf(const QVector<ObjectPtr>&);   // not for an empty list
+SelectionFrame boxOf(const QVector<ObjectPtr>&);     // not for an empty list
+SelectionFrame frameOf(const QVector<ObjectPtr>&);   // the same, but a single line gets its own kind of frame
+bool isLine(const Object&);
+std::pair<QPointF, QPointF> lineEnds(const Object&);            // of a line, on the board
+ObjectPtr withEnds(const ObjectPtr& line, QPointF from, QPointF to);
 std::optional<Handle> handleAt(const SelectionFrame&, const ICanvas&, QPointF screen);
 QPointF inFrameAxes(const SelectionFrame&, QPointF board);   // relative to the frame's centre
 bool contains(const SelectionFrame&, QPointF board);
 bool touches(const Object&, const IInkGeometry&, QPointF board, double tolerance);
 ObjectPtr topmost(const Document&, const IInkGeometry&, QPointF board, double tolerance);
 double shareInside(const Object&, const QRectF& board);      // 0 to 1
+double shareInside(const Object&, const QPolygonF& board);
 
 // Resizes objects together so that the frame around them follows the pointer exactly, although line
 // thickness may grow, stay the same, or do both within one selection.

@@ -24,6 +24,7 @@ class BoardController final : public QObject {
     Q_PROPERTY(QString penTool READ penTool NOTIFY toolChanged)
     Q_PROPERTY(bool tabletSeen READ tabletSeen NOTIFY toolChanged)
     Q_PROPERTY(QString shapeKind READ shapeKind NOTIFY toolChanged)        // the last one chosen
+    Q_PROPERTY(int lineStyle READ lineStyle NOTIFY toolChanged)            // of new shapes, see LineStyle
     Q_PROPERTY(QColor noteFill READ noteFill NOTIFY toolChanged)
     Q_PROPERTY(double zoom READ zoom NOTIFY viewChanged)
     Q_PROPERTY(QVariantMap selection READ selection NOTIFY selectionChanged)
@@ -58,6 +59,7 @@ public:
     QString penTool() const;
     bool tabletSeen() const { return m_services.router->tabletSeen(); }
     QString shapeKind() const { return m_shape; }
+    int lineStyle() const { return int(m_lineStyle); }
     QColor noteFill() const { return QColor(m_noteFill); }
     double zoom() const { return m_canvas && m_session ? m_canvas->view().zoom : 1; }
     QVariantMap selection() const { return m_selectionInfo; }
@@ -69,6 +71,8 @@ public:
     Q_INVOKABLE void useTool(const QString& name, const QVariantMap& options = {});
     Q_INVOKABLE QString clickTool() const;              // the tool of the device that pressed the last button
     Q_INVOKABLE void useShape(const QString& kind);    // also "arrow" and "doubleArrow"
+    Q_INVOKABLE void useLineStyle(int);                // for new shapes
+    Q_INVOKABLE void setLineStyle(int);                // of the selection
     Q_INVOKABLE void useNote(const QColor& fill);
     Q_INVOKABLE void usePen(int index);
     Q_INVOKABLE void run(const QString& id);           // an entry of the shortcut table
@@ -101,6 +105,7 @@ private slots:
     void onView();
 private:
     void setTool(Device, ToolId, const QVariantMap&);
+    std::pair<ToolId, QVariantMap> shapeTool() const;  // for the shape and line style chosen last
     void run(const QByteArray& id, Device, std::optional<QPointF> pointer = {});  // pointer: on the board, for pasting
     bool plainKey(const QKeyEvent&);
     void applyPen();
@@ -119,6 +124,7 @@ private:
     QUuid m_penId, m_lastInk, m_lastHighlighter;       // ids of pens
     QHash<QUuid, QUuid> m_penOfBoard;
     QString m_shape = QStringLiteral("rectangle"), m_saveText = QStringLiteral("saved");
+    LineStyle m_lineStyle = LineStyle::Solid;
     QRgb m_noteFill = 0xfffff2a8;
     QVariantMap m_selectionInfo;
     QRectF m_selectionBounds;                          // board

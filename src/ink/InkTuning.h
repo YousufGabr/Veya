@@ -65,6 +65,14 @@ inline constexpr double InkTaperShare = 0.35;   // nor than this share of the li
 // ---- Pencil grain in exports ---------------------------------------------------------------------
 inline constexpr double GrainGrid = 0.25;       // finest grid, board units. The grain's details are about 0.4
 
+// ---- Dashed and dotted lines of shapes ------------------------------------------------------------
+// Visible lengths as a multiple of the thickness, but at least so many board units. They are stretched a little so that
+// they fit the line evenly, and corners are always covered.
+inline constexpr double DashLength = 3, DashLeast = 8, DashGap = 2, DashGapLeast = 5;
+inline constexpr double DotGap = 1.2, DotGapLeast = 3;
+inline constexpr double DashCorner = 0.5;       // a turn sharper than this is a corner, radians
+inline constexpr int MaxDashes = 1000;          // of one shape; longer lines get longer dashes
+
 // ---- Erasing -------------------------------------------------------------------------------------
 inline constexpr double MinPieceArea = 0.5;     // smaller leftovers disappear, square units
 inline constexpr qsizetype MaxPiecePoints = 20000;

@@ -11,6 +11,7 @@ class SettingsController final : public QObject {
     Q_PROPERTY(bool scribbleToErase READ scribbleToErase WRITE setScribbleToErase NOTIFY changed)
     Q_PROPERTY(bool exportPattern READ exportPattern WRITE setExportPattern NOTIFY changed)
     Q_PROPERTY(int thicknessPolicy READ thicknessPolicy WRITE setThicknessPolicy NOTIFY changed)
+    Q_PROPERTY(int theme READ theme WRITE setTheme NOTIFY changed)
     Q_PROPERTY(int eraseMode READ eraseMode WRITE setEraseMode NOTIFY changed)
     Q_PROPERTY(double eraserSize READ eraserSize WRITE setEraserSize NOTIFY changed)
     Q_PROPERTY(int tabletInput READ tabletInput WRITE setTabletInput NOTIFY changed)
@@ -33,6 +34,8 @@ public:
     void setExportPattern(bool v) { m_s.setExportPattern(v); }
     int thicknessPolicy() const { return int(m_s.thicknessPolicy()); }
     void setThicknessPolicy(int v) { m_s.setThicknessPolicy(ThicknessPolicy(v)); }
+    int theme() const { return int(m_s.theme()); }
+    void setTheme(int v) { m_s.setTheme(ThemeMode(v)); }
     int eraseMode() const { return int(m_s.eraseMode()); }
     void setEraseMode(int v) { m_s.setEraseMode(EraseMode(v)); }
     double eraserSize() const { return m_s.eraserSizePx(); }

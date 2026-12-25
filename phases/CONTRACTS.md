@@ -33,7 +33,7 @@ Conventions: C++20, namespace `wb`, no exceptions across modules. Positions and 
   - Text boxes: `sy == 1` changes only the width; otherwise the font size follows `sy`. Changing only the height does nothing.
   - Emojis always stay square. For images and PDF pages, the caller keeps the proportions unless Shift is held.
   - A selection of several objects with a rotated one among them may only be resized in proportion (the caller's job).
-- Shapes: `Line` has 2 vertices, `Polygon` 3 or more, `Ellipse` one entry with the radii. Arrows are lines with `headStart` or `headEnd`; use `arrowHeads()` for their triangles, so that canvas, export and erasing agree.
+- Shapes: `Line` has 2 vertices, `Polygon` 3 or more, `Ellipse` one entry with the radii. Arrows are lines with `headStart` or `headEnd`; use `arrowHeads()` for their open, V-shaped heads (first point = tip), so that canvas, export and erasing agree. The line runs to the tip. Dashes and dots (`ShapeData::style`) are made in `IInkGeometry::outline` only.
 - Pencil grain is `grain(local + grainOffset, pressure)`. `recentred()` keeps `grainOffset` right, so the grain never moves. Fragments have one `grainPressure`, the average of their stroke; for shapes pressure is 0.5.
 - Highlighters use `highlighterOn(color, darkBoard)`: they darken a light board and lighten a dark one with a toned-down color. The canvas, thumbnails, clipboard and all exports use the same function (`cover.glsl` repeats it).
 - `decodeObject` checks everything and may be used on data from strangers.

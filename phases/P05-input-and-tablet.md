@@ -43,7 +43,7 @@ If the window loses focus or the pen leaves during a press, send `Cancel` or fin
 6. Remember the last straight line for 1.5 seconds, for arrows drawn in two strokes.
 
 ### 5. Navigation
-- Space and drag, or the middle mouse button: pan. While text is being edited, Space types a space.
+- Space and drag, or the right or middle mouse button: pan. While text is being edited, Space types a space.
 - Mouse wheel: zoom at the cursor. Shift and wheel: sideways. Touchpad and two fingers: pan and pinch zoom.
 - One finger does nothing while a pen is in use, so a resting hand does not draw.
 

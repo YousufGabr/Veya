@@ -51,7 +51,7 @@ FocusScope {
                     Accessible.name: qsTr("New board from a preset")
                     hint: qsTr("Choose a preset")
                     onClicked: presetMenu.toggle(choose)
-                    Icon { anchors.centerIn: parent; name: "chevron-down"; size: 18; color: "white" }
+                    Icon { anchors.centerIn: parent; name: "chevron-down"; size: 18; color: Theme.accentText }
                 }
             }
             WIconButton { objectName: "settings"; iconName: "settings"; hint: qsTr("Settings"); height: Theme.field; onClicked: App.showSettings() }
@@ -122,7 +122,7 @@ FocusScope {
         anchors.centerIn: grid
         width: Math.min(420, grid.width)
         spacing: 14
-        Icon { anchors.horizontalCenter: parent.horizontalCenter; name: App.boards.total ? "search" : "board"; size: 72; color: "#aab3bf" }
+        Icon { anchors.horizontalCenter: parent.horizontalCenter; name: App.boards.total ? "search" : "board"; size: 72; color: Theme.faint }
         WLabel {
             width: parent.width; horizontalAlignment: Text.AlignHCenter
             font { pixelSize: Theme.titleFont; weight: Font.DemiBold }

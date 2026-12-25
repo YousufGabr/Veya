@@ -36,13 +36,25 @@ private slots:
         QCOMPARE(b.doc().count(), 0);
         QCOMPARE(b.services.router->lastUiDevice(), Device::Mouse);
     }
-    void middleButtonPans() {
+    void otherButtonsPan_data() {
+        QTest::addColumn<Qt::MouseButton>("button");
+        QTest::newRow("middle") << Qt::MiddleButton;
+        QTest::newRow("right") << Qt::RightButton;
+    }
+    void otherButtonsPan() {
+        QFETCH(Qt::MouseButton, button);
         wbtest::TestBoard b;
-        b.mouseWindow(QEvent::MouseButtonPress, {400, 300}, Qt::MiddleButton);
-        b.mouseWindow(QEvent::MouseMove, {450, 320}, Qt::MiddleButton);
-        b.mouseWindow(QEvent::MouseMove, {500, 340}, Qt::MiddleButton);
-        b.mouseWindow(QEvent::MouseButtonRelease, {500, 340}, Qt::MiddleButton);
+        b.services.router->setTool(Device::Mouse, ToolId::Draw);
+        b.mouseWindow(QEvent::MouseButtonPress, {400, 300}, button);
+        b.mouseWindow(QEvent::MouseMove, {450, 320}, button);
+        b.mouseWindow(QEvent::MouseMove, {500, 340}, button);
+        b.mouseWindow(QEvent::MouseButtonRelease, {500, 340}, button);
         QCOMPARE(b.canvas->view().center, QPointF(-100, -40));
+        QCOMPARE(b.doc().count(), 0);
+        b.mouseWindow(QEvent::MouseButtonPress, {400, 300}, button);      // a click alone changes nothing
+        b.mouseWindow(QEvent::MouseButtonRelease, {400, 300}, button);
+        QCOMPARE(b.canvas->view().center, QPointF(-100, -40));
+        QCOMPARE(b.services.router->tool(Device::Mouse), ToolId::Draw);
     }
 #ifdef WB_REAL_INPUT
     void penDrawsWhileMouseSelects() {

@@ -45,7 +45,8 @@ public:
     virtual QCursor cursor() const = 0;
 };
 
-// Tool options: Shape {"shape": "line|rectangle|ellipse|triangle|diamond"}, Arrow {"double": bool},
+// Tool options: Shape {"shape": "line|rectangle|ellipse|triangle|diamond", "style": int LineStyle},
+// Arrow {"double": bool, "style": int LineStyle}, Select {"lasso": bool} (free form instead of a rectangle; set by the pen's button),
 // Note {"fill": uint color}, Emoji {"code": string}, Erase {"mode": int EraseMode} (missing: setting).
 class IPointerRouter : public QObject {
     Q_OBJECT

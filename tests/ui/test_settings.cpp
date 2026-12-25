@@ -1,5 +1,6 @@
 // Settings and presets.
 #include "UiTest.h"
+#include <QStyleHints>
 using namespace wbtest;
 
 class T : public QObject {
@@ -83,6 +84,17 @@ private slots:
         QVERIFY(t.click("settings"));
         QVERIFY(t.click("scribble"));
         QVERIFY(!s.scribbleToErase());
+        const auto page = [&] { return t.grab().pixelColor(4, t.window->height() - 4).lightness(); };
+        QVERIFY(page() > 200);
+        s.setTheme(ThemeMode::Dark);                                    // everything changes at once
+        t.settle();
+        QVERIFY(page() < 60);
+        QCOMPARE(QGuiApplication::styleHints()->colorScheme(), Qt::ColorScheme::Dark);
+        QCOMPARE(t.find("theme")->property("value").toInt(), 2);
+        t.clickAt(t.rect(t.find("theme")).center());                    // "Light"
+        t.settle();
+        QCOMPARE(int(s.theme()), int(ThemeMode::Light));
+        QVERIFY(page() > 200);
         QVERIFY(t.click("thicknessPolicy"));
         t.key(Qt::Key_Down); t.key(Qt::Key_Return);
         QCOMPARE(int(s.thicknessPolicy()), int(ThicknessPolicy::Everything));

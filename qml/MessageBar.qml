@@ -12,7 +12,7 @@ Rectangle {
     visible: opacity > 0
     opacity: 0
     width: row.width + 28; height: Math.max(44, label.height + 20); radius: Theme.radius
-    color: "#2b3038"
+    color: Theme.tip
     Behavior on opacity { NumberAnimation { duration: Theme.normal } }
     Accessible.role: Accessible.AlertMessage
     Accessible.name: text
@@ -46,7 +46,7 @@ Rectangle {
             width: act.implicitWidth + 20; height: 32
             Accessible.role: Accessible.Button
             Accessible.name: bar.action
-            background: Rectangle { radius: 6; color: parent.hovered ? "#424a55" : "transparent"; border { width: parent.visualFocus ? 2 : 0; color: "white" } }
+            background: Rectangle { radius: 6; color: parent.hovered ? Theme.tipHover : "transparent"; border { width: parent.visualFocus ? 2 : 0; color: "white" } }
             onClicked: { bar.hide(); App.messageAction() }
             Text { id: act; anchors.centerIn: parent; text: bar.action; color: "#9dc0ff"; font { pixelSize: Theme.fontSize; weight: Font.DemiBold } }
         }
@@ -54,7 +54,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: 30; height: 30
             iconName: "close"; iconColor: "#c8ced6"; hint: qsTr("Close the message")
-            background: Rectangle { radius: 6; color: parent.hovered ? "#424a55" : "transparent"; border { width: parent.visualFocus ? 2 : 0; color: "white" } }
+            background: Rectangle { radius: 6; color: parent.hovered ? Theme.tipHover : "transparent"; border { width: parent.visualFocus ? 2 : 0; color: "white" } }
             onClicked: bar.hide()
         }
     }

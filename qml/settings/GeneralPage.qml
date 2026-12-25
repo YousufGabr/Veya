@@ -7,6 +7,18 @@ Column {
     id: page
     PageTitle { text: qsTr("General") }
     SettingRow {
+        title: qsTr("Appearance")
+        detail: qsTr("Colors of the app itself. Boards keep their own background.")
+        WSegments {
+            objectName: "theme"
+            width: 270
+            name: qsTr("Appearance")
+            options: [{ value: 0, text: qsTr("System") }, { value: 1, text: qsTr("Light") }, { value: 2, text: qsTr("Dark") }]
+            value: Prefs.theme
+            onChosen: v => Prefs.theme = v
+        }
+    }
+    SettingRow {
         title: qsTr("Folder for boards")
         detail: App.folder
         WButton { objectName: "changeFolder"; iconName: "folder"; text: qsTr("Change…"); enabled: App.folderProgress < 0; onClicked: files.chooseFolder(qsTr("Folder for boards"), v => page.ask(v[0])) }

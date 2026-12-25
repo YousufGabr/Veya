@@ -8,7 +8,7 @@ T.Button {
     property string iconName
     property bool danger
     property string hint
-    readonly property color ink: !enabled ? Theme.disabled : highlighted || danger ? "white" : Theme.text
+    readonly property color ink: !enabled ? Theme.disabled : danger ? Theme.dangerText : highlighted ? Theme.accentText : Theme.text
     implicitWidth: row.implicitWidth + leftPadding + rightPadding
     implicitHeight: Theme.field
     leftPadding: iconName ? 12 : 16; rightPadding: 16

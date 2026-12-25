@@ -22,11 +22,13 @@ public:
     void selectAll() override;
     void recolor(QRgb) override;
     void setNoteFill(QRgb) override;
+    void setLineStyle(LineStyle) override;
     void toFront() override;
     void toBack() override;
     void rotateBy(double degrees) override;
     void nudge(QPointF delta) override;
     void resizeBy(double factor) override;
+    bool holds(QPointF screen) const override;
 
     // For the tools
     ToolContext* context() const { return m_context; }

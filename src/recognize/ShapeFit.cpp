@@ -151,8 +151,7 @@ Fit ellipse(const Points& p, double size, double area) {
     } else {
         angle = wrapped(angle, 180);
         if (std::abs(angle) > 45) { std::swap(a, b); angle = wrapped(angle + 90, 180); }
-        // The angle of a nearly round ellipse is uncertain, so it snaps from further away.
-        if (std::abs(angle) <= std::min(15.0, SnapDegrees * (1 + 0.4 / (ratio - 1)))) angle = 0;
+        if (std::abs(angle) <= SnapEllipse) angle = 0;
     }
     f.kind = ratio < EqualSides ? Kind::Circle : Kind::Ellipse;
     f.vertices = {{a, b}};
@@ -262,109 +261,6 @@ std::optional<Points> cornersFrom(const Points& p, const QVector<int>& breaks, d
     return v;
 }
 
-QPointF middle(const Points& v) {
-    QPointF c;
-    for (const auto& p : v) c += p;
-    return c / double(v.size());
-}
-
-// Turns the whole polygon if one of its sides is nearly horizontal or vertical.
-void snapSides(Points& v) {
-    double least = SnapDegrees, by = 0;
-    for (qsizetype i = 0; i < v.size(); ++i) {
-        const QPointF d = v[(i + 1) % v.size()] - v[i];
-        const double off = wrapped(degrees(std::atan2(d.y(), d.x())), 90);
-        if (std::abs(off) <= least) { least = std::abs(off); by = -off; }
-    }
-    const QPointF c = middle(v);
-    for (auto& p : v) p = c + turned(p - c, by);
-}
-
-void tidyTriangle(Points& v) {
-    double l[3];
-    for (int i = 0; i < 3; ++i) l[i] = dist(v[(i + 1) % 3], v[(i + 2) % 3]);   // opposite corner i
-    if (std::max({l[0], l[1], l[2]}) < EqualTriangleSides * std::min({l[0], l[1], l[2]})) {
-        const QPointF c = middle(v);
-        const double r = (dist(v[0], c) + dist(v[1], c) + dist(v[2], c)) / 3;
-        const double sign = signedArea(v) > 0 ? 120 : -120;
-        QPointF d;
-        for (int i = 0; i < 3; ++i) d += turned(v[i] - c, -sign * i);
-        for (int i = 0; i < 3; ++i) v[i] = c + turned(unit(d) * r, sign * i);
-        return;
-    }
-    for (int i = 0; i < 3; ++i) {
-        const double a = l[(i + 1) % 3], b = l[(i + 2) % 3];
-        if (std::max(a, b) >= EqualTriangleSides * std::min(a, b)) continue;
-        const QPointF p = v[(i + 1) % 3], q = v[(i + 2) % 3], m = (p + q) / 2, along = unit(q - p);
-        const QPointF up(-along.y(), along.x());
-        v[i] = m + up * dot(v[i] - m, up);     // the tip moves above the middle of the third side
-        return;
-    }
-}
-
-// Rectangle, square and diamond, as an upright shape plus an angle. False: some other shape with four sides.
-bool tidyFour(Fit& f) {
-    const Points& v = f.vertices;
-    QPointF side[4];
-    double l[4], worst = 0;
-    for (int i = 0; i < 4; ++i) { side[i] = v[(i + 1) % 4] - v[i]; l[i] = norm(side[i]); }
-    for (int i = 0; i < 4; ++i) worst = std::max(worst, std::abs(angleBetween(side[i], side[(i + 1) % 4]) - 90));
-    const QPointF d1 = v[2] - v[0], d2 = v[3] - v[1], c = middle(v);
-    const double sides = *std::max_element(l, l + 4) / *std::min_element(l, l + 4);
-    const bool rhombus = sides < RhombusSides && std::abs(angleBetween(d1, d2) - 90) < RightAngle
-                         && dist(v[0] + v[2], v[1] + v[3]) < 0.14 * (norm(d1) + norm(d2));
-    // Angle of the diagonals, from both of them
-    const double a1 = wrapped(degrees(std::atan2(d1.y(), d1.x())), 90), a2 = degrees(std::atan2(d2.y(), d2.x()));
-    const double tilt = wrapped(a1 + wrapped(a2 - a1, 90) / 2, 90);
-    if (rhombus && (std::abs(tilt) <= DiamondUpright || worst > RightAngle)) {
-        const double turn = std::abs(tilt) <= DiamondUpright ? 0 : tilt;
-        double rx = norm(d1) / 2, ry = norm(d2) / 2;
-        const QPointF first = turned(d1, -turn);
-        if (std::abs(first.x()) < std::abs(first.y())) std::swap(rx, ry);
-        if (std::max(rx, ry) < EqualSides * std::min(rx, ry)) rx = ry = (rx + ry) / 2;
-        f.origin = c;
-        f.rotation = turn;
-        f.vertices = {{0, -ry}, {rx, 0}, {0, ry}, {-rx, 0}};
-        f.kind = Kind::Diamond;
-        return true;
-    }
-    if (worst > RightAngle) return false;
-    // Direction of all sides together: four times the angle makes them point the same way.
-    double cs = 0, sn = 0;
-    for (int i = 0; i < 4; ++i) {
-        const double a = 4 * std::atan2(side[i].y(), side[i].x());
-        cs += l[i] * std::cos(a); sn += l[i] * std::sin(a);
-    }
-    double turn = degrees(std::atan2(sn, cs)) / 4;
-    if (std::abs(turn) <= SnapDegrees) turn = 0;
-    double w = (l[0] + l[2]) / 2, h = (l[1] + l[3]) / 2;
-    const QPointF first = turned(side[0], -turn);
-    if (std::abs(first.x()) < std::abs(first.y())) std::swap(w, h);
-    f.kind = Kind::Rectangle;
-    if (std::max(w, h) < EqualSides * std::min(w, h)) { w = h = std::sqrt(w * h); f.kind = Kind::Square; }
-    f.origin = c;
-    f.rotation = turn;
-    f.vertices = {{-w / 2, -h / 2}, {w / 2, -h / 2}, {w / 2, h / 2}, {-w / 2, h / 2}};
-    return true;
-}
-
-// Pentagon or hexagon with equal sides, if it was meant to be one.
-void tidyRegular(Points& v) {
-    const int n = int(v.size());
-    double least = INFINITY, most = 0, off = 0;
-    for (int i = 0; i < n; ++i) {
-        const QPointF a = v[(i + 1) % n] - v[i], b = v[(i + 2) % n] - v[(i + 1) % n];
-        least = std::min(least, norm(a)); most = std::max(most, norm(a));
-        off = std::max(off, std::abs(angleBetween(a, b) - 360.0 / n));
-    }
-    if (most > RegularSides * least || off > RegularAngles) return;
-    const QPointF c = middle(v);
-    const double step = (signedArea(v) > 0 ? 360.0 : -360.0) / n;
-    QPointF d;
-    for (int i = 0; i < n; ++i) d += turned(v[i] - c, -step * i);
-    for (int i = 0; i < n; ++i) v[i] = c + turned(d / n, step * i);
-}
-
 Fit polygon(const Points& p, const Splitter& splitter, int sides, double size, double area) {
     Fit f;
     const auto breaks = splitter.breaks(sides);
@@ -374,16 +270,15 @@ Fit polygon(const Points& p, const Splitter& splitter, int sides, double size, d
     double sum = 0;
     for (const auto& q : p) sum += outlineDistance(q, *v, true);
     f.score = sum / double(p.size()) / size + CornerPenalty * (sides - 3);
+    if (sides > 4) f.score *= ManyCorners;           // a rough circle is nearly one of them
+    if (sides > 4) {                                 // they become regular, which these are too far from
+        double least = INFINITY, most = 0;
+        for (int i = 0; i < sides; ++i) { const double l = dist((*v)[i], (*v)[(i + 1) % sides]); least = std::min(least, l); most = std::max(most, l); }
+        if (most > RegularSides * least) return {};
+    }
     f.vertices = *v;
     f.kind = sides == 3 ? Kind::Triangle : sides == 4 ? Kind::Quad : sides == 5 ? Kind::Pentagon : Kind::Hexagon;
     return f;
-}
-
-void tidyPolygon(Fit& f) {
-    if (f.vertices.size() == 4 && tidyFour(f)) return;
-    if (f.vertices.size() == 3) tidyTriangle(f.vertices);
-    if (f.vertices.size() > 4) tidyRegular(f.vertices);
-    snapSides(f.vertices);
 }
 
 }  // namespace
@@ -410,26 +305,16 @@ Points prepared(const Points& raw) {
     return out;
 }
 
-QPointF snappedEnd(QPointF fixed, QPointF end) {
-    const QPointF d = end - fixed;
-    const double off = wrapped(degrees(std::atan2(d.y(), d.x())), 90);
-    if (std::abs(off) > SnapDegrees) return end;
-    const double l = norm(d);
-    return fixed + (std::abs(d.x()) > std::abs(d.y()) ? QPointF(d.x() > 0 ? l : -l, 0) : QPointF(0, d.y() > 0 ? l : -l));
-}
-
 Fit line(const Points& raw) {
     Fit f;
     const Points p = resampled(withoutHooks(raw), N);
     if (p.isEmpty()) return f;
-    const Axis x = fitAxis(p.constData(), N);
-    const QPointF a = x.centre + x.dir * dot(p.first() - x.centre, x.dir);
-    const QPointF b = x.centre + x.dir * dot(p.last() - x.centre, x.dir);
+    const QPointF a = p.first(), b = p.last(), dir = unit(b - a);
     const double l = dist(a, b);
     if (l <= 0 || length(resampled(p, N / 3)) > LineMaxDetour * l) return f;
     double sum = 0;
     for (const auto& q : p) {
-        const double d = std::abs(cross(q - x.centre, x.dir));
+        const double d = std::abs(cross(q - a, dir));
         if (d > LineMaxDeviation * l) return f;
         sum += d;
     }
@@ -449,6 +334,7 @@ Fit closedShape(const Points& raw) {
     if (p.isEmpty()) return {};
     const double size = diagonal(p), area = std::abs(signedArea(p));
     if (area < size * size * 0.02) return {};
+    const Fit star = fit::star(p, size);
     // Seen from the middle, the line goes around exactly once, without much back and forth. An "8" does not.
     const QPointF centre = std::accumulate(p.begin(), p.end(), QPointF()) / N;
     double around = 0, moved = 0;
@@ -457,18 +343,22 @@ Fit closedShape(const Points& raw) {
         const double turn = std::atan2(cross(a, b), dot(a, b));
         around += turn; moved += std::abs(turn);
     }
-    if (std::abs(std::abs(around) - 6.2831853) > 0.1 || moved > MaxTurning * 6.2831853) return {};
+    if (std::abs(std::abs(around) - 6.2831853) > 0.1 || moved > MaxTurning * 6.2831853) return star;
 
-    Fit fits[5];
+    Fit fits[7];
     fits[0] = ellipse(p, size, area);
     const Splitter splitter(p);
     for (int sides = 3; sides <= 6; ++sides) fits[sides - 2] = polygon(p, splitter, sides, size, area);
+    fits[5] = star;
+    fits[6] = heart(p, size);
+    // The nearest shape wins, however near the second one is.
     std::sort(std::begin(fits), std::end(fits), [](const Fit& a, const Fit& b) { return a.score < b.score; });
-    if (fits[0].score > MaxError || fits[1].score < fits[0].score * MarginFactor + MarginAdd) return {};
+    if (fits[0].score > MaxError) return {};
     Fit& f = fits[0];
     // Going too far follows the shape. A line that runs into it is something else, like the start of an "e".
     double total = 0, most = 0;
-    Points round = f.vertices;
+    Points round;
+    for (const auto& q : f.vertices) round << f.origin + turned(q, f.rotation);
     if (f.shape == ShapeKind::Ellipse) {
         round.clear();
         for (int i = 0; i < 64; ++i)
@@ -477,7 +367,7 @@ Fit closedShape(const Points& raw) {
     }
     for (const auto& q : rest) { const double d = outlineDistance(q, round, true); total += d; most = std::max(most, d); }
     if (total > OverlapMean * size * double(rest.size()) || most > OverlapMax * size) return {};
-    if (f.shape == ShapeKind::Polygon) tidyPolygon(f);
+    if (f.kind != Kind::Star && f.kind != Kind::Heart && f.shape == ShapeKind::Polygon) tidyPolygon(f);
     return f;
 }
 
@@ -493,7 +383,6 @@ Fit best(const Points& raw, qint64 endUs, const std::optional<PreviousLine>& pre
     Fit a = arrow(p), c = closedShape(p);
     if (a.kind == Kind::None) return c;
     if (c.kind == Kind::None) return a;
-    if (std::min(a.score, c.score) * MarginFactor + MarginAdd > std::max(a.score, c.score)) return {};
     return a.score < c.score ? a : c;
 }
 

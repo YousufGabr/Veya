@@ -16,6 +16,7 @@ struct SelectionFrame {
     double rotation = 0;
     bool handles = true;
     QString badge;             // short text beside the frame, e.g. "45 deg"
+    bool line = false;         // a single line or arrow: size = (length, thickness), handles only at its two ends and for rotating
 };
 struct EraserCircle {
     QPointF screen;
@@ -47,6 +48,7 @@ public:
     virtual void setFaded(const QSet<ObjectId>&) = 0;   // about to be erased
     virtual void setSelectionFrame(const std::optional<SelectionFrame>&) = 0;
     virtual void setMarquee(const std::optional<QRectF>&) = 0;          // board
+    virtual void setLasso(const QPolygonF&) = 0;        // board; closed by the canvas. Empty clears
     virtual void setEraserCircle(const std::optional<EraserCircle>&) = 0;
     virtual void requestThumbnail(QSize max, std::function<void(QImage)>) = 0;  // answers on the main thread
 };

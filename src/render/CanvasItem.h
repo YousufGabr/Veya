@@ -35,6 +35,7 @@ public:
     void setFaded(const QSet<ObjectId>&) override;
     void setSelectionFrame(const std::optional<SelectionFrame>&) override;
     void setMarquee(const std::optional<QRectF>&) override;
+    void setLasso(const QPolygonF&) override;
     void setEraserCircle(const std::optional<EraserCircle>&) override;
     // The answer never comes if the board is closed first.
     void requestThumbnail(QSize max, std::function<void(QImage)>) override;
@@ -90,8 +91,9 @@ private:
     render::Pictures m_pictures{m_grave};
     std::optional<SelectionFrame> m_frame;
     std::optional<QRectF> m_marquee;
+    QPolygonF m_lasso;
     std::optional<EraserCircle> m_eraser;
-    render::MeshPtr m_frameMesh, m_marqueeMesh, m_eraserMesh, m_badgeMesh;
+    render::MeshPtr m_frameMesh, m_marqueeMesh, m_lassoMesh, m_eraserMesh, m_badgeMesh;
     double m_frameZoom = 0;
     std::shared_ptr<QTextDocument> m_badge;
     quint64 m_badgeKey = 0;

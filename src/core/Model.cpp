@@ -3,6 +3,7 @@
 #include <QLineF>
 #include <QMutex>
 #include <QRandomGenerator>
+#include <QtMath>
 #include <cmath>
 
 namespace wb {
@@ -148,9 +149,25 @@ QVector<QPolygonF> arrowHeads(const ShapeData& s) {
         const double len = std::hypot(d.x(), d.y());
         if (len < 1e-6) return;
         d /= len;
-        const double size = std::min(8.0 + 3.5 * s.thickness, len * 0.6 + s.thickness);
-        const QPointF n(-d.y(), d.x()), front = tip + d * (s.thickness * 0.5), base = front - d * size;
-        out << QPolygonF{front, base + n * size * 0.5, base - n * size * 0.5};
+        // Two short lines as in OneNote: 10 pt long, one across for every two along, with round ends.
+        const double w = s.thickness * 0.5, size = std::min(std::max(40.0 / 3, 3.5 * s.thickness), len * 0.6 + w);
+        const QPointF n(-d.y(), d.x());
+        const double angle = std::atan2(0.5, 1.0), c = std::cos(angle), sn = std::sin(angle);
+        const auto at = [&](double along, double side) { return tip + d * along + n * side; };
+        const auto arc = [&](QPolygonF& p, QPointF centre, double from, double to) {   // angles from d towards n
+            constexpr int Steps = 12;
+            for (int i = 0; i <= Steps; ++i) {
+                const double a = from + (to - from) * i / Steps;
+                p << centre + (d * std::cos(a) + n * std::sin(a)) * w;
+            }
+        };
+        QPolygonF p{at(w, 0)};
+        arc(p, tip, 0.1, M_PI / 2 - angle);
+        arc(p, at(-size * c, size * sn), M_PI / 2 - angle, 3 * M_PI / 2 - angle);
+        p << at(-w / sn, 0);                                            // the inner corner
+        arc(p, at(-size * c, -size * sn), M_PI / 2 + angle, 3 * M_PI / 2 + angle);
+        arc(p, tip, 3 * M_PI / 2 + angle, 2 * M_PI - 0.1);
+        out << p;
     };
     if (s.headEnd) head(s.vertices.at(1), s.vertices.at(0));
     if (s.headStart) head(s.vertices.at(0), s.vertices.at(1));

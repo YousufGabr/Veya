@@ -190,6 +190,145 @@ private slots:
         // Shift gives multiples of 15 degrees on the board, not relative to the start.
         b.drag(*t, {at(33), at(60), at(80)}, Qt::ShiftModifier);
         QCOMPARE_LT(std::abs(b.doc().object(o->id)->rotation - 75), 1e-9);
+        // Without Shift it stops at multiples of 45 degrees when it comes close, and nowhere else. Ctrl: nowhere.
+        for (const auto& [to, is] : {QPair(86.0, 90.0), QPair(94.0, 90.0), QPair(97.0, 97.0), QPair(132.0, 135.0), QPair(120.0, 120.0), QPair(183.0, 180.0), QPair(357.0, 0.0)}) {
+            const double from = b.doc().object(o->id)->rotation;
+            b.drag(*t, {at(from), at(from + 20), at(to)});
+            QCOMPARE_LT(std::abs(b.doc().object(o->id)->rotation - is), 1e-6);
+        }
+        b.send(*t, Phase::Press, at(0));
+        b.send(*t, Phase::Move, at(47), Qt::ControlModifier);
+        b.send(*t, Phase::Release, at(47), Qt::ControlModifier);
+        QCOMPARE_LT(std::abs(b.doc().object(o->id)->rotation - 47), 1e-6);
+    }
+    void linesHaveTwoEnds() {
+        for (const double turn : {0.0, 70.0, 200.0}) for (const bool arrow : {false, true}) {
+            EditBoard b;
+            Object made = *wbtest::shape(ShapeKind::Line, {0, 0}, {200, 80}, 4);
+            std::get<ShapeData>(made.data).headEnd = arrow;
+            made.rotation = turn;
+            const auto o = b.add(makeObject(made));
+            b.selection.set({o->id});
+            const auto t = b.services.newTool(ToolId::Select);
+            const auto ends = [&] { const auto n = b.doc().object(o->id); const auto w = worldTransform(*n); const auto& v = n->as<ShapeData>()->vertices; return std::pair(w.map(v[0]), w.map(v[1])); };
+            const auto near = [](QPointF p, QPointF q) { return dist(p, q) < 1e-6; };
+            const auto was = ends();
+            QVERIFY(b.spy.frame->line);
+            // The handles are exactly the ends, whichever is on which side.
+            const QPointF l = b.handle(-1, 0), r = b.handle(1, 0);
+            QVERIFY((near(l, was.first) && near(r, was.second)) || (near(l, was.second) && near(r, was.first)));
+            QVERIFY(b.handle(0, 0).y() <= b.spy.frame->center.y());        // above
+            // Each end follows the pointer, the other one and the look stay.
+            b.drag(*t, {was.second, {10, -170}, {150, -140}});
+            QVERIFY(near(ends().first, was.first) && near(ends().second, {150, -140}));
+            b.drag(*t, {was.first, {-10, 50}, {-210, 160}});
+            QVERIFY(near(ends().first, {-210, 160}) && near(ends().second, {150, -140}));
+            const auto n = b.doc().object(o->id);
+            QCOMPARE(n->as<ShapeData>()->thickness, 4.f);
+            QCOMPARE(n->as<ShapeData>()->headEnd, arrow);
+            QVERIFY(b.spy.clean());
+            // Shift: steps of 15 degrees around the other end. Never shorter than the least size.
+            b.drag(*t, {ends().second, {100, 100}, {190, 150}}, Qt::ShiftModifier);
+            QCOMPARE_LT(std::abs(ends().second.y() - 160), 1e-6);
+            b.drag(*t, {ends().second, {-100, 160}, {-210, 160}});
+            QCOMPARE_LT(std::abs(dist(ends().first, ends().second) - MinObjectSize), 1e-6);
+            b.drag(*t, {ends().second, {-100, 160}, {90, 160}});
+            // Turning stops when the line lies level, although the object's own angle is another one.
+            const QPointF h = b.handle(0, 0), c = b.spy.frame->center;
+            b.drag(*t, {h, c + QPointF(60, -60), c + QPointF(100, -3)});
+            QCOMPARE_LT(std::abs(ends().first.x() - ends().second.x()), 1e-6);
+            // Every step can be taken back.
+            while (b.doc().canUndo() && b.doc().object(o->id) && !(near(ends().first, was.first) && near(ends().second, was.second))) b.doc().undo();
+            QVERIFY(b.doc().object(o->id));
+        }
+        EditBoard b;                                  // several objects, or no line: the usual frame
+        const auto x = b.add(wbtest::shape(ShapeKind::Line, {0, 0}, {200, 80}, 4)), y = b.add(wbtest::shape(ShapeKind::Polygon, {300, 0}, {80, 80}, 4));
+        b.selection.set({x->id, y->id});
+        QVERIFY(!b.spy.frame->line);
+        b.selection.set({y->id});
+        QVERIFY(!b.spy.frame->line);
+    }
+    void lasso() {
+        EditBoard b;
+        const auto t = b.services.newTool(ToolId::Select);
+        const auto word = b.add(wbtest::stroke({-50, 0}, {50, 0})), other = b.add(wbtest::stroke({200, 0}, {400, 0})), note = b.add(wbtest::note({0, 300}, {}));
+        const auto frame = b.add(wbtest::shape(ShapeKind::Polygon, {0, 0}, {700, 500}, 4));
+        b.ctx.options = {{QStringLiteral("lasso"), true}};
+        const auto around = [](QPointF c, double rx, double ry) { QList<QPointF> v; for (int i = 0; i <= 40; ++i) v << c + QPointF(rx * std::cos(i * M_PI / 21), ry * std::sin(i * M_PI / 21)); return v; };
+        const QSet<ObjectId> one{word->id};
+        const auto path = around({0, 0}, 80, 40);
+        b.send(*t, Phase::Press, path[0]);
+        for (const auto& p : path) b.send(*t, Phase::Move, p);
+        QVERIFY(b.spy.lasso.size() > 30 && !b.spy.marquee);
+        QVERIFY(b.selection.isEmpty());
+        b.send(*t, Phase::Release, path.last());
+        QVERIFY(b.spy.clean());
+        QCOMPARE(b.selection.ids(), one);             // not the large shape around everything
+        QVERIFY(!b.doc().canUndo() || b.doc().object(word->id) == word);
+        // It may begin on an object, which does not move then.
+        b.selection.clear();
+        b.drag(*t, around({300, 0}, 130, 40) << QPointF(430, 0));
+        QCOMPARE(b.selection.ids(), QSet<ObjectId>{other->id});
+        b.selection.clear();
+        b.drag(*t, {{0, 0}, {60, -30}, {-60, -30}, {-60, 30}, {60, 30}, {60, -20}});
+        QCOMPARE(b.selection.ids(), one);
+        QCOMPARE(b.doc().object(word->id), word);
+        // Half of it or more counts, less does not. An L-shaped path leaves out what a rectangle would take.
+        b.selection.clear();
+        b.drag(*t, {{100, -20}, {100, 20}, {250, 20}, {250, -20}});
+        QVERIFY(b.selection.isEmpty());
+        b.drag(*t, {{-120, -60}, {-120, 420}, {130, 420}, {130, 190}, {-90, 190}, {-90, -60}});
+        QCOMPARE(b.selection.ids(), QSet<ObjectId>{note->id});
+        // Inside the frame of the selection it takes hold of it.
+        QVERIFY(b.services.edit->holds(b.spy.toScreen({0, 300})) && !b.services.edit->holds(b.spy.toScreen({0, 0})));
+        b.drag(*t, {{10, 290}, {30, 290}, {60, 310}});
+        QCOMPARE(b.doc().object(note->id)->origin, QPointF(50, 320));
+        // A tap selects or, beside everything, clears.
+        b.drag(*t, {{0, 0}});
+        QCOMPARE(b.selection.ids(), one);
+        b.drag(*t, {{0, 120}});
+        QVERIFY(b.selection.isEmpty());
+        b.send(*t, Phase::Press, path[0]);
+        for (const auto& p : path) b.send(*t, Phase::Move, p);
+        t->cancel(b.ctx);
+        QVERIFY(b.spy.clean() && b.selection.isEmpty());
+        Q_UNUSED(frame);
+    }
+    void handlesWorkWhileDrawingShapes() {
+        EditBoard b;
+        const auto t = b.services.newTool(ToolId::Arrow);
+        b.drag(*t, {{0, 0}, {50, 10}, {200, 40}});
+        const auto first = b.doc().inOrder().last();
+        b.drag(*t, {{200, 40}, {220, 60}, {240, -100}});          // the end that is still marked
+        QCOMPARE(b.doc().count(), 1);
+        const auto n = b.doc().object(first->id);
+        QCOMPARE_LT(dist(worldTransform(*n).map(n->as<ShapeData>()->vertices[1]), {240, -100}), 1e-6);
+        QVERIFY(b.spy.clean());
+        b.send(*t, Phase::Press, {240, -100});
+        b.send(*t, Phase::Move, {300, 0});
+        t->cancel(b.ctx);
+        QVERIFY(b.spy.clean());
+        QCOMPARE(b.doc().object(first->id), n);
+        b.drag(*t, {{0, 200}, {50, 210}, {200, 240}});            // elsewhere the next one begins
+        QCOMPARE(b.doc().count(), 2);
+    }
+    void lineStyle() {
+        EditBoard b;
+        const auto t = b.services.newTool(ToolId::Shape);
+        b.ctx.options = {{QStringLiteral("shape"), QStringLiteral("ellipse")}, {QStringLiteral("style"), 2}};
+        b.drag(*t, {{10, 10}, {60, 30}, {90, 50}});
+        const auto o = b.doc().inOrder().last();
+        QCOMPARE(o->as<ShapeData>()->style, LineStyle::Dotted);
+        const auto note = b.add(wbtest::note({0, 300}, {}));
+        b.selection.set({o->id, note->id});
+        b.services.edit->setLineStyle(LineStyle::Dashed);
+        QCOMPARE(b.doc().object(o->id)->as<ShapeData>()->style, LineStyle::Dashed);
+        QCOMPARE(b.doc().object(note->id), note);
+        const auto now = b.doc().object(o->id);
+        b.services.edit->setLineStyle(LineStyle::Dashed);        // nothing to do, no step
+        QCOMPARE(b.doc().object(o->id), now);
+        b.doc().undo();
+        QCOMPARE(b.doc().object(o->id)->as<ShapeData>()->style, LineStyle::Dotted);
     }
     void escRestoresEverything() {
         EditBoard b;

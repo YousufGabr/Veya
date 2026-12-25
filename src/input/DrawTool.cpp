@@ -1,5 +1,10 @@
 #include "DrawTool.h"
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <QPainter>
+#include <QPixmap>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <cmath>
 
 namespace wb {
@@ -7,6 +12,7 @@ namespace {
 constexpr qint64 TwoStrokeArrowUs = 1'500'000;
 constexpr int ConfirmHoldMs = 12, MaxConfirms = 8;
 constexpr double AdjustMinPx = 3;         // smaller movements after the hold change nothing
+constexpr double DotMinPx = 6, DotMaxPx = 80;     // diameter without the outline
 constexpr double StraightMinPx = 24;      // shorter lines are never the shaft of an arrow
 constexpr double StraightDeviation = 0.05;  // largest distance from the direct line / length
 constexpr double StraightDetour = 1.12;     // drawn length / direct length
@@ -23,7 +29,7 @@ DrawTool::DrawTool(Services& s) : m_services(s), m_stroke(s.newStroke()), m_hold
 
 void DrawTool::event(const PointerEvent& e, ToolContext& c) {
     switch (e.phase) {
-    case Phase::Hover: break;
+    case Phase::Hover: updateDot(c); break;
     case Phase::Press: press(e, c); break;
     case Phase::Move: if (m_state != State::Idle) move(e, c); break;
     case Phase::Release: if (m_state != State::Idle) release(e, c); break;
@@ -39,7 +45,38 @@ void DrawTool::cancel(ToolContext& c) {
     stop();
 }
 
+// ---- the cursor
+
+QCursor DrawTool::cursor() const { return m_state == State::Idle ? m_dot : QCursor(Qt::BlankCursor); }
+
+void DrawTool::updateDot(const ToolContext& c) {
+    const QQuickItem* item = c.canvas.item();
+    const double dpr = item && item->window() ? item->window()->effectiveDevicePixelRatio() : qGuiApp->devicePixelRatio();
+    const double size = std::clamp(c.pen.thickness * c.canvas.view().zoom, DotMinPx, DotMaxPx);
+    QRgb color = c.pen.color;
+    if (c.pen.texture == Texture::Highlighter) color = highlighterOn(color, isDark(c.session.document().style().background));
+    const QVector<double> looks{dpr, size, double(color)};
+    if (looks == m_dotLooks) return;
+    m_dotLooks = looks;
+    // The pen's color in a thin white ring and a grey one, so that it can be seen on every background.
+    const int side = 2 * int(std::ceil(size / 2 + 3));
+    QPixmap p(qRound(side * dpr), qRound(side * dpr));
+    p.setDevicePixelRatio(dpr);
+    p.fill(Qt::transparent);
+    {
+        QPainter q(&p);
+        q.setRenderHint(QPainter::Antialiasing);
+        q.setPen(Qt::NoPen);
+        const auto circle = [&](double radius, QColor fill) { q.setBrush(fill); q.drawEllipse(QPointF(side / 2.0, side / 2.0), radius, radius); };
+        circle(size / 2 + 2, QColor(0x50, 0x58, 0x64));
+        circle(size / 2 + 1.25, Qt::white);
+        circle(size / 2, QColor(color));
+    }
+    m_dot = QCursor(p, side / 2, side / 2);
+}
+
 void DrawTool::stop() {
+    m_straight = false;
     m_timer.stop();
     m_state = State::Idle;
     m_context = nullptr;
@@ -62,6 +99,7 @@ void DrawTool::press(const PointerEvent& e, ToolContext& c) {
         m_lineCounts = o && o->revision == m_lineRevision && since >= 0 && since <= TwoStrokeArrowUs;
         if (!m_lineCounts) m_line.reset();
     } else m_lineCounts = false;
+    m_straight = e.modifiers & Qt::ShiftModifier;
     add(e, c);
 }
 
@@ -76,6 +114,28 @@ void DrawTool::add(const PointerEvent& e, ToolContext& c) {
 }
 
 void DrawTool::move(const PointerEvent& e, ToolContext& c) {
+    if (m_state == State::Drawing && m_straight) {      // as in OneNote: Shift first, then the line
+        if (length(e.screen - m_last.screen) < AdjustMinPx) return;
+        m_state = State::Shape;
+        const QPointF from = m_last.board;
+        m_start = {};
+        m_start.origin = (from + e.board) / 2;
+        m_start.shape.vertices = {from - m_start.origin, e.board - m_start.origin};
+        m_start.shape.texture = m_pen.texture;
+        m_start.shape.color = m_pen.color;
+        m_start.shape.thickness = m_pen.thickness;
+        m_shape = m_start;
+        m_holdPos = e.board;
+        m_holdScreen = e.screen;
+        m_adjusting = true;
+        m_shapeId = newId();
+        m_stroke->add({e.board, m_lastPressure, e.hasPressure, e.timeUs});
+        m_last = e;
+        m_shape = m_services.shapes->adjust(m_start, m_holdPos, e.board, e.modifiers & Qt::ShiftModifier);
+        showShape(c);
+        c.canvas.setLive(nullptr);
+        return;
+    }
     if (m_state == State::Drawing) {
         add(e, c);
         return;
@@ -98,6 +158,7 @@ bool DrawTool::adjust(const PointerEvent& e) {
 void DrawTool::waitForHold() {
     m_timer.stop();
     m_confirming = 0;
+    if (m_straight) return;
     const qint64 at = m_hold->holdAtUs();
     if (at < 0 || at == m_triedAt) return;
     if (m_last.timeUs >= at) held(at, *m_context);

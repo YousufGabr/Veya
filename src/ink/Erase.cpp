@@ -109,6 +109,21 @@ void collect(const PolyPath64& node, std::vector<Piece>& out) {
     }
 }
 
+// The parts of the dashes that lie in a piece of the line.
+Paths64 dashesIn(const Paths64& piece, const Paths64& dashes) {
+    PolyTree64 tree;
+    Clipper64 c;
+    c.PreserveCollinear(false);
+    c.AddSubject(dashes);
+    c.AddClip(piece);
+    c.Execute(ClipType::Intersection, FillRule::NonZero, tree);
+    std::vector<Piece> found;
+    collect(tree, found);
+    Paths64 out;
+    for (auto& p : found) for (auto& r : p.rings) out.push_back(std::move(r));
+    return out;
+}
+
 size_t points(const Paths64& rings) { size_t n = 0; for (const auto& r : rings) n += r.size(); return n; }
 
 // Simplified rings have to be united again, because moved edges may cross.
@@ -166,7 +181,8 @@ std::optional<QVector<ObjectPtr>> Geometry::erase(const ObjectPtr& o, const QVec
             for (const QPointF p : {box.topLeft(), box.topRight(), box.bottomLeft(), box.bottomRight()}) if (distance(p, a, b) >= radius) return false;
             return true;
         })) return QVector<ObjectPtr>{};
-    Paths64 subject;
+    Paths64 subject, dashes;                       // dashes: what is seen of the subject, if it is not everything
+    bool together = false;                         // the rest of a dashed line stays one object
     if (stroke) {
         const Ribbon r = ribbon(*stroke, tolerance);
         if (!touches(moves, radius, r)) return {};
@@ -181,7 +197,10 @@ std::optional<QVector<ObjectPtr>> Geometry::erase(const ObjectPtr& o, const QVec
                 return std::all_of(rings.begin(), rings.end(), [&](const QPolygonF& r) {
                     return std::all_of(r.begin(), r.end(), [&](QPointF p) { return distance(p, a, b) < radius; }); });
             })) return QVector<ObjectPtr>{};
-        subject = parts(*o, tolerance);
+        const bool dashed = shape && shape->style != LineStyle::Solid;
+        subject = parts(dashed ? solid(*o) : *o, tolerance);
+        if (dashed) dashes = parts(*o, tolerance);
+        together = fragment && std::count_if(subject.begin(), subject.end(), [](const Path64& p) { return Area(p) > 0; }) > 1;
     }
 
     const int half = std::max(8, arcSteps(radius, M_PI, std::clamp(radius * 0.002, 0.005, 0.05)));
@@ -196,6 +215,15 @@ std::optional<QVector<ObjectPtr>> Geometry::erase(const ObjectPtr& o, const QVec
     }
     std::vector<Piece> todo;
     collect(tree, todo);
+    if (together) {
+        std::vector<Piece> joined;
+        for (auto& p : todo) {
+            if (joined.empty() || points(joined.back().rings) + points(p.rings) > size_t(tuning::MaxPiecePoints)) joined.push_back({});
+            for (auto& r : p.rings) joined.back().rings.push_back(std::move(r));
+            joined.back().area += p.area;
+        }
+        todo = std::move(joined);
+    }
     std::erase_if(todo, [](const Piece& p) { return p.area < tuning::MinPieceArea; });
     // The eraser leaves many small corners when it moves slowly. Remove them once it is worth the time.
     Paths64 all, thin;
@@ -203,7 +231,7 @@ std::optional<QVector<ObjectPtr>> Geometry::erase(const ObjectPtr& o, const QVec
         all.push_back(r);
         thin.push_back(SimplifyPath(r, tolerance / 4 * Units));
     }
-    if (points(thin) * 4 < points(all) * 3) todo = unitedPieces(thin);
+    if (!together && points(thin) * 4 < points(all) * 3) todo = unitedPieces(thin);
 
     QVector<ObjectPtr> out;
     double coarse = tolerance / 2;
@@ -221,7 +249,9 @@ std::optional<QVector<ObjectPtr>> Geometry::erase(const ObjectPtr& o, const QVec
             f.texture = stroke ? stroke->texture : shape ? shape->texture : fragment->texture;
             f.color = stroke ? stroke->color : shape ? shape->color : fragment->color;
             if (fragment) { f.grainOffset = fragment->grainOffset; f.grainPressure = fragment->grainPressure; }
+            if (!dashes.empty()) p.rings = dashesIn(p.rings, dashes);
             for (const auto& r : p.rings) f.rings << toRing(r);
+            if (f.rings.isEmpty()) continue;
             if (stroke) { f.grainOffset = stroke->grainOffset; f.grainPressure = pressureIn(*stroke, f.rings[0].boundingRect()); }
             Object n = *o;
             n.id = newId();

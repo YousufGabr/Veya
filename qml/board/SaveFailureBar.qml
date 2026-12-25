@@ -14,12 +14,12 @@ Rectangle {
     color: Theme.danger
     Accessible.role: Accessible.AlertMessage
     Accessible.name: text.text
-    Icon { id: icon; name: "warning"; color: "white"; anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter } }
+    Icon { id: icon; name: "warning"; color: Theme.dangerText; anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter } }
     Text {
         id: text
         anchors { left: icon.right; right: copy.left; margins: 12; verticalCenter: parent.verticalCenter }
         text: qsTr("Your changes cannot be saved right now. The app keeps trying.") + (Board.saveError ? " " + Board.saveError : "")
-        color: "white"; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap; textFormat: Text.PlainText
+        color: Theme.dangerText; font.pixelSize: Theme.fontSize; wrapMode: Text.Wrap; textFormat: Text.PlainText
         maximumLineCount: 3; elide: Text.ElideRight
     }
     WButton {

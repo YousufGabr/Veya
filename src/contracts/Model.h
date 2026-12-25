@@ -32,11 +32,13 @@ enum class ObjectType : quint8 { Stroke = 1, Shape = 2, InkFragment = 3, TextBox
                                  Note = 5, Emoji = 6, Image = 7, PdfPage = 8 };
 enum class Texture : quint8 { Pen = 0, Ink = 1, Pencil = 2, Highlighter = 3 };
 enum class ShapeKind : quint8 { Line = 0, Polygon = 1, Ellipse = 2 };
+enum class LineStyle : quint8 { Solid = 0, Dashed = 1, Dotted = 2 };
 enum class Pattern : quint8 { None = 0, Dots = 1, Grid = 2, Lines = 3 };
 enum class EraseMode : quint8 { Normal, Object };
 enum class ThicknessPolicy : quint8 { HandwritingOnly, Everything, Never };
 enum class ToolId : quint8 { Select, Draw, Erase, Pan, Text, Note, Emoji, Shape, Arrow };
 enum class PenAction : quint8 { Select, Erase, Pan, Undo, None };
+enum class ThemeMode : quint8 { System, Light, Dark };   // colors of the interface
 enum class TabletInput : quint8 { Automatic, WindowsInk, WinTab };
 
 struct InkPoint {
@@ -58,9 +60,10 @@ struct ShapeData {
     Texture texture = Texture::Pen;
     QRgb color = 0xff000000;
     float thickness = 3;
+    LineStyle style = LineStyle::Solid;  // arrow heads are always solid
 };
 struct FragmentData {
-    QVector<QPolygonF> rings;  // outer ring first, then holes; filled odd-even
+    QVector<QPolygonF> rings;  // outer ring first, then holes; filled odd-even. What is left of a dashed line has several outer rings
     Texture texture = Texture::Pen;
     QRgb color = 0xff000000;
     QPointF grainOffset;       // as for strokes
@@ -160,7 +163,7 @@ QRectF localBounds(const Object&);                   // includes the widest poss
 QRectF worldBounds(const Object&);                   // upright box around the rotated object
 bool isInk(ObjectType);                              // Stroke, Shape, InkFragment
 bool isErasable(ObjectType, EraseMode);              // Image and PdfPage: always false
-QVector<QPolygonF> arrowHeads(const ShapeData&);     // filled triangles, local coordinates
+QVector<QPolygonF> arrowHeads(const ShapeData&);     // filled outlines, local coordinates; the first point is the tip
 double maxWidthFactor(Texture);                      // widest line = thickness * this
 bool isDark(QRgb background);                        // highlighter: lighten instead of darken
 // The color a highlighter is drawn with. On dark boards bright colors are toned down, or light writing under them could

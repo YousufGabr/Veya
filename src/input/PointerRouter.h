@@ -49,7 +49,7 @@ private:
         const QPointingDevice* source = nullptr;
         bool alsoUi = false;                    // an open popup sees the press too, so that it closes
     };
-    struct Mode { ToolId tool; bool own = true, nothing = false; };
+    struct Mode { ToolId tool; bool own = true, nothing = false, lasso = false; };
     struct Filter final : QObject {
         std::function<bool(QObject*, QEvent*)> f;
         bool eventFilter(QObject* o, QEvent* e) override { return f(o, e); }
@@ -65,7 +65,8 @@ private:
     bool onKey(QKeyEvent*);
 
     // ---- gestures
-    Mode mode(Device) const;
+    Mode mode(Device, QPointF screen) const;
+    QVariantMap optionsOf(Device, const Mode&) const;
     std::shared_ptr<ITool> get(Device, ToolId);
     void start(Contact&, Device, ToolId, const QVariantMap& options, PointerEvent);
     void send(Contact&, PointerEvent);
@@ -108,6 +109,8 @@ private:
     Contact m_mouse, m_pen, m_touch;
     Device m_lastUi = Device::Mouse, m_lastCanvas = Device::Mouse;
     bool m_space = false;
+    bool m_lassoed = false;                     // the pen selected something although its tool is another one
+    QMetaObject::Connection m_selectionChanged;
 
     std::shared_ptr<ITool> m_hoverTool;
     std::optional<PointerEvent> m_hoverEvent;   // set while a pointer is above the canvas

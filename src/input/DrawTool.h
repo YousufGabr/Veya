@@ -12,7 +12,7 @@ public:
     explicit DrawTool(Services&);
     void event(const PointerEvent&, ToolContext&) override;
     void cancel(ToolContext&) override;
-    QCursor cursor() const override { return Qt::CrossCursor; }
+    QCursor cursor() const override;      // a dot like the pen's line; hidden while drawing
 
 private:
     enum class State { Idle, Drawing, Shape };
@@ -30,6 +30,7 @@ private:
     void remember(const ObjectPtr&, qint64 endedUs, double zoom);
     ObjectPtr shapeObject(ObjectId) const;
     void stop();
+    void updateDot(const ToolContext&);
 
     Services& m_services;
     std::unique_ptr<IStrokeBuilder> m_stroke;
@@ -49,10 +50,14 @@ private:
     QPointF m_holdPos, m_holdScreen;    // where the pen was when the hold began to count
     bool m_adjusting = false;
     ObjectId m_shapeId;
+    bool m_straight = false;            // begun with Shift: a straight line from the start
 
     std::optional<PreviousLine> m_line; // the last straight line, for arrows drawn in two strokes
     quint32 m_lineRevision = 0;
     bool m_lineCounts = false;          // the current stroke began soon enough after it
+
+    QCursor m_dot{Qt::CrossCursor};
+    QVector<double> m_dotLooks;         // what the dot was made from
 };
 
 }  // namespace wb

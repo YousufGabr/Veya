@@ -16,7 +16,7 @@ class T : public QObject {
         }
         const QImage i = t.grab();
         QVERIFY(!i.isNull());
-        QVERIFY(i.save(QStringLiteral(SCREENS "/%1-%2.png").arg(name).arg(m_scale)));
+        QVERIFY(i.save(QStringLiteral(SCREENS "/%1-%2.png").arg(qEnvironmentVariableIsSet("WB_DARK") ? "night-" + name : name).arg(m_scale)));
     }
     static BoardSnapshot content(const Services& s) {
         BoardSnapshot b = emptyBoard("Weekly planning");
@@ -107,6 +107,8 @@ private slots:
         t.selection().set({t.doc().inOrder()[3]->id});
         shot(t, "board-selection");
         open("selColor", "selColorPopup", "board-selection-color");
+        for (const auto& o : t.doc().inOrder()) if (o->as<ShapeData>()) { t.selection().set({o->id}); break; }
+        open("selLineStyle", "selLineStylePopup", "board-line-style");
         t.selection().set({t.doc().inOrder()[4]->id, t.doc().inOrder()[3]->id});
         shot(t, "board-selection-text");
         open("selFont", "fontPopup", "board-font");

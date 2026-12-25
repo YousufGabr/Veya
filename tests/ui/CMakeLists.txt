@@ -7,7 +7,10 @@ target_compile_definitions(ui_screens PRIVATE SCREENS="${CMAKE_CURRENT_SOURCE_DI
 set_tests_properties(ui_screens PROPERTIES ENVIRONMENT "QT_SCALE_FACTOR=1")
 add_test(NAME ui_screens_150 COMMAND ui_screens)
 set_tests_properties(ui_screens_150 PROPERTIES ENVIRONMENT "QT_SCALE_FACTOR=1.5" TIMEOUT 300 LABELS ui)
+# The same once more in the dark theme
+add_test(NAME ui_screens_dark COMMAND ui_screens)
+set_tests_properties(ui_screens_dark PROPERTIES ENVIRONMENT "QT_SCALE_FACTOR=1.5;WB_DARK=1" TIMEOUT 300 LABELS ui)
 # There is one Windows clipboard and one keyboard focus: one interface test at a time.
-foreach(n flow problems shortcuts idle access settings screens screens_150)
+foreach(n flow problems shortcuts idle access settings screens screens_150 screens_dark)
   set_tests_properties(ui_${n} PROPERTIES RESOURCE_LOCK desktop)
 endforeach()

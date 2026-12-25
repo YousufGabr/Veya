@@ -81,6 +81,40 @@ private slots:
             QVERIFY2(e.isEmpty(), qPrintable(e));
         }
     }
+    void lassoAndLines() {
+        wbtest::TestBoard b({}, {}, {600, 400});
+        QVector<Change> all;
+        int i = 0;
+        for (const LineStyle s : {LineStyle::Solid, LineStyle::Dashed, LineStyle::Dotted}) for (const float w : {2.f, 5.f, 12.f}) {
+            const QPointF at(-240 + i % 3 * 190, -150 + i / 3 * 95);
+            const auto put = [&](ShapeKind k, QPointF p, QSizeF size, bool head = false) {
+                Object o = *wbtest::shape(k, p, size, w);
+                std::get<ShapeData>(o.data).style = s;
+                std::get<ShapeData>(o.data).headEnd = head;
+                all << Change{nullptr, makeObject(std::move(o))};
+            };
+            put(ShapeKind::Polygon, at, {70, 50});
+            put(ShapeKind::Ellipse, at + QPointF(85, 0), {60, 50});
+            put(ShapeKind::Line, at + QPointF(40, 45), {150, 6}, true);
+            ++i;
+        }
+        b.doc().apply({{}, all, {}, {}});
+        SelectionFrame f{{0, 150}, {200, 5}, -10, true, {}};
+        f.line = true;
+        b.canvas->setSelectionFrame(f);
+        QPolygonF p;                                  // crosses itself; the middle still counts as inside
+        for (int k = 0; k <= 60; ++k) p << QPointF(-200 + (60 + 25 * std::cos(k * M_PI / 15)) * std::cos(k * M_PI / 27), 130 + 40 * std::sin(k * M_PI / 27));
+        b.canvas->setLasso(p);
+        const QImage image = wbtest::finished(b);
+        image.save(QStringLiteral("lasso-and-lines.png"));
+        const auto seen = [&](QPointF at) { return image.pixelColor(b.canvas->toScreen(at).toPoint()); };
+        QVERIFY(seen({-200, 130}).blue() > seen({-200, 130}).red() + 20);
+        const QTransform turn = QTransform().rotate(-10);
+        for (const double x : {-100.0, 100.0}) QCOMPARE(seen(QPointF(0, 150) + turn.map(QPointF(x, 0))), QColor(Qt::white));
+        QCOMPARE(seen(QPointF(0, 150) + turn.map(QPointF(0, -2.5 - RotateHandleOffsetPx))), QColor(Qt::white));
+        b.canvas->setLasso({});
+        QCOMPARE(wbtest::finished(b).pixelColor(b.canvas->toScreen({-200, 130}).toPoint()), QColor(Qt::white));
+    }
     void noteShadow() {
         wbtest::TestBoard b;
         const auto n = wbtest::note({0, 0}, {});

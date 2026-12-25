@@ -97,6 +97,57 @@ private slots:
         QCOMPARE(b.doc().count(), 0);
         QVERIFY(!b.doc().canUndo());
     }
+    void dotAsCursor() {
+        Board b;
+        const auto cursor = [&] { return b.canvas->item()->cursor(); };
+        const auto hover = [&] { b.pen.hover(b.at({0, 0})); };
+        b.context->pen.color = 0xffd13438;
+        b.context->pen.thickness = 20;
+        hover();
+        QCOMPARE(cursor().shape(), Qt::BitmapCursor);
+        const QPixmap p = cursor().pixmap();
+        const QImage i = p.toImage();
+        const double k = p.devicePixelRatio();
+        const QPointF middle(cursor().hotSpot());
+        QCOMPARE(middle, QRectF({}, p.deviceIndependentSize()).center());
+        const auto at = [&](double x) { return i.pixelColor(int((middle.x() + x) * k), int(middle.y() * k)); };
+        QCOMPARE(at(0).rgb(), 0xffd13438u);
+        QCOMPARE(at(8.5).rgb(), 0xffd13438u);                     // as wide as the line
+        QVERIFY(at(10.6).lightness() > 180);                       // white ring
+        QCOMPARE(i.pixelColor(0, 0).alpha(), 0);
+        const qint64 key = p.cacheKey();
+        hover();
+        QCOMPARE(cursor().pixmap().cacheKey(), key);               // not made again
+        b.pen.press(b.at({0, 0}));
+        QCOMPARE(cursor().shape(), Qt::BlankCursor);
+        b.pen.move(b.at({40, 0}));
+        QCOMPARE(cursor().shape(), Qt::BlankCursor);
+        b.pen.release(b.at({40, 0}));
+        QCOMPARE(cursor().shape(), Qt::BitmapCursor);
+        b.canvas->setView({{0, 0}, 2}, false);                     // follows zoom and pen
+        hover();
+        QVERIFY(cursor().pixmap().deviceIndependentSize().width() >= 44);
+        b.context->pen.thickness = 0.5;
+        hover();
+        const double least = cursor().pixmap().deviceIndependentSize().width();
+        QVERIFY(least >= 10 && least < 16);
+    }
+    void shiftDrawsStraight() {
+        Board b;
+        const RecognizedShape none;
+        b.pen.press(b.at({-100, 0}));
+        b.pen.release(b.at({-100, 0}));
+        b.doc().undo();
+        QTest::mousePress(&b.view, Qt::LeftButton, Qt::ShiftModifier, b.at({-100, 0}).toPoint());
+        QTest::mouseMove(&b.view, b.at({0, 30}).toPoint());
+        QTest::mouseMove(&b.view, b.at({100, 40}).toPoint());
+        QTest::mouseRelease(&b.view, Qt::LeftButton, Qt::ShiftModifier, b.at({100, 40}).toPoint());
+        QCOMPARE(b.types(), QVector{ObjectType::Shape});
+        QCOMPARE(b.plan.asked, 0);
+        b.doc().undo();
+        b.doc().undo();
+        QCOMPARE(b.doc().count(), 0);
+    }
     void shiftKeepsProportions() {
         Board b;
         b.plan.shape = Board::line({-100, 0}, {100, 0});

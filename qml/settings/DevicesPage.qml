@@ -6,7 +6,7 @@ import "../components"
 Column {
     id: page
     readonly property var modes: [{ value: "select", text: qsTr("Select") }, { value: "draw", text: qsTr("Draw") }, { value: "erase", text: qsTr("Erase") }, { value: "pan", text: qsTr("Move the view") }]
-    readonly property var actions: [{ value: 0, text: qsTr("Select while held") }, { value: 1, text: qsTr("Erase while held") }, { value: 2, text: qsTr("Move the view while held") }, { value: 3, text: qsTr("Undo") }, { value: 4, text: qsTr("Nothing") }]
+    readonly property var actions: [{ value: 0, text: qsTr("Lasso select while held") }, { value: 1, text: qsTr("Erase while held") }, { value: 2, text: qsTr("Move the view while held") }, { value: 3, text: qsTr("Undo") }, { value: 4, text: qsTr("Nothing") }]
     PageTitle { text: qsTr("Mouse and tablet") }
     SettingRow {
         title: qsTr("Mouse starts with")

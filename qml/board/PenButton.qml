@@ -26,6 +26,7 @@ T.AbstractButton {
     onClicked: if (active && Board.clickTool() === "draw") menu(); else Board.usePen(index)
     onPressAndHold: menu()
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: b.menu() }
+    // The pens stand in the bar: its lower edge hides their ends.
     background: Item {
         Rectangle {
             anchors { fill: parent; topMargin: 8; bottomMargin: 8; leftMargin: 1; rightMargin: 1 }
@@ -35,15 +36,10 @@ T.AbstractButton {
         }
         PenIcon {
             x: 3
-            y: b.active ? 7 : b.current ? 13 : 18
+            y: b.active ? 8 : b.current ? 14 : 19
             texture: b.texture
             penColor: b.penColor
             Behavior on y { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
-        }
-        Rectangle {      // hides the lower end of the pen, so that it seems to stand in the bar
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 1 }
-            height: 3
-            color: b.active ? Theme.accent : Theme.surface
         }
     }
     DeviceMarks { mouse: b.mouseOn; pen: b.penOn; anchors { right: parent.right; top: parent.top; topMargin: 1 } }

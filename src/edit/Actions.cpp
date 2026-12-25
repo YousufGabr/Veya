@@ -267,6 +267,16 @@ void Actions::setNoteFill(QRgb color) {
     });
 }
 
+void Actions::setLineStyle(LineStyle style) {
+    each(tr("Line style"), [style](const ObjectPtr& o) {
+        const auto* shape = o->as<ShapeData>();
+        if (!shape || shape->style == style) return o;
+        Object n = *o;
+        std::get<ShapeData>(n.data).style = style;
+        return makeObject(std::move(n));
+    });
+}
+
 void Actions::reorder(const QString& label, bool front) {
     const auto s = selected();
     if (!editable() || s.isEmpty()) return;
@@ -305,10 +315,19 @@ void Actions::nudge(QPointF delta) {
 void Actions::resizeBy(double factor) {
     const auto s = selected();
     if (!editable() || !m_frame || !std::isfinite(factor) || factor <= 0 || factor == 1) return;
-    const auto out = resizer(s, *m_frame).by(factor);
+    const auto out = resizer(s, boxOf(s)).by(factor);
     QVector<Change> changes;
     for (qsizetype i = 0; i < s.size(); ++i) changes << Change{s[i], out.objects[i]};
     apply(tr("Resize"), std::move(changes));
+}
+
+bool Actions::holds(QPointF screen) const {
+    if (!editable() || !m_frame || !m_frame->handles) return false;
+    const ICanvas& canvas = m_context->canvas;
+    const QPointF board = canvas.toBoard(screen);
+    if (handleAt(*m_frame, canvas, screen) || contains(*m_frame, board)) return true;
+    const ObjectPtr hit = topmost(m_context->session.document(), *m_services.ink, board, HitTolerancePx / canvas.view().zoom);
+    return hit && m_context->selection.ids().contains(hit->id);
 }
 
 }  // namespace wb::edit

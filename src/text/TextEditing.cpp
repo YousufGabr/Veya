@@ -187,7 +187,8 @@ bool TextEditing::eventFilter(QObject* o, QEvent* e) {
     default: return false;
     }
     const auto* p = static_cast<QSinglePointEvent*>(e);
-    if (p->button() != Qt::LeftButton && p->button() != Qt::RightButton) return false;   // the middle button pans
+    const bool pen = e->type() == QEvent::TabletPress;
+    if (p->button() != Qt::LeftButton && !(pen && p->button() == Qt::RightButton)) return false;   // the mouse's other buttons pan
     if (covered(static_cast<QQuickWindow*>(o)->contentItem(), p->scenePosition())) return false;
     // With the selection tool, the same press may take hold of a handle of this text.
     const bool selects = m_context->services.router && m_context->services.router->tool(device) == ToolId::Select;

@@ -13,5 +13,5 @@ T.ToolTip {
     delay: 600
     closePolicy: T.Popup.NoAutoClose
     contentItem: Text { id: label; text: tip.text; color: "white"; font.pixelSize: Theme.smallFont; textFormat: Text.PlainText }
-    background: Rectangle { color: "#2b3038"; radius: 6 }
+    background: Rectangle { color: Theme.tip; radius: 6 }
 }

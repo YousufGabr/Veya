@@ -15,7 +15,7 @@ Row {
             visible: modelData
             width: 14; height: 14; radius: 7
             color: Theme.accent
-            Icon { anchors.centerIn: parent; name: parent.modelData; size: 10; color: "white" }
+            Icon { anchors.centerIn: parent; name: parent.modelData; size: 10; color: Theme.accentText }
         }
     }
 }

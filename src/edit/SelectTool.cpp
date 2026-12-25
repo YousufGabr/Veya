@@ -11,7 +11,9 @@ namespace {
 
 constexpr double DragStartMousePx = 3, DragStartPenPx = 6;
 constexpr double EdgeZonePx = 32, EdgeSpeedPx = 900;   // speed per second at the very edge
-constexpr double SnapDegrees = 15;
+constexpr double SnapDegrees = 15;                      // with Shift
+constexpr double RestDegrees = 45, RestReach = 5;       // turning stops at these angles when it comes this close
+constexpr double LassoStepPx = 2;
 
 double length(QPointF p) { return std::hypot(p.x(), p.y()); }
 
@@ -48,7 +50,7 @@ public:
     QCursor cursor() const override { return m_cursor; }
 
 private:
-    enum class Mode { None, Ignore, Move, Resize, Rotate, Marquee };
+    enum class Mode { None, Ignore, Move, Resize, Rotate, Marquee, Lasso };
     enum class Click { Nothing, Only, Remove, Clear };   // what a press without dragging does on release
 
     static Qt::CursorShape resizeCursor(const Handle& h, double rotation) {
@@ -56,10 +58,11 @@ private:
         const double a = qRadiansToDegrees(std::atan2(h.y, h.x)) + rotation + 720;
         return shapes[int(std::lround(a / 45)) % 4];
     }
+    static bool lasso(const ToolContext& c) { return c.options.value(QStringLiteral("lasso")).toBool(); }
     void hover(const PointerEvent& e, ToolContext& c) {
         const auto& f = m_actions.frame();
         const auto h = f ? handleAt(*f, c.canvas, e.screen) : std::nullopt;
-        m_cursor = !h ? Qt::ArrowCursor : h->rotates() ? Qt::PointingHandCursor : resizeCursor(*h, f->rotation);
+        m_cursor = !h ? (lasso(c) && !m_actions.holds(e.screen) ? Qt::CrossCursor : Qt::ArrowCursor) : f->line && !h->rotates() ? Qt::SizeAllCursor : h->rotates() ? Qt::PointingHandCursor : resizeCursor(*h, f->rotation);
     }
 
     void press(const PointerEvent& e, ToolContext& c) {
@@ -93,7 +96,12 @@ private:
             }
         }
         m_hit = hit ? hit->id : ObjectId();
-        if (shift) {
+        if (lasso(c)) {                // goes around things, also when it begins on one of them
+            const bool holds = !ctrl && m_actions.holds(e.screen);
+            m_mode = holds ? Mode::Move : Mode::Lasso;
+            m_click = hit ? Click::Only : Click::Clear;
+            m_path = {e.board};
+        } else if (shift) {
             m_mode = Mode::Marquee;
             m_click = hit ? Click::Only : Click::Clear;
         } else if (hit) {
@@ -112,13 +120,19 @@ private:
     bool start(ToolContext& c) {       // the pointer moved far enough: it is a drag
         m_dragging = true;
         m_version = m_actions.version();
-        if (m_mode == Mode::Marquee || m_mode == Mode::Ignore) return true;
+        if (m_mode == Mode::Marquee || m_mode == Mode::Lasso || m_mode == Mode::Ignore) return true;
         m_objects = m_actions.selected();
         if (!m_actions.editable() || m_objects.isEmpty() || !m_actions.frame()) { m_mode = Mode::Ignore; return true; }
         m_ids = c.selection.ids();
         m_frame = *m_actions.frame();
         m_pivot = m_actions.pivot();
-        if (m_mode == Mode::Resize) {
+        if (m_mode == Mode::Resize && m_frame.line) {      // one end moves, the other stays
+            const auto [a, b] = lineEnds(*m_objects.first());
+            const QPointF end = m_frame.center + turned({m_handle.x * m_frame.size.width() / 2, 0}, m_frame.rotation);
+            m_firstEnd = length(end - a) < length(end - b);
+            m_fixed = m_firstEnd ? b : a;
+            m_grab = m_press.board - (m_firstEnd ? a : b);
+        } else if (m_mode == Mode::Resize) {
             m_resizer.emplace(m_actions.resizer(m_objects, m_frame));
             const QPointF at(m_handle.x * m_frame.size.width() / 2, m_handle.y * m_frame.size.height() / 2);
             m_grab = inFrameAxes(m_frame, m_press.board) - at;
@@ -127,13 +141,14 @@ private:
     }
     // Another device or a shortcut may change the board during the gesture.
     bool stillValid(ToolContext& c) {
-        if (m_mode == Mode::Marquee || m_mode == Mode::Ignore || m_version == m_actions.version()) return true;
+        if (m_mode == Mode::Marquee || m_mode == Mode::Lasso || m_mode == Mode::Ignore || m_version == m_actions.version()) return true;
         m_version = m_actions.version();
         for (const auto& o : std::as_const(m_objects)) if (c.session.document().object(o->id) != o) return false;
         return true;
     }
 
     void drag(const PointerEvent& e, ToolContext& c) {
+        if (m_mode == Mode::Lasso && length(e.board - m_path.last()) * c.canvas.view().zoom >= LassoStepPx) m_path << e.board;
         if (!m_dragging) {
             const double far = e.device == Device::Mouse ? DragStartMousePx : DragStartPenPx;
             if (length(e.screen - m_press.screen) < far || !start(c)) return;
@@ -152,7 +167,9 @@ private:
             const QPointF a = m_press.board - m_pivot, b = e.board - m_pivot;
             if (b.isNull()) return;
             m_angle = qRadiansToDegrees(std::atan2(b.y(), b.x()) - std::atan2(a.y(), a.x()));
-            if (shift) m_angle = std::round((m_frame.rotation + m_angle) / SnapDegrees) * SnapDegrees - m_frame.rotation;
+            const double wanted = m_frame.rotation + m_angle, rest = std::round(wanted / RestDegrees) * RestDegrees;
+            if (shift) m_angle = std::round(wanted / SnapDegrees) * SnapDegrees - m_frame.rotation;
+            else if (!(e.modifiers & Qt::ControlModifier) && std::abs(wanted - rest) <= RestReach) m_angle = rest - m_frame.rotation;
             QTransform t;
             t.translate(m_pivot.x(), m_pivot.y());
             t.rotate(m_angle);
@@ -164,6 +181,18 @@ private:
             break;
         }
         case Mode::Resize: {
+            if (m_frame.line) {
+                QPointF d = e.board - m_grab - m_fixed;
+                const double l = std::max(length(d), MinObjectSize), step = qDegreesToRadians(SnapDegrees);
+                double angle = std::atan2(d.y(), d.x());
+                if (shift) angle = std::round(angle / step) * step;
+                if (shift || length(d) < l) d = QPointF(std::cos(angle), std::sin(angle)) * l;
+                const QPointF end = m_fixed + d;
+                m_resized = {withEnds(m_objects.first(), m_firstEnd ? end : m_fixed, m_firstEnd ? m_fixed : end)};
+                c.canvas.setPreview(m_resized);
+                f = frameOf(m_resized);
+                break;
+            }
             auto out = m_resizer->drag(m_handle, inFrameAxes(m_frame, e.board) - m_grab, shift);
             m_resized = std::move(out.objects);
             c.canvas.setPreview(m_resized);
@@ -172,6 +201,9 @@ private:
         }
         case Mode::Marquee:
             c.canvas.setMarquee(QRectF(m_press.board, e.board).normalized());
+            return;
+        case Mode::Lasso:
+            c.canvas.setLasso(m_path);
             return;
         default: return;
         }
@@ -190,11 +222,12 @@ private:
             else if (m_click == Click::Remove) { auto ids = c.selection.ids(); ids.remove(m_hit); c.selection.set(ids); }
             return;
         }
-        if (mode == Mode::Marquee) {
-            const QRectF r = QRectF(m_press.board, e.board).normalized();
+        if (mode == Mode::Marquee || mode == Mode::Lasso) {
+            const bool free = mode == Mode::Lasso;
+            const QRectF r = free ? m_path.boundingRect() : QRectF(m_press.board, e.board).normalized();
             QSet<ObjectId> ids;
             if (e.modifiers & Qt::ControlModifier) ids = c.selection.ids();
-            for (const auto& o : c.session.document().query(r)) if (shareInside(*o, r) >= 0.5) ids.insert(o->id);
+            for (const auto& o : c.session.document().query(r)) if ((free ? shareInside(*o, m_path) : shareInside(*o, r)) >= 0.5) ids.insert(o->id);
             stop(c);
             c.selection.set(ids);
             return;
@@ -216,7 +249,8 @@ private:
     void stop(ToolContext& c) {                   // ends the gesture and what it shows
         m_scroll.stop();
         m_mode = Mode::None;
-        if (m_dragging) { c.canvas.drop(); c.canvas.setPreview({}); c.canvas.setMarquee({}); }
+        if (m_dragging) { c.canvas.drop(); c.canvas.setPreview({}); c.canvas.setMarquee({}); c.canvas.setLasso({}); }
+        m_path.clear();
         m_dragging = false;
         m_objects.clear(); m_resized.clear(); m_ids.clear();
         m_resizer.reset();
@@ -269,6 +303,9 @@ private:
     Handle m_handle;
     std::optional<Resizer> m_resizer;
     QPointF m_grab, m_delta, m_pivot;
+    QPolygonF m_path;                             // the lasso, on the board
+    QPointF m_fixed;                              // the end of a line that stays, and whether the first one moves
+    bool m_firstEnd = false;
     double m_angle = 0;
     bool m_dragging = false;
     bool m_left[2] = {false, false};              // the pointer has been away from the edge, per axis

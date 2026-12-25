@@ -19,6 +19,7 @@ const QStringList Policies{"handwriting", "everything", "never"};
 const QStringList EraseModes{"normal", "object"};
 const QStringList Inputs{"automatic", "ink", "wintab"};
 const QStringList Actions{"select", "erase", "pan", "undo", "none"};
+const QStringList Themes{"system", "light", "dark"};
 const QStringList Textures{"pen", "ink", "pencil", "highlighter"};
 const QStringList Patterns{"none", "dots", "grid", "lines"};
 
@@ -127,6 +128,7 @@ void Settings::load() {
     m_scribbleToErase = m_file["scribbleToErase"].toBool(m_scribbleToErase);
     m_exportPattern = m_file["exportPattern"].toBool(m_exportPattern);
     read(m_file["thicknessPolicy"], Policies, m_thicknessPolicy);
+    read(m_file["theme"], Themes, m_theme);
     read(m_file["eraseMode"], EraseModes, m_eraseMode);
     read(m_file["tabletInput"], Inputs, m_tabletInput);
     read(m_file["penButton1"], Actions, m_penButton1);
@@ -160,6 +162,7 @@ bool Settings::save() {
     o["scribbleToErase"] = m_scribbleToErase;
     o["exportPattern"] = m_exportPattern;
     o["thicknessPolicy"] = name(m_thicknessPolicy, Policies);
+    o["theme"] = name(m_theme, Themes);
     o["eraseMode"] = name(m_eraseMode, EraseModes);
     o["tabletInput"] = name(m_tabletInput, Inputs);
     o["penButton1"] = name(m_penButton1, Actions);

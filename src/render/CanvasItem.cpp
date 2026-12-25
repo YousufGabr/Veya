@@ -1,5 +1,6 @@
 #include "CanvasItem.h"
 #include "Thumbnail.h"
+#include <QPainterPath>
 #include <QTextDocument>
 #include <QTextOption>
 #include <QtQml>
@@ -16,6 +17,7 @@ constexpr qint64 MeshLimit = 256ll << 20;
 constexpr int NewTextsPerFrame = 24;
 constexpr double SmallestText = 4;                      // device pixels. Below, texts are bars
 constexpr double LargestFieldText = 90;                 // above, letters are drawn as curves
+constexpr double LassoDashPx = 5, LassoGapPx = 4;
 const QRgb Accent = qRgb(0x2f, 0x6f, 0xed);
 
 bool touches(const QRectF& a, const QRectF& b) { return a.left() <= b.right() && a.right() >= b.left() && a.top() <= b.bottom() && a.bottom() >= b.top(); }
@@ -64,8 +66,8 @@ void Canvas::setSession(IBoardSession* s) {
     m_wanted = m_shown = m_target = {};
     m_live.reset(); m_liveEnded = false; m_ghosts.clear();
     m_pictures.clear();
-    m_frame.reset(); m_marquee.reset(); m_eraser.reset();
-    m_frameMesh.reset(); m_marqueeMesh.reset(); m_eraserMesh.reset(); m_badgeMesh.reset(); m_badge.reset();
+    m_frame.reset(); m_marquee.reset(); m_lasso.clear(); m_eraser.reset();
+    m_frameMesh.reset(); m_marqueeMesh.reset(); m_lassoMesh.reset(); m_eraserMesh.reset(); m_badgeMesh.reset(); m_badge.reset();
     if (s) {
         m_view = s->viewport();
         m_view.zoom = std::clamp(m_view.zoom, MinZoom, MaxZoom);
@@ -209,9 +211,9 @@ void Canvas::setFaded(const QSet<ObjectId>& v) {
 void Canvas::setSelectionFrame(const std::optional<SelectionFrame>& f) {
     if (!f && !m_frame) return;
     if (f && m_frame && f->center == m_frame->center && f->size == m_frame->size && f->rotation == m_frame->rotation
-        && f->handles == m_frame->handles && f->badge == m_frame->badge) return;
+        && f->handles == m_frame->handles && f->badge == m_frame->badge && f->line == m_frame->line) return;
     if (!f || !m_frame || f->badge != m_frame->badge) { m_badge.reset(); m_badgeMesh.reset(); }
-    if (!f || !m_frame || f->size != m_frame->size || f->handles != m_frame->handles) m_frameMesh.reset();
+    if (!f || !m_frame || f->size != m_frame->size || f->handles != m_frame->handles || f->line != m_frame->line) m_frameMesh.reset();
     m_frame = f;
     refresh();
 }
@@ -219,6 +221,12 @@ void Canvas::setMarquee(const std::optional<QRectF>& r) {
     if (r == m_marquee) return;
     m_marquee = r;
     m_marqueeMesh.reset();
+    refresh();
+}
+void Canvas::setLasso(const QPolygonF& p) {
+    if (p == m_lasso) return;
+    m_lasso = p;
+    m_lassoMesh.reset();
     refresh();
 }
 void Canvas::setEraserCircle(const std::optional<EraserCircle>& e) {
@@ -524,6 +532,39 @@ void Canvas::composeOverlay(Frame& f) {
         m_marqueeMesh = b.finish(m_grave);
         add(m_marqueeMesh, {});
     }
+    if (m_lasso.size() > 2) {
+        QPolygonF p;
+        for (const QPointF q : std::as_const(m_lasso)) p << toScreen(q);
+        MeshBuilder b;
+        // A free line may cross itself; what it goes around twice still counts as inside.
+        QPainterPath path;
+        path.addPolygon(p);
+        path.closeSubpath();
+        path.setFillRule(Qt::WindingFill);
+        QVector<QPolygonF> rings;
+        for (QPolygonF r : path.simplified().toSubpathPolygons()) {
+            if (r.size() > 1 && r.isClosed()) r.removeLast();
+            if (r.size() > 2) rings << r;
+        }
+        b.area(rings, Pipe::Solid, qRgba(0x2f, 0x6f, 0xed, 45), {}, 100);
+        // Dashes along the line, counted from its beginning, so that they stand still while it grows.
+        double along = 0;
+        for (qsizetype i = 0; i < p.size(); ++i) {
+            const QPointF from = p[i], step = p[(i + 1) % p.size()] - from;
+            const double l = std::hypot(step.x(), step.y());
+            if (l < 1e-6) continue;
+            const QPointF u = step / l, side(-u.y() * 0.75, u.x() * 0.75);
+            for (double at = -std::fmod(along, LassoDashPx + LassoGapPx); at < l; at += LassoDashPx + LassoGapPx) {
+                const double t0 = std::max(at, 0.0), t1 = std::min(at + LassoDashPx, l);
+                if (t1 - t0 < 0.01) continue;
+                const QPointF s = from + u * t0, e = from + u * t1;
+                b.area({QPolygonF{s - side, e - side, e + side, s + side}}, Pipe::Solid, Accent, {}, 0.75);
+            }
+            along += l;
+        }
+        m_lassoMesh = b.finish(m_grave);
+        add(m_lassoMesh, {});
+    }
     if (m_frame) {
         const QSizeF s = m_frame->size * m_view.zoom;
         const QRectF r(-s.width() / 2, -s.height() / 2, s.width(), s.height());
@@ -531,12 +572,13 @@ void Canvas::composeOverlay(Frame& f) {
             m_frameZoom = m_view.zoom;
             MeshBuilder b;
             const QRectF in = grown(r, -0.75);
-            ring(b, box(grown(r, 0.75)), in.width() > 0 && in.height() > 0 ? box(in) : QPolygonF(), Accent, 1.5);
+            if (!m_frame->line) ring(b, box(grown(r, 0.75)), in.width() > 0 && in.height() > 0 ? box(in) : QPolygonF(), Accent, 1.5);
             if (m_frame->handles) {
                 const double h = HandleSizePx / 2;
                 b.rect({-0.5, r.top() - RotateHandleOffsetPx + h, 1, RotateHandleOffsetPx - h}, Accent);
                 const auto handle = [&](const QPolygonF& out, const QPolygonF& inner) { b.area({out}, Pipe::Solid, Accent, {}, h); b.area({inner}, Pipe::Solid, 0xffffffff, {}, h); };
-                for (double x : {r.left(), 0.0, r.right()}) for (double y : {r.top(), 0.0, r.bottom()}) {
+                if (m_frame->line) for (const double x : {r.left(), r.right()}) handle(circle({x, 0}, h + 0.5), circle({x, 0}, h - 1));
+                else for (double x : {r.left(), 0.0, r.right()}) for (double y : {r.top(), 0.0, r.bottom()}) {
                     if (x == 0.0 && y == 0.0) continue;
                     const QRectF q(x - h, y - h, 2 * h, 2 * h);
                     handle(box(q), box(grown(q, -1.5)));
@@ -620,7 +662,7 @@ void Canvas::forgetUploads() {                          // a new scene graph sta
         }
     };
     for (const State* s : {&m_shown, &m_wanted, &m_target}) { forgetAll(s->slots_); forgetAll(s->changes.previewSlots); }
-    for (MeshPtr* m : {&m_frameMesh, &m_marqueeMesh, &m_eraserMesh, &m_badgeMesh}) forget(*m);
+    for (MeshPtr* m : {&m_frameMesh, &m_marqueeMesh, &m_lassoMesh, &m_eraserMesh, &m_badgeMesh}) forget(*m);
     if (!m_badgeMesh) m_badge.reset();
     if (m_live) m_live->lost();
     for (const auto& g : m_ghosts) g.live->lost();

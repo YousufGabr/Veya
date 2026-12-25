@@ -158,15 +158,26 @@ void BoardController::setTool(Device d, ToolId t, const QVariantMap& options) {
 void BoardController::useTool(const QString& name, const QVariantMap& options) {
     setTool(m_services.router->lastUiDevice(), toolId(name), options);
 }
-static QPair<ToolId, QVariantMap> shapeTool(const QString& kind) {
-    if (kind == u"arrow" || kind == u"doubleArrow") return {ToolId::Arrow, {{QStringLiteral("double"), kind == u"doubleArrow"}}};
-    return {ToolId::Shape, {{QStringLiteral("shape"), kind}}};
+std::pair<ToolId, QVariantMap> BoardController::shapeTool() const {
+    const std::pair style(QStringLiteral("style"), QVariant(int(m_lineStyle)));
+    if (m_shape == u"arrow" || m_shape == u"doubleArrow") return {ToolId::Arrow, {{QStringLiteral("double"), m_shape == u"doubleArrow"}, style}};
+    return {ToolId::Shape, {{QStringLiteral("shape"), m_shape}, style}};
 }
 void BoardController::useShape(const QString& kind) {
     m_shape = kind;
-    const auto [tool, options] = shapeTool(kind);
+    const auto [tool, options] = shapeTool();
     setTool(m_services.router->lastUiDevice(), tool, options);
     emit toolChanged();
+}
+void BoardController::useLineStyle(int style) {
+    m_lineStyle = LineStyle(std::clamp(style, 0, 2));
+    // Whoever is about to draw a shape draws it with this line.
+    const auto [tool, options] = shapeTool();
+    for (const Device d : {Device::Mouse, Device::Pen}) if (m_services.router->tool(d) == tool) setTool(d, tool, options);
+    emit toolChanged();
+}
+void BoardController::setLineStyle(int style) {
+    if (m_session && !readOnly()) m_services.edit->setLineStyle(LineStyle(std::clamp(style, 0, 2)));
 }
 void BoardController::useNote(const QColor& c) {
     m_noteFill = c.rgb() | 0xff000000;
@@ -248,6 +259,7 @@ void BoardController::updateSelection() {
     m_selectionBounds = {};
     int count = 0;
     bool text = false, note = false, ink = false, rotated = false;
+    int lineStyle = -2;                    // -2: no shapes, -1: several styles
     QColor color, fill;
     for (const ObjectId& id : m_selection.ids()) {
         const ObjectPtr o = m_session->document().object(id);
@@ -256,6 +268,7 @@ void BoardController::updateSelection() {
         const QRectF r = worldBounds(*o);
         m_selectionBounds = m_selectionBounds.isNull() ? r : m_selectionBounds.united(r);
         rotated |= o->rotation != 0;
+        if (const auto* s = o->as<ShapeData>()) lineStyle = lineStyle == -2 || lineStyle == int(s->style) ? int(s->style) : -1;
         std::visit([&](const auto& d) {
             if constexpr (requires { d.runs; }) {
                 text = true;
@@ -266,6 +279,7 @@ void BoardController::updateSelection() {
     }
     if (count) info = {{QStringLiteral("count"), count}, {QStringLiteral("text"), text}, {QStringLiteral("note"), note},
                        {QStringLiteral("ink"), ink}, {QStringLiteral("rotated"), rotated},
+                       {QStringLiteral("shape"), lineStyle != -2}, {QStringLiteral("lineStyle"), lineStyle},
                        {QStringLiteral("color"), color.isValid() ? color : QColor(Qt::black)},
                        {QStringLiteral("fill"), fill.isValid() ? fill : QColor(Qt::white)}};
     m_selectionInfo = info;
@@ -355,7 +369,7 @@ void BoardController::run(const QByteArray& id, Device device, std::optional<QPo
     else if (id == "eraser") setTool(device, ToolId::Erase, {});
     else if (id == "arrow" || id == "doubleArrow") {
         m_shape = QString::fromLatin1(id);
-        const auto [tool, options] = shapeTool(m_shape);
+        const auto [tool, options] = shapeTool();
         setTool(device, tool, options);
         emit toolChanged();
     } else if (id == "pen" || id == "highlighter") {

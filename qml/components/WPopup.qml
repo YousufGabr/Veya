@@ -15,9 +15,12 @@ T.Popup {
     padding: 14; margins: 8
     implicitWidth: contentWidth + leftPadding + rightPadding
     implicitHeight: contentHeight + topPadding + bottomPadding
-    parent: opener
-    x: opener ? Math.round((opener.width - width) / 2) : 0
-    y: !opener ? 0 : above ? edge.y - height - 8 : edge.y + edge.height + 8
+    // While it fades out it stays where it was, even if its bar has already moved with a new selection.
+    property bool leaving
+    property point left
+    parent: leaving ? T.Overlay.overlay : opener
+    x: leaving ? left.x : opener ? Math.round((opener.width - width) / 2) : 0
+    y: leaving ? left.y : !opener ? 0 : above ? edge.y - height - 8 : edge.y + edge.height + 8
     // The bar the opener is in, or the opener itself, seen from the opener.
     readonly property rect edge: {
         if (!opener || !visible) return Qt.rect(0, 0, 0, 0)
@@ -37,8 +40,15 @@ T.Popup {
         opener = from
         open()
     }
-    onAboutToShow: if (!counted) { counted = true; Events.opened(false) }
-    onAboutToHide: uncount()
+    onAboutToShow: { leaving = false; if (!counted) { counted = true; Events.opened(false) } }
+    onAboutToHide: {
+        uncount()
+        const over = background.T.Overlay.overlay
+        if (!over) return
+        left = background.mapToItem(over, 0, 0)
+        leaving = true
+    }
+    onClosed: leaving = false
     function uncount() { if (counted) { counted = false; Events.closed(false) } }
     Component.onDestruction: uncount()
     function holds(item, scene) {

@@ -16,11 +16,13 @@ public:
     virtual void selectAll() = 0;
     virtual void recolor(QRgb) = 0;
     virtual void setNoteFill(QRgb) = 0;
+    virtual void setLineStyle(LineStyle) = 0;    // of shapes, lines and arrows
     virtual void toFront() = 0;
     virtual void toBack() = 0;
     virtual void rotateBy(double degrees) = 0;   // around a point that stays the same while the selection is only rotated
     virtual void nudge(QPointF delta) = 0;
     virtual void resizeBy(double factor) = 0;
+    virtual bool holds(QPointF screen) const = 0;   // a press here takes hold of the selection: a handle, or inside its frame
 };
 
 }  // namespace wb

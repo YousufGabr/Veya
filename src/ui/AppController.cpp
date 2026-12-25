@@ -9,6 +9,7 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QStandardPaths>
+#include <QStyleHints>
 #include <qt_windows.h>
 
 namespace wb {
@@ -16,6 +17,9 @@ AppController::AppController(Services& s, WindowEvents& e, BoardController& b)
     : m_services(s), m_events(e), m_board(b), m_boards(*s.library) {
     readMotion();
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState st) { if (st == Qt::ApplicationActive) readMotion(); });
+    applyTheme();
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &AppController::darkChanged);
+    connect(s.settings, &ISettings::changed, this, [this](const QString& key) { if (key == u"theme") applyTheme(); });
     const auto show = [this](const QString& text) { say(text); };
     connect(s.router, &IPointerRouter::message, this, show);
     connect(s.router, &IPointerRouter::penButtonSeen, &e, &WindowEvents::penButton);
@@ -40,6 +44,13 @@ void AppController::readMotion() {
     if (m_reducedMotion == !on) return;
     m_reducedMotion = !on;
     emit reducedMotionChanged();
+}
+// Told to Qt, so that title bars follow as well.
+bool AppController::dark() { return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark; }
+void AppController::applyTheme() {
+    const ThemeMode m = m_services.settings->theme();
+    QGuiApplication::styleHints()->setColorScheme(m == ThemeMode::Dark ? Qt::ColorScheme::Dark
+                                                  : m == ThemeMode::Light ? Qt::ColorScheme::Light : Qt::ColorScheme::Unknown);
 }
 void AppController::attachWindow(QQuickWindow* w) {
     m_events.attach(w);

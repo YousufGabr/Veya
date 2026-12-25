@@ -8,7 +8,13 @@ Panel {
     id: bar
     property real topLimit: 68
     property real bottomLimit: 76          // height kept free below
-    readonly property rect target: Board.selectionRect
+    // Without a selection it stays where it was, because its popup may still be closing.
+    property rect target
+    Binding on target {
+        when: bar.some && (Board.selectionRect.width > 0 || Board.selectionRect.height > 0)
+        value: Board.selectionRect
+        restoreMode: Binding.RestoreNone
+    }
     readonly property bool some: (Board.selection.count ?? 0) > 0
     readonly property bool text: Board.selection.text === true
     readonly property bool onScreen: target.x < parent.width && target.x + target.width > 0
@@ -41,7 +47,7 @@ Panel {
             readonly property bool mixed: ofText && Board.format.mixedColor === true
             readonly property color shown: ofText && !mixed ? Board.format.color : Board.selection.color ?? "black"
             onClicked: colorPopup.toggle(colorButton)
-            Rectangle { anchors.centerIn: parent; width: 20; height: 20; radius: 10; color: colorButton.shown; border { width: 1; color: "#40000000" } visible: !colorButton.mixed }
+            Rectangle { anchors.centerIn: parent; width: 20; height: 20; radius: 10; color: colorButton.shown; border { width: 1; color: Theme.edge } visible: !colorButton.mixed }
             Row {      // several colors
                 objectName: "mixedColor"
                 visible: colorButton.mixed; anchors.centerIn: parent
@@ -55,7 +61,16 @@ Panel {
             visible: Board.selection.note === true
             hint: qsTr("Color of the note")
             onClicked: fillPopup.toggle(fillButton)
-            Rectangle { anchors.centerIn: parent; width: 20; height: 20; radius: 3; color: Board.selection.fill ?? "white"; border { width: 1; color: "#40000000" } }
+            Rectangle { anchors.centerIn: parent; width: 20; height: 20; radius: 3; color: Board.selection.fill ?? "white"; border { width: 1; color: Theme.edge } }
+        }
+        WIconButton {
+            id: styleButton
+            objectName: "selLineStyle"
+            width: 36; height: 36
+            visible: Board.selection.shape === true
+            iconName: ["line-solid", "line-dashed", "line-dotted"][Board.selection.lineStyle] ?? "line-dashed"
+            hint: qsTr("Line style")
+            onClicked: stylePopup.toggle(styleButton)
         }
         Separator { visible: bar.text }
         Row {
@@ -110,6 +125,14 @@ Panel {
         name: qsTr("Color")
         above: false
         contentItem: ColorPicker { value: colorButton.shown; onPicked: c => Board.recolor(c) }
+    }
+    WPopup {
+        id: stylePopup
+        objectName: "selLineStylePopup"
+        name: qsTr("Line style")
+        above: false
+        padding: 8
+        contentItem: LineStyles { objectName: "selLineStyles"; width: 192; value: Board.selection.lineStyle; onChosen: v => { Board.setLineStyle(v); stylePopup.close() } }
     }
     WPopup {
         id: fillPopup

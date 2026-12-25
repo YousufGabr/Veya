@@ -12,7 +12,7 @@ namespace {
 enum Key { KType, KId, KZ, KX, KY, KRotation, KCreated, KModified, KRevision, KData };
 enum DataKey { DTexture, DColor, DThickness, DPoints, DKind, DVertices, DHeadStart, DHeadEnd, DRings, DGrainX,
                DGrainY, DWidth, DHeight, DRuns, DFill, DCode, DSize, DAsset, DPixelW, DPixelH, DPage, DAutoWidth,
-               DGrainPressure };
+               DGrainPressure, DLineStyle };
 enum RunKey { RText, RFamily, RSize, RFlags, RColor };
 constexpr int UnknownData = -1;   // where Object::unknown keeps unknown keys of the data map
 
@@ -120,6 +120,7 @@ QCborMap encodeData(const Object& o) {
     } else if (const auto* h = o.as<ShapeData>()) {
         m = {{DTexture, int(h->texture)}, {DColor, qint64(h->color)}, {DThickness, double(h->thickness)},
              {DKind, int(h->kind)}, {DVertices, points(h->vertices)}, {DHeadStart, h->headStart}, {DHeadEnd, h->headEnd}};
+        if (h->style != LineStyle::Solid) m[DLineStyle] = int(h->style);
     } else if (const auto* f = o.as<FragmentData>()) {
         QCborArray a;
         for (const auto& r : f->rings) a << points(r);
@@ -164,6 +165,7 @@ void decodeData(ObjectType type, const QCborMap& m, Object& o) {
         if (s.kind == ShapeKind::Ellipse && (s.vertices[0].x() < 0 || s.vertices[0].y() < 0)) throw Bad{"shape"};
         s.headStart = m[DHeadStart].toBool(); s.headEnd = m[DHeadEnd].toBool();
         s.texture = texture(m[DTexture]); s.color = color(m[DColor]); s.thickness = thickness(m[DThickness]);
+        if (m.contains(int(DLineStyle))) s.style = LineStyle(integer(m[DLineStyle], 0, 2, "line style"));
         o.data = std::move(s); break;
     }
     case ObjectType::InkFragment: {
@@ -208,7 +210,7 @@ void decodeData(ObjectType type, const QCborMap& m, Object& o) {
     }
 }
 
-int knownDataKeys(ObjectType) { return DGrainPressure; }
+int knownDataKeys(ObjectType) { return DLineStyle; }
 
 QCborMap parseMap(const QByteArray& b) {
     if (b.size() > MaxInput) throw Bad{"size"};

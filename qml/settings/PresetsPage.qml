@@ -111,7 +111,7 @@ Column {
                         text: ""
                         Accessible.name: qsTr("Change the pen %1").arg(name)
                         onClicked: { popup.index = index; popup.toggle(pen) }
-                        Rectangle { x: 10; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12; color: pen.penColor; border { width: 1; color: "#40000000" } }
+                        Rectangle { x: 10; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12; color: pen.penColor; border { width: 1; color: Theme.edge } }
                         Text { x: 46; width: parent.width - 180; anchors.verticalCenter: parent.verticalCenter; text: pen.name; elide: Text.ElideRight; font.pixelSize: Theme.fontSize; color: Theme.text; textFormat: Text.PlainText }
                         WLabel {
                             subtle: true

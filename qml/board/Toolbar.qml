@@ -97,17 +97,34 @@ Panel {
         Item { width: 13; height: parent.height; Separator { x: 6 } }
         Repeater {
             model: Board.pens
-            Pen { visible: index < bar.shownPens }
+            Pen { visible: index < bar.shownPens; height: row.height - 1 }
         }
         AddPen { visible: bar.showAdd; anchors.verticalCenter: parent.verticalCenter }
         Item { width: 13; height: parent.height; Separator { x: 6 } }
         ToolButton {
             id: eraser
             objectName: "tool-erase"
-            iconName: Prefs.eraseMode === 1 ? "eraser-object" : "eraser"
             hint: qsTr("Eraser"); shortcut: App.shortcut("eraser")
             tools: ["erase"]
-            anchors.verticalCenter: parent.verticalCenter
+            height: parent.height - 1          // the border of the bar stays visible
+            clip: true
+            // Stands in the bar like the pens.
+            background: Item {
+                Rectangle {
+                    anchors { fill: parent; topMargin: 8; bottomMargin: 8; leftMargin: 1; rightMargin: 1 }
+                    radius: Theme.smallRadius
+                    color: eraser.active ? Theme.accentSoft : eraser.hovered ? Theme.hover : "transparent"
+                    FocusRing { visible: eraser.visualFocus; anchors.margins: 0 }
+                }
+                Image {
+                    x: 6; y: eraser.active ? 8 : 17
+                    width: 28; height: 48
+                    sourceSize: Qt.size(28, 48)
+                    source: Prefs.eraseMode === 1 ? "image://wbicon/eraser-body-object/000000" : "image://wbicon/eraser-body/000000"
+                    Accessible.ignored: true
+                    Behavior on y { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+                }
+            }
             onClicked: if (active && Board.clickTool() === "erase") eraserPopup.toggle(eraser); else Board.useTool("erase")
             onPressAndHold: eraserPopup.toggle(eraser)
             TapHandler { acceptedButtons: Qt.RightButton; onTapped: eraserPopup.toggle(eraser) }
@@ -210,7 +227,9 @@ Panel {
         objectName: "shapesPopup"
         name: qsTr("Shapes")
         padding: 8
-        contentItem: Row {
+        contentItem: Column {
+          spacing: 8
+          Row {
             Repeater {
                 model: [{ kind: "line", icon: "line", hint: qsTr("Line") }, { kind: "arrow", icon: "arrow", hint: qsTr("Arrow"), key: "arrow" },
                         { kind: "doubleArrow", icon: "double-arrow", hint: qsTr("Double arrow"), key: "doubleArrow" },
@@ -225,6 +244,8 @@ Panel {
                     onClicked: { Board.useShape(modelData.kind); shapesPopup.close() }
                 }
             }
+          }
+          LineStyles { objectName: "shapeLineStyle"; width: parent.width; value: Board.lineStyle; onChosen: v => Board.useLineStyle(v) }
         }
     }
     WPopup {

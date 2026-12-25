@@ -8,7 +8,7 @@ public:
     std::optional<RecognizedShape> recognize(const QVector<QPointF>& world, const PenProfile&, qint64 endUs,
                                              const std::optional<PreviousLine>&) const override;
     RecognizedShape adjust(const RecognizedShape& start, QPointF holdPos, QPointF pen,
-                           bool keepProportions) const override;
+                           bool steps) const override;
 };
 
 }  // namespace wb

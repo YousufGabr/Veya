@@ -57,6 +57,34 @@ private slots:
         QCOMPARE(d.count(), 3);
         QCOMPARE(number(ObjectType::InkFragment), 2);
 
+        // ---- with its button the pen draws a lasso; then it moves the selection, and writing goes on beside it
+        const auto lineAt = [&] { return d.object(circle)->origin; };
+        const QPointF around = lineAt();
+        pen.advance(2000);
+        const auto ring = [&](int i) { return a->at(around + QPointF(130 * std::cos(i * M_PI / 20), 125 * std::sin(i * M_PI / 20))); };
+        pen.press(ring(0), 0.5, Qt::RightButton);
+        for (int i = 1; i <= 38; ++i) pen.move(ring(i));
+        pen.release(ring(38));
+        QCOMPARE(a->board->selection().value(QStringLiteral("count")).toInt(), 1);
+        QCOMPARE(lineAt(), around);
+        QCOMPARE(d.count(), 3);
+        pen.advance(2000);
+        pen.stroke({a->at(around), a->at(around + QPointF(10, 5)), a->at(around + QPointF(30, 20))});
+        QCOMPARE(lineAt(), around + QPointF(30, 20));
+        QCOMPARE(d.count(), 3);
+        d.undo();
+        QCOMPARE(lineAt(), around);
+        QCOMPARE(a->board->selection().value(QStringLiteral("count")).toInt(), 1);
+        pen.advance(2000);
+        pen.stroke(line({200, -50}, {300, -50}, 10));
+        QCOMPARE(d.count(), 4);
+        QCOMPARE(a->board->selection().value(QStringLiteral("count")).toInt(), 0);
+        pen.advance(2000);
+        pen.stroke({a->at(around), a->at(around + QPointF(10, 5)), a->at(around + QPointF(30, 20))});   // nothing selected: it writes
+        QCOMPARE(d.count(), 5);
+        d.undo(); d.undo();
+        QCOMPARE(d.count(), 3);
+
         // ---- scribbling over a word removes it
         pen.advance(3000);
         pen.stroke(line({150, -300}, {300, -300}, 10));

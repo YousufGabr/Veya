@@ -29,7 +29,7 @@ static bool rightKind(Truth t, Kind k) {
     case Truth::Square: return k == Kind::Square || k == Kind::Diamond;
     case Truth::Rectangle: return k == Kind::Rectangle;
     case Truth::Diamond: return k == Kind::Diamond || k == Kind::Square;
-    case Truth::Quad: return k == Kind::Quad;
+    case Truth::Quad: return k == Kind::Quad || k == Kind::Diamond;     // a kite becomes a diamond, as in OneNote
     case Truth::Pentagon: return k == Kind::Pentagon;
     default: return k == Kind::Hexagon;
     }
@@ -55,7 +55,7 @@ static double mismatch(const Drawing& d, const RecognizedShape& r) {
 }
 static const char* name(Kind k) {
     static const char* n[] = {"nothing", "line", "arrow", "double arrow", "circle", "ellipse", "triangle", "square",
-                              "rectangle", "diamond", "quad", "pentagon", "hexagon"};
+                              "rectangle", "diamond", "quad", "pentagon", "hexagon", "star", "heart"};
     return n[int(k)];
 }
 
@@ -203,9 +203,10 @@ private slots:
             for (int i = 0; i <= 50; ++i) p << turned({i * 4.0, 0}, degrees);
             return outline(*s.recognize(p, thePen, 0, {}));
         };
-        QCOMPARE(line(3.5)[0].y(), line(3.5)[1].y());
-        QCOMPARE(line(-93)[0].x(), line(-93)[1].x());
-        QVERIFY(std::abs(line(5)[0].y() - line(5)[1].y()) > 10);
+        for (const double a : {1.0, 3.5, 45.0, -93.0}) {                  // as in OneNote, exactly from the first to the last point
+            QVERIFY(dist(line(a)[0], {0, 0}) < 1e-6);
+            QVERIFY(dist(line(a)[1], turned({200, 0}, a)) < 1e-6);
+        }
         const auto rectangle = [&](double w, double h, double degrees) {
             Points p;
             const Points c{{0, 0}, {w, 0}, {w, h}, {0, h}, {0, 0}};

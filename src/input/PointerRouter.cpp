@@ -66,6 +66,7 @@ void PointerRouter::attach(QQuickWindow* w, ToolContext* c) {
     if (m_window) {
         m_window->disconnect(this);
     }
+    disconnect(m_selectionChanged);
     m_tools.clear();
     m_mouse = m_pen = m_touch = {};
     m_ignoredPens.clear();
@@ -84,6 +85,8 @@ void PointerRouter::attach(QQuickWindow* w, ToolContext* c) {
     PenNative::disablePressAndHold(w);
     m_tool = {{Device::Mouse, c->settings.mouseTool()}, {Device::Pen, c->settings.tabletTool()}};
     m_options.clear();
+    m_lassoed = false;
+    m_selectionChanged = connect(&c->selection, &Selection::changed, this, [this] { if (m_context && m_context->selection.isEmpty()) m_lassoed = false; });
     emit toolChanged();
 }
 
@@ -111,19 +114,26 @@ void PointerRouter::setTool(Device d, ToolId t, QVariantMap options) {
 }
 
 // Which tool a press would use now. Highest priority first: Space, eraser end, pen button, the device's tool.
-PointerRouter::Mode PointerRouter::mode(Device d) const {
+PointerRouter::Mode PointerRouter::mode(Device d, QPointF screen) const {
     if (m_space) return {ToolId::Pan, false};
     if (d == Device::Eraser) return {ToolId::Erase};
     if (d == Device::Pen && (m_side1 || m_side2)) {
         switch (m_side1 ? m_services.settings->penButton1() : m_services.settings->penButton2()) {
-        case PenAction::Select: return {ToolId::Select, false};
+        case PenAction::Select: return {ToolId::Select, false, false, true};
         case PenAction::Erase: return {ToolId::Erase, false};
         case PenAction::Pan: return {ToolId::Pan, false};
         case PenAction::Undo: return {tool(d), true, true};
         case PenAction::None: break;
         }
     }
+    // What was just selected with the pen's button can be moved and resized without holding it.
+    if (d == Device::Pen && m_lassoed && tool(d) != ToolId::Select && m_services.edit && m_services.edit->holds(screen)) return {ToolId::Select, false, false, true};
     return {tool(d)};
+}
+
+QVariantMap PointerRouter::optionsOf(Device d, const Mode& m) const {
+    if (m.lasso) return {{QStringLiteral("lasso"), true}};
+    return m.own ? toolOptions(d) : QVariantMap();
 }
 
 std::shared_ptr<ITool> PointerRouter::get(Device d, ToolId id) {
@@ -165,6 +175,7 @@ void PointerRouter::start(Contact& c, Device d, ToolId id, const QVariantMap& op
     m_hoverTool = t;
     m_hoverEvent = e;
     m_lastCanvas = d == Device::Mouse ? Device::Mouse : Device::Pen;
+    if (d == Device::Pen && m_lassoed && id != ToolId::Select && id != ToolId::Pan) m_context->selection.clear();   // going on writing
     c.state = State::Tool;
     c.tool = t;
     c.id = id;
@@ -189,11 +200,12 @@ void PointerRouter::end(Contact& c, PointerEvent e) {
     if (!m_context) return;
     c.state = State::None;
     c.tool.reset();
+    if (e.device == Device::Pen && c.id == ToolId::Select) m_lassoed = tool(Device::Pen) != ToolId::Select && !m_context->selection.isEmpty();
     if (m_hoverTool != t && !usedByContact(t)) t->cancel(*m_context);  // another pointer has taken over
     if (m_hoverTool && m_hoverEvent && !toolActive()) {
         m_hoverEvent = e;
         m_hoverEvent->phase = Phase::Hover;
-        if (const auto next = get(e.device, mode(e.device).tool)) showCursor(next->cursor());
+        if (const auto next = get(e.device, mode(e.device, e.screen).tool)) showCursor(next->cursor());
     }
 }
 
@@ -231,14 +243,14 @@ bool PointerRouter::cancelGesture() {
 
 void PointerRouter::hover(const PointerEvent& e) {
     if (toolActive()) return;
-    const Mode m = mode(e.device);
+    const Mode m = mode(e.device, e.screen);
     const auto t = get(e.device, m.tool);
     if (m_hoverTool != t) clearHover();
     m_hoverTool = t;
     m_hoverEvent = e;
     m_hoverEvent->phase = Phase::Hover;
     if (!t) return;
-    m_context->options = m.own ? toolOptions(e.device) : QVariantMap();
+    m_context->options = optionsOf(e.device, m);
     t->event(*m_hoverEvent, *m_context);
     showCursor(t->cursor());
 }
@@ -467,14 +479,14 @@ bool PointerRouter::onTablet(QTabletEvent* e) {
     m_zeroPressure = 0;
     m_lastPenUi = false;
     m_penUiVia = Via::None;
-    const Mode m = mode(device);
+    const Mode m = mode(device, p.screen);
     if (m.nothing) {
         m_ignoredPens.insert(source);
         return taken();
     }
     m_pen.source = source;
     m_pen.alsoUi = popupOpen();
-    start(m_pen, device, m.tool, m.own ? toolOptions(device) : QVariantMap(), p);
+    start(m_pen, device, m.tool, optionsOf(device, m), p);
     return m_pen.alsoUi ? toUi() : taken();
 }
 
@@ -512,9 +524,9 @@ bool PointerRouter::onPenMouse(QMouseEvent* e) {
         m_lastUi = Device::Pen;
         return pass(true);
     }
-    const Mode m = mode(Device::Pen);
-    start(m_mouse, Device::Pen, m.tool, m.own ? toolOptions(Device::Pen) : QVariantMap(),
-          point(Device::Pen, Phase::Press, e->position(), e->modifiers(), e->timestamp()));
+    const PointerEvent p = point(Device::Pen, Phase::Press, e->position(), e->modifiers(), e->timestamp());
+    const Mode m = mode(Device::Pen, p.screen);
+    start(m_mouse, Device::Pen, m.tool, optionsOf(Device::Pen, m), p);
     return true;
 }
 
@@ -551,7 +563,8 @@ bool PointerRouter::onMouse(QMouseEvent* e) {
             m_lastUi = Device::Mouse;
             return false;
         }
-        if (e->button() != Qt::LeftButton && e->button() != Qt::MiddleButton) {
+        const bool pans = e->button() == Qt::MiddleButton || e->button() == Qt::RightButton;
+        if (e->button() != Qt::LeftButton && !pans) {
             m_mouse.state = State::Ui;
             return false;
         }
@@ -565,9 +578,9 @@ bool PointerRouter::onMouse(QMouseEvent* e) {
         p.clicks = twice || e->type() == QEvent::MouseButtonDblClick ? 2 : 1;
         m_mouseClickTime = twice || e->button() != Qt::LeftButton ? 0 : e->timestamp();
         m_mouseClickPos = scene;
-        const Mode m = e->button() == Qt::MiddleButton ? Mode{ToolId::Pan, false} : mode(Device::Mouse);
+        const Mode m = pans ? Mode{ToolId::Pan, false} : mode(Device::Mouse, p.screen);
         m_mouse.alsoUi = popupOpen();
-        start(m_mouse, Device::Mouse, m.tool, m.own ? toolOptions(Device::Mouse) : QVariantMap(), p);
+        start(m_mouse, Device::Mouse, m.tool, optionsOf(Device::Mouse, m), p);
         return !m_mouse.alsoUi;
     }
     case QEvent::MouseMove: {
@@ -685,8 +698,8 @@ bool PointerRouter::onTouch(QTouchEvent* e) {
         PointerEvent p = point(Device::Touch, Phase::Move, fingers.first(), e->modifiers(), e->timestamp());
         if (m_touch.state == State::Tool) send(m_touch, p);
         else {
-            const Mode m = mode(Device::Touch);
-            start(m_touch, Device::Touch, m.tool, m.own ? toolOptions(Device::Touch) : QVariantMap(), p);
+            const Mode m = mode(Device::Touch, p.screen);
+            start(m_touch, Device::Touch, m.tool, optionsOf(Device::Touch, m), p);
         }
         return true;
     }

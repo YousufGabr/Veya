@@ -42,7 +42,7 @@ T.AbstractButton {
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
             height: parent.height - 68
             Rectangle { anchors.fill: parent; radius: Theme.smallRadius; color: Theme.page }
-            Icon { anchors.centerIn: parent; visible: image.status !== Image.Ready; name: "board"; size: 40; color: "#c3c9d2" }
+            Icon { anchors.centerIn: parent; visible: image.status !== Image.Ready; name: "board"; size: 40; color: Theme.faint }
             Image { id: image; anchors.fill: parent; source: card.thumbnail; asynchronous: true; fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true }
         }
         Text {

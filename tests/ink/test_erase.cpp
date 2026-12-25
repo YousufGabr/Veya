@@ -93,6 +93,32 @@ private slots:
         left = g.erase(marker, circle, 4);
         QVERIFY(left && left->size() == 2);
     }
+    void dashedLines() {                    // what is left on each side is one object, not one for every dash
+        Object o = *wbtest::shape(ShapeKind::Line, {0, 0}, {400, 0}, 4);
+        std::get<ShapeData>(o.data).style = LineStyle::Dashed;
+        const auto line = makeObject(o);
+        const double before = area(g.outline(*line, 0.02));
+        auto left = g.erase(line, {{0, -30}, {0, 30}}, 25);
+        QVERIFY(left && left->size() == 2);
+        double after = 0;
+        for (const auto& p : *left) {
+            QVERIFY(p->as<FragmentData>()->rings.size() > 3);
+            QVERIFY(decodeObject(encodeObject(*p)));
+            after += area(p->as<FragmentData>()->rings);
+        }
+        QVERIFY(after < before * 0.92 && after > before * 0.8);
+        const auto again = g.erase(left->first(), {left->first()->origin + QPointF(0, -30), left->first()->origin + QPointF(0, 30)}, 15);
+        QVERIFY(again && again->size() == 1);
+        QVERIFY(area(again->first()->as<FragmentData>()->rings) < area(left->first()->as<FragmentData>()->rings));
+        const auto gone = g.erase(line, {{-220, 0}, {220, 0}}, 30);
+        QVERIFY(gone && gone->isEmpty());
+        const auto rings = g.outline(*line, 0.02);     // only through a gap: nothing happens
+        for (double x = -150; x < 150; x += 0.25) if (!ink::inside(rings, {x - 1.5, 0}) && !ink::inside(rings, {x + 1.5, 0}) && !ink::inside(rings, {x, 0})) {
+            QVERIFY(!g.erase(line, {{x, 0}}, 1));
+            return;
+        }
+        QFAIL("no gap");
+    }
     void untouched() {
         const auto s = rotated(wbtest::stroke({0, 0}, {200, 0}, Texture::Pen, 6), 45, {100, 0});
         QVERIFY(!g.erase(s, {{100, 60}}, 20));                          // inside the bounds, not on the line

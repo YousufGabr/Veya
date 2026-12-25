@@ -2,6 +2,8 @@
 
 **Runs:** in parallel. **Needs:** P00. **Module:** `recognize`. **Owns:** `src/recognize/`, `tests/recognize/`
 
+> **Changed after P12:** shapes now follow OneNote, measured in the real program. Where this page differs (hold time, scores, snapping, adjusting), `phases/status/P03.md`, `src/recognize/RecognizeTuning.h` and `tests/recognize/test_onenote.cpp` are right.
+
 ## Purpose
 
 Recognize a hand-drawn shape when the pen is held still, and recognize scribbling as erasing. Wrong guesses are worse than missed ones, because they change what the user drew.

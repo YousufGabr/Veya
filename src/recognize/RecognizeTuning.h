@@ -7,7 +7,7 @@ namespace wb::tuning {
 
 // ---- Holding the pen still (screen pixels, microseconds)
 inline constexpr double HoldRadius = 3;            // the pen counts as still within this distance of its average position
-inline constexpr qint64 HoldTimeUs = 500'000;      // how long it has to be still
+inline constexpr qint64 HoldTimeUs = 400'000;      // how long it has to be still
 inline constexpr double HoldMinTravel = 24;        // the line has to be at least this long before
 inline constexpr double HoldTravelStep = 2;        // smaller movements are trembling and do not add to the length
 
@@ -19,18 +19,18 @@ inline constexpr int TailPoints = 12;              // their average is the end o
 inline constexpr double HookLength = 0.05;         // of the length: longest hook removed at the start or end
 inline constexpr double HookMin = 0.006;           // of the length: anything shorter is trembling
 inline constexpr double HookAngle = 65;            // degrees: a hook turns at least this sharply
-inline constexpr double ClosedGap = 0.15;          // of the length: with a smaller gap the shape is closed
+inline constexpr double ClosedGap = 0.115;         // of the length: with a smaller gap the shape is closed
 inline constexpr double OverlapTrim = 0.15;        // of the length: longest overshoot removed from a closed shape
 
 // ---- Accepting a shape
 inline constexpr double MaxError = 0.08;           // average distance / size
-inline constexpr double MarginFactor = 1.15;       // the second best score has to be this much worse ...
-inline constexpr double MarginAdd = 0.0008;        // ... plus this
 inline constexpr double CornerPenalty = 0.0012;    // added to the score per corner above three
+inline constexpr double ManyCorners = 1.66;        // the score of pentagons and hexagons times this
+inline constexpr double RegularSides = 2.3;        // greatest ratio of the sides of a pentagon or hexagon
 inline constexpr double MaxAreaMismatch = 0.22;    // drawn area against fitted area
 
-inline constexpr double OverlapMean = 0.07;         // of the size: what was cut off lies this near to the shape on average ...
-inline constexpr double OverlapMax = 0.15;          // ... and everywhere
+inline constexpr double OverlapMean = 0.12;         // of the size: what was cut off lies this near to the shape on average ...
+inline constexpr double OverlapMax = 0.2;           // ... and everywhere
 inline constexpr double MaxTurning = 1.25;         // way around the middle, counting back and forth / full circle
 
 // Lines
@@ -49,7 +49,7 @@ inline constexpr double MaxSideBend = 0.055;       // average distance of a side
 // Arrows
 inline constexpr double CornerTolerance = 0.012;   // of the size: line simplification that finds the corners
 inline constexpr int ArrowMaxCorners = 26;         // more corners than this is writing
-inline constexpr double ShaftMaxDeviation = 0.05;  // greatest distance / length of the shaft
+inline constexpr double ShaftMaxDeviation = 0.12;  // greatest distance / length of the shaft
 inline constexpr double ShaftMaxDetour = 1.07;
 inline constexpr double HeadMinLength = 0.05;      // barb length / shaft length
 inline constexpr double HeadMaxLength = 0.62;
@@ -63,15 +63,32 @@ inline constexpr qint64 SeparateHeadUs = 1'500'000;  // a separate head has to f
 inline constexpr qint64 SeparateHeadHoldUs = HoldTimeUs;  // ... not counting the hold that ends the head
 inline constexpr double SeparateHeadReach = 0.8;   // distance of its tip from the line's end / barb length
 
-// ---- Tidying up
-inline constexpr double SnapDegrees = 4;           // to horizontal or vertical
-inline constexpr double EqualSides = 1.12;         // sides or radii with a smaller ratio become equal
-inline constexpr double EqualTriangleSides = 1.08; // the same for triangles, where it moves the corners more
-inline constexpr double RightAngle = 11;           // degrees a rectangle's corners may differ from 90
-inline constexpr double RhombusSides = 1.22;       // greatest ratio of the sides of a diamond
-inline constexpr double DiamondUpright = 6;        // degrees: diagonals nearer to the axes make an upright diamond
-inline constexpr double RegularSides = 1.28;       // pentagon, hexagon: ratio of sides that still becomes regular
-inline constexpr double RegularAngles = 13;        // and the difference of its corners from the regular angle
+// Stars and hearts
+inline constexpr double TemplateMaxError = 0.045;  // average distance / size
+inline constexpr double NotchReach = 0.13;         // a heart is drawn this near to its notch / its length
+
+// ---- Tidying up. The limits follow what OneNote does (measured with version 16.0.20625).
+inline constexpr double SnapShape = 13;            // degrees: four-sided shapes this near to upright become upright
+inline constexpr double SnapEllipse = 10;
+inline constexpr double SnapTriangle = 10;         // only regular ones; others stay as they are
+inline constexpr double SnapStar = 3;
+inline constexpr double EqualSides = 1.32;         // sides or radii with a smaller ratio become equal
+inline constexpr double EqualTriangleSides = 1.1;  // all three; two of them:
+inline constexpr double EqualTwoSides = 1.08;
+inline constexpr double RightTriangle = 6;         // degrees a triangle's corner may differ from 90
+inline constexpr double RightAngle = 15;           // a rectangle's corners, on average
+inline constexpr double RectangleSkew = 30;        // degrees between opposite sides, both pairs together
+inline constexpr double Parallel = 10;             // degrees: opposite sides nearer than this become parallel
+inline constexpr double EqualLegs = 8;             // degrees: a trapezoid's legs that lean this equally become equal
+inline constexpr double DiamondUpright = 13;       // degrees between a diamond's diagonals and the axes
+inline constexpr double DiamondCross = 15;         // degrees its diagonals may differ from 90
+inline constexpr double DiamondSides = 2.2;        // greatest ratio of its sides; more is a kite
+inline constexpr double RhombusSides = 1.2;        // the same for one that stands neither upright nor flat
+
+// ---- Moving the pen while holding
+inline constexpr double SnapTurn = 7.5;            // degrees from upright
+inline constexpr double SnapLine = 2;
+inline constexpr double HoldLeastReach = 0.1;     // of the size: held nearer to the middle, the shape does not turn
 
 // ---- Scribble to erase
 inline constexpr int ScribbleReversals = 5;        // changes of direction along the main direction
