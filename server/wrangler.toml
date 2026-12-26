@@ -5,13 +5,13 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 # Clerk JWT issuer URL, e.g. "https://<your-app>.clerk.accounts.dev"
-CLERK_ISSUER = ""
+CLERK_ISSUER = "https://healthy-urchin-7915.clerk.accounts.dev"
 # Backblaze B2 (or R2/AWS S3) S3-compatible endpoint, e.g. "https://s3.us-west-004.backblazeb2.com"
-S3_ENDPOINT = ""
+S3_ENDPOINT = "https://s3.eu-central-003.backblazeb2.com"
 # Bucket region, e.g. "us-west-004" (use "auto" for Cloudflare R2)
-S3_REGION = ""
+S3_REGION = "eu-central-003"
 # Private bucket name
-S3_BUCKET = ""
+S3_BUCKET = "Whiteboard"
 # MongoDB database name
 MONGODB_DB = "whiteboard"
 # Configurable free-tier limits (bytes / counts / seconds)
