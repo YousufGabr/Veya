@@ -3,143 +3,265 @@ import QtQuick.Templates as T
 import Whiteboard.Ui
 import ".."
 import "../components"
+import "../groups"
 
 FocusScope {
     id: home
+    property string tab: "boards" // "boards" | "groups"
     readonly property bool narrow: width < 860
+    readonly property bool showingGroup: tab === "groups" && Cloud.hasCurrentGroup
     Rectangle { anchors.fill: parent; color: Theme.page; property bool blocksCanvas: true }
 
     Item {
-        id: header
-        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 32; rightMargin: 32; topMargin: 24 }
-        height: 40
-        Text {
-            id: name
-            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            text: App.name; color: Theme.text
-            font { pixelSize: Theme.pageFont; weight: Font.DemiBold }
-            Accessible.role: Accessible.Heading
-            Accessible.name: text
+        id: mainHome
+        anchors.fill: parent
+        visible: !home.showingGroup
+
+        // Top row: App title + My Boards | Groups toggle + Account / Settings
+        Item {
+            id: header
+            anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 32; rightMargin: 32; topMargin: 20 }
+            height: 40
+
+            Row {
+                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                spacing: 18
+                Text {
+                    id: name
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: App.name; color: Theme.text
+                    font { pixelSize: Theme.pageFont; weight: Font.DemiBold }
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
+                }
+                WSegments {
+                    id: homeTabs
+                    objectName: "homeTabs"
+                    visible: Cloud.configured
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 212
+                    name: qsTr("Section")
+                    options: [
+                        { value: "boards", text: qsTr("My Boards") },
+                        { value: "groups", text: qsTr("Groups") }
+                    ]
+                    value: home.tab
+                    onChosen: v => {
+                        home.tab = v
+                        if (v === "groups" && Cloud.signedIn) Cloud.refreshGroups()
+                    }
+                }
+            }
+
+            Row {
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                spacing: Theme.gap
+
+                // Signed-out Sign in button
+                WButton {
+                    objectName: "signInBtn"
+                    visible: Cloud.configured && !Cloud.signedIn
+                    iconName: "user"
+                    text: Cloud.signingIn ? qsTr("Signing in…") : qsTr("Sign in")
+                    onClicked: Cloud.signingIn ? Cloud.cancelSignIn() : Cloud.signIn()
+                }
+
+                // Signed-in compact account button
+                T.Button {
+                    id: accountBtn
+                    objectName: "accountBtn"
+                    visible: Cloud.configured && Cloud.signedIn
+                    implicitHeight: Theme.field
+                    implicitWidth: acctRow.implicitWidth + 18
+                    focusPolicy: Qt.TabFocus
+                    hoverEnabled: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Account: %1").arg(Cloud.user.displayName || "")
+                    onClicked: App.showSettingsPage(5)
+
+                    background: Rectangle {
+                        radius: Theme.smallRadius
+                        color: accountBtn.down ? Theme.pressed : accountBtn.hovered ? Theme.hover : Theme.surface
+                        border { width: 1; color: Theme.line }
+                        FocusRing { visible: accountBtn.visualFocus }
+                    }
+                    contentItem: Item {
+                        Row {
+                            id: acctRow
+                            anchors.centerIn: parent
+                            spacing: 8
+                            Rectangle {
+                                width: 22; height: 22; radius: 11
+                                color: Theme.accentSoft
+                                anchors.verticalCenter: parent.verticalCenter
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: Cloud.initials(Cloud.user.displayName || "?")
+                                    color: Theme.accent
+                                    font { pixelSize: 10; weight: Font.DemiBold }
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                            Text {
+                                visible: !home.narrow
+                                width: Math.min(implicitWidth, 140)
+                                text: Cloud.user.displayName || ""
+                                color: Theme.text
+                                font.pixelSize: Theme.fontSize
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                    }
+                }
+
+                WIconButton { objectName: "settings"; iconName: "settings"; hint: qsTr("Settings"); height: Theme.field; onClicked: App.showSettings() }
+            }
         }
-        Row {
-            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            spacing: Theme.gap
+
+        // Second row: My Boards controls (Search, Sort, New board)
+        Item {
+            id: boardsBar
+            visible: home.tab === "boards"
+            anchors { left: parent.left; right: parent.right; top: header.bottom; leftMargin: 32; rightMargin: 32; topMargin: 14 }
+            height: Theme.field
+
             WTextField {
                 id: search
                 objectName: "search"
-                width: home.narrow ? 170 : 240
+                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                width: home.narrow ? 200 : 280
                 iconName: "search"
                 placeholderText: qsTr("Search boards")
                 onTextChanged: App.boards.search = text
                 Keys.onEscapePressed: { text = ""; grid.forceActiveFocus() }
                 Keys.onDownPressed: grid.forceActiveFocus()
             }
-            WButton {
-                objectName: "sort"
-                iconName: "sort"
-                text: App.boards.byName ? qsTr("By name") : qsTr("By date")
-                Accessible.name: qsTr("Sorted %1. Press to change").arg(text)
-                onClicked: App.boards.byName = !App.boards.byName
-            }
+
             Row {
-                spacing: 1
-                WButton { objectName: "newBoard"; highlighted: true; iconName: "plus"; text: qsTr("New board"); hint: Prefs.presets.length > 1 ? qsTr("With the default preset") : ""; onClicked: App.createBoard() }
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                spacing: Theme.gap
                 WButton {
-                    id: choose
-                    objectName: "choosePreset"
-                    highlighted: true; width: 34; leftPadding: 8; rightPadding: 8
-                    Accessible.name: qsTr("New board from a preset")
-                    hint: qsTr("Choose a preset")
-                    onClicked: presetMenu.toggle(choose)
-                    Icon { anchors.centerIn: parent; name: "chevron-down"; size: 18; color: Theme.accentText }
+                    objectName: "sort"
+                    iconName: "sort"
+                    text: App.boards.byName ? qsTr("By name") : qsTr("By date")
+                    Accessible.name: qsTr("Sorted %1. Press to change").arg(text)
+                    onClicked: App.boards.byName = !App.boards.byName
+                }
+                Row {
+                    spacing: 1
+                    WButton { objectName: "newBoard"; highlighted: true; iconName: "plus"; text: qsTr("New board"); hint: Prefs.presets.length > 1 ? qsTr("With the default preset") : ""; onClicked: App.createBoard() }
+                    WButton {
+                        id: choose
+                        objectName: "choosePreset"
+                        highlighted: true; width: 34; leftPadding: 8; rightPadding: 8
+                        Accessible.name: qsTr("New board from a preset")
+                        hint: qsTr("Choose a preset")
+                        onClicked: presetMenu.toggle(choose)
+                        Icon { anchors.centerIn: parent; name: "chevron-down"; size: 18; color: Theme.accentText }
+                    }
                 }
             }
-            WIconButton { objectName: "settings"; iconName: "settings"; hint: qsTr("Settings"); height: Theme.field; onClicked: App.showSettings() }
         }
-    }
 
-    GridView {
-        id: grid
-        objectName: "boards"
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom; leftMargin: 24; rightMargin: 24; topMargin: 20 }
-        readonly property int columns: Math.max(1, Math.floor(width / 260))
-        cellWidth: Math.floor(width / columns)
-        cellHeight: Math.round((cellWidth - 32) * 0.625) + 84
-        clip: true
-        focus: true
-        activeFocusOnTab: true
-        boundsBehavior: Flickable.StopAtBounds
-        model: App.boards
-        keyNavigationEnabled: true
-        reuseItems: false
-        Accessible.role: Accessible.List
-        Accessible.name: qsTr("Boards")
-        delegate: Item {
-            id: cell
-            required property int index
-            required property string boardId
-            required property string title
-            required property string modified
-            required property string thumbnail
-            required property bool readOnly
-            property alias card: inner
-            width: grid.cellWidth; height: grid.cellHeight
-            BoardCard {
-                id: inner
-                anchors { fill: parent; margins: 8 }
-                index: cell.index; boardId: cell.boardId; title: cell.title; modified: cell.modified
-                thumbnail: cell.thumbnail; readOnly: cell.readOnly
-                selected: cell.GridView.isCurrentItem && grid.activeFocus
-                list: grid
-                onMenu: from => { grid.currentIndex = cell.index; cardMenu.card = inner; cardMenu.toggle(from) }
+        GridView {
+            id: grid
+            objectName: "boards"
+            visible: home.tab === "boards"
+            anchors { left: parent.left; right: parent.right; top: boardsBar.bottom; bottom: parent.bottom; leftMargin: 24; rightMargin: 24; topMargin: 14 }
+            readonly property int columns: Math.max(1, Math.floor(width / 260))
+            cellWidth: Math.floor(width / columns)
+            cellHeight: Math.round((cellWidth - 32) * 0.625) + 84
+            clip: true
+            focus: home.tab === "boards"
+            activeFocusOnTab: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: App.boards
+            keyNavigationEnabled: true
+            reuseItems: false
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("Boards")
+            delegate: Item {
+                id: cell
+                required property int index
+                required property string boardId
+                required property string title
+                required property string modified
+                required property string thumbnail
+                required property bool readOnly
+                property alias card: inner
+                width: grid.cellWidth; height: grid.cellHeight
+                BoardCard {
+                    id: inner
+                    anchors { fill: parent; margins: 8 }
+                    index: cell.index; boardId: cell.boardId; title: cell.title; modified: cell.modified
+                    thumbnail: cell.thumbnail; readOnly: cell.readOnly
+                    selected: cell.GridView.isCurrentItem && grid.activeFocus
+                    list: grid
+                    onMenu: from => { grid.currentIndex = cell.index; cardMenu.card = inner; cardMenu.toggle(from) }
+                }
+            }
+            Keys.onPressed: e => {
+                const card = currentItem ? currentItem.card : null
+                if (!card || card.renaming) return
+                if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) App.openBoard(card.boardId)
+                else if (e.key === Qt.Key_F2) card.rename()
+                else if (e.key === Qt.Key_Delete) deleteDialog.ask(card)
+                else if (e.key === Qt.Key_Menu) card.menu(card)
+                else return
+                e.accepted = true
+            }
+            // No fading in: a card that is moved meanwhile would stay pale.
+            displaced: Transition { NumberAnimation { properties: "x,y"; duration: Theme.normal; easing.type: Easing.OutCubic } }
+            WScrollBar {
+                orientation: Qt.Vertical
+                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                parent: grid
+                size: grid.visibleArea.heightRatio
+                position: grid.visibleArea.yPosition
+                onPositionChanged: if (pressed) grid.contentY = position * grid.contentHeight + grid.originY
             }
         }
-        Keys.onPressed: e => {
-            const card = currentItem ? currentItem.card : null
-            if (!card || card.renaming) return
-            if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) App.openBoard(card.boardId)
-            else if (e.key === Qt.Key_F2) card.rename()
-            else if (e.key === Qt.Key_Delete) deleteDialog.ask(card)
-            else if (e.key === Qt.Key_Menu) card.menu(card)
-            else return
-            e.accepted = true
+
+        Column {
+            objectName: "empty"
+            visible: home.tab === "boards" && App.boards.count === 0
+            anchors.centerIn: grid
+            width: Math.min(420, grid.width)
+            spacing: 14
+            Icon { anchors.horizontalCenter: parent.horizontalCenter; name: App.boards.total ? "search" : "board"; size: 72; color: Theme.faint }
+            WLabel {
+                width: parent.width; horizontalAlignment: Text.AlignHCenter
+                font { pixelSize: Theme.titleFont; weight: Font.DemiBold }
+                text: App.boards.total ? qsTr("No board with this name") : qsTr("Your first board is one click away")
+            }
+            WLabel {
+                width: parent.width; horizontalAlignment: Text.AlignHCenter
+                color: Theme.subtle
+                text: App.boards.total ? qsTr("Try fewer letters.") : qsTr("Draw, write and collect ideas on an endless page. Everything is saved by itself, on this computer.")
+            }
+            WButton {
+                objectName: "firstBoard"
+                visible: !App.boards.total
+                anchors.horizontalCenter: parent.horizontalCenter
+                highlighted: true; iconName: "plus"; text: qsTr("New board")
+                onClicked: App.createBoard()
+            }
         }
-        // No fading in: a card that is moved meanwhile would stay pale.
-        displaced: Transition { NumberAnimation { properties: "x,y"; duration: Theme.normal; easing.type: Easing.OutCubic } }
-        WScrollBar {
-            orientation: Qt.Vertical
-            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
-            parent: grid
-            size: grid.visibleArea.heightRatio
-            position: grid.visibleArea.yPosition
-            onPositionChanged: if (pressed) grid.contentY = position * grid.contentHeight + grid.originY
+
+        GroupsView {
+            visible: home.tab === "groups"
+            anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom; topMargin: 4 }
         }
     }
 
-    Column {
-        objectName: "empty"
-        visible: App.boards.count === 0
-        anchors.centerIn: grid
-        width: Math.min(420, grid.width)
-        spacing: 14
-        Icon { anchors.horizontalCenter: parent.horizontalCenter; name: App.boards.total ? "search" : "board"; size: 72; color: Theme.faint }
-        WLabel {
-            width: parent.width; horizontalAlignment: Text.AlignHCenter
-            font { pixelSize: Theme.titleFont; weight: Font.DemiBold }
-            text: App.boards.total ? qsTr("No board with this name") : qsTr("Your first board is one click away")
-        }
-        WLabel {
-            width: parent.width; horizontalAlignment: Text.AlignHCenter
-            color: Theme.subtle
-            text: App.boards.total ? qsTr("Try fewer letters.") : qsTr("Draw, write and collect ideas on an endless page. Everything is saved by itself, on this computer.")
-        }
-        WButton {
-            objectName: "firstBoard"
-            visible: !App.boards.total
-            anchors.horizontalCenter: parent.horizontalCenter
-            highlighted: true; iconName: "plus"; text: qsTr("New board")
-            onClicked: App.createBoard()
-        }
+    // Group detail screen when a group is open
+    GroupDetailScreen {
+        id: groupDetail
+        anchors.fill: parent
+        visible: home.showingGroup
+        focus: home.showingGroup
     }
 
     WPopup {
@@ -173,6 +295,7 @@ FocusScope {
         contentWidth: 230
         contentItem: Column {
             WMenuRow { iconName: "board"; text: qsTr("Open"); onClicked: { cardMenu.close(); App.openBoard(cardMenu.card.boardId) } }
+            WMenuRow { objectName: "menuShare"; visible: Cloud.signedIn; iconName: "share"; text: qsTr("Share to group…"); onClicked: { cardMenu.close(); shareBoardDialog.openForBoard(cardMenu.card.boardId, cardMenu.card.title) } }
             WMenuRow { objectName: "menuRename"; enabled: !(cardMenu.card?.readOnly ?? false); iconName: "rename"; text: qsTr("Rename"); detail: "F2"; onClicked: { cardMenu.close(); Qt.callLater(cardMenu.card.rename) } }
             WMenuRow { objectName: "menuReveal"; iconName: "folder"; text: qsTr("Reveal in File Explorer"); onClicked: { cardMenu.close(); App.revealBoard(cardMenu.card.boardId) } }
             WMenuRow { objectName: "menuDelete"; danger: true; iconName: "trash"; text: qsTr("Delete"); detail: qsTr("Del"); onClicked: { cardMenu.close(); deleteDialog.ask(cardMenu.card) } }
@@ -187,11 +310,12 @@ FocusScope {
         function ask(card) { boardId = card.boardId; boardTitle = card.title; open() }
         title: qsTr("Delete this board?")
         onOpened: confirm.forceActiveFocus(Qt.TabFocusReason)
-        onClosed: if (App.screen === "home") grid.forceActiveFocus()
+        onClosed: if (App.screen === "home" && home.tab === "boards") grid.forceActiveFocus()
         WLabel { width: parent.width; text: qsTr("“%1” will be moved to the Recycle Bin.").arg(deleteDialog.boardTitle) }
         buttons: [
             WButton { objectName: "deleteCancel"; text: qsTr("Cancel"); onClicked: deleteDialog.close(); Keys.onReturnPressed: click(); Keys.onEnterPressed: click() },
             WButton { id: confirm; objectName: "deleteConfirm"; danger: true; text: qsTr("Delete"); onClicked: { deleteDialog.close(); App.removeBoard(deleteDialog.boardId) } Keys.onReturnPressed: click(); Keys.onEnterPressed: click() }
         ]
     }
+    ShareBoardDialog { id: shareBoardDialog }
 }

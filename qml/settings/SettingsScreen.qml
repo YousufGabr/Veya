@@ -5,13 +5,18 @@ import "../components"
 
 FocusScope {
     id: screen
-    property int page: 0
+    property int page: App.settingsPage
     readonly property var pages: [
         { icon: "sliders", text: qsTr("General"), file: "GeneralPage.qml" },
         { icon: "star", text: qsTr("Presets"), file: "PresetsPage.qml" },
         { icon: "tablet", text: qsTr("Mouse and tablet"), file: "DevicesPage.qml" },
         { icon: "export", text: qsTr("Export"), file: "ExportPage.qml" },
-        { icon: "info", text: qsTr("About"), file: "AboutPage.qml" }]
+        { icon: "info", text: qsTr("About"), file: "AboutPage.qml" },
+        { icon: "user", text: qsTr("Account"), file: "AccountPage.qml" }]
+    Connections {
+        target: App
+        function onSettingsPageChanged() { screen.page = App.settingsPage }
+    }
     Rectangle { anchors.fill: parent; color: Theme.page; property bool blocksCanvas: true }
     Keys.onEscapePressed: App.showHome()
     Row {

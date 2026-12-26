@@ -10,6 +10,7 @@ void installAll(Services& s) {
     installEdit(s);
     installExport(s);
     installInput(s);
+    installCloud(s);
     installUi(s);
 }
 }  // namespace wb

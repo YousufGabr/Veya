@@ -5,3 +5,7 @@ third_party/pdfium/
 third_party/clipper2/
 third_party/earcut/
 third_party/emoji/
+server/node_modules/
+server/.dev.vars
+server/.wrangler/
+server/dist/

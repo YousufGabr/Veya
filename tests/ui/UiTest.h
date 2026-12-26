@@ -2,6 +2,9 @@
 #pragma once
 #include "BoardFactory.h"
 #include "TestMain.h"
+#ifndef WB_REAL_CLOUD
+#include "FakeCloud.h"
+#endif
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -173,6 +176,9 @@ struct UiTest {
     TestText* text = nullptr;
     TestRouter* router = nullptr;
     TestExporter* exporter = nullptr;
+#ifndef WB_REAL_CLOUD
+    FakeCloudService* cloud = nullptr;
+#endif
     std::unique_ptr<QQmlApplicationEngine> engine;
     QQuickWindow* window = nullptr;
 
@@ -186,9 +192,12 @@ struct UiTest {
         s.library = library = s.make<TestLibrary>(*s.library);
         installInk(s); installRecognize(s); installText(s);
         s.textEditing = text = s.make<TestText>();
-        installContent(s); installRender(s); installEdit(s); installExport(s); installInput(s);
+        installContent(s); installRender(s); installEdit(s); installExport(s); installInput(s); installCloud(s);
         s.exporter = exporter = s.make<TestExporter>(*s.exporter);
         s.router = router = s.make<TestRouter>(*s.router);
+#ifndef WB_REAL_CLOUD
+        cloud = dynamic_cast<FakeCloudService*>(s.cloud);
+#endif
         s.settings->setTheme(dark ? ThemeMode::Dark : ThemeMode::Light);   // not the computer's
         installUi(s);
         if (!early.isEmpty()) router->tell(early);

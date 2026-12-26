@@ -1,0 +1,1140 @@
+#include "CloudService.h"
+#include "Branding.h"
+#include "ExifStrip.h"
+#include "PreviewSession.h"
+#include "ShareCodec.h"
+#include <QBuffer>
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkRequest>
+#include <algorithm>
+
+namespace wb {
+namespace {
+
+QString trimTrailingSlash(QString s) {
+    s = s.trimmed();
+    while (s.endsWith(u'/')) {
+        s.chop(1);
+    }
+    return s;
+}
+
+QByteArray encodePng(const QImage& img) {
+    if (img.isNull()) return {};
+    QByteArray out;
+    QBuffer buf(&out);
+    if (!buf.open(QIODevice::WriteOnly)) return {};
+    if (!img.save(&buf, "PNG")) return {};
+    return out;
+}
+
+GroupRole parseRole(const QString& s) {
+    if (s == QLatin1String("owner")) return GroupRole::Owner;
+    if (s == QLatin1String("admin")) return GroupRole::Admin;
+    return GroupRole::Member;
+}
+
+QString roleToApiString(GroupRole r) {
+    switch (r) {
+    case GroupRole::Admin: return QStringLiteral("admin");
+    case GroupRole::Member: return QStringLiteral("member");
+    case GroupRole::Owner: return QStringLiteral("owner");
+    }
+    return QStringLiteral("member");
+}
+
+QString sortToApiString(BoardSort sort) {
+    switch (sort) {
+    case BoardSort::Likes: return QStringLiteral("likes");
+    case BoardSort::Name: return QStringLiteral("name");
+    case BoardSort::Updated: return QStringLiteral("updated");
+    }
+    return QStringLiteral("updated");
+}
+
+qint64 jsonInt64(const QJsonObject& obj, QLatin1String key, qint64 fallback = 0) {
+    const QJsonValue v = obj.value(key);
+    if (v.isUndefined() || v.isNull()) return fallback;
+    return v.toInteger(fallback);
+}
+
+CloudUser parseUser(const QJsonObject& o) {
+    CloudUser u;
+    u.id = o.value(QLatin1String("id")).toString();
+    u.displayName = o.value(QLatin1String("displayName")).toString();
+    u.email = o.value(QLatin1String("email")).toString();
+    u.avatarUrl = QUrl(o.value(QLatin1String("avatarUrl")).toString());
+    u.storageUsedBytes = jsonInt64(o, QLatin1String("storageUsedBytes"));
+    u.storageLimitBytes = jsonInt64(o, QLatin1String("storageLimitBytes"));
+    u.maxBoardBytes = jsonInt64(o, QLatin1String("maxBoardBytes"));
+    return u;
+}
+
+CloudGroup parseGroup(const QJsonObject& o) {
+    CloudGroup g;
+    g.id = o.value(QLatin1String("id")).toString();
+    g.name = o.value(QLatin1String("name")).toString();
+    g.ownerId = o.value(QLatin1String("ownerId")).toString();
+    g.myRole = parseRole(o.value(QLatin1String("myRole")).toString());
+    g.memberCount = o.value(QLatin1String("memberCount")).toInt();
+    g.boardCount = o.value(QLatin1String("boardCount")).toInt();
+    g.createdAt = jsonInt64(o, QLatin1String("createdAt"));
+    g.updatedAt = jsonInt64(o, QLatin1String("updatedAt"));
+    return g;
+}
+
+GroupMember parseMember(const QJsonObject& o) {
+    GroupMember m;
+    m.userId = o.value(QLatin1String("userId")).toString();
+    m.displayName = o.value(QLatin1String("displayName")).toString();
+    m.avatarUrl = QUrl(o.value(QLatin1String("avatarUrl")).toString());
+    m.role = parseRole(o.value(QLatin1String("role")).toString());
+    m.joinedAt = jsonInt64(o, QLatin1String("joinedAt"));
+    return m;
+}
+
+GroupInvite parseInvite(const QJsonObject& o) {
+    GroupInvite inv;
+    inv.code = o.value(QLatin1String("code")).toString();
+    inv.groupId = o.value(QLatin1String("groupId")).toString();
+    inv.joinUrl = o.value(QLatin1String("joinUrl")).toString();
+    inv.expiresAt = jsonInt64(o, QLatin1String("expiresAt"));
+    inv.maxUses = o.value(QLatin1String("maxUses")).toInt();
+    inv.usedCount = o.value(QLatin1String("usedCount")).toInt();
+    return inv;
+}
+
+SharedBoard parseSharedBoard(const QJsonObject& o) {
+    SharedBoard b;
+    b.id = o.value(QLatin1String("id")).toString();
+    b.groupId = o.value(QLatin1String("groupId")).toString();
+    b.ownerId = o.value(QLatin1String("ownerId")).toString();
+    b.ownerName = o.value(QLatin1String("ownerName")).toString();
+    b.sourceBoardId = o.value(QLatin1String("sourceBoardId")).toString();
+    b.title = o.value(QLatin1String("title")).toString();
+    b.ownerAvatarUrl = QUrl(o.value(QLatin1String("ownerAvatarUrl")).toString());
+    const QJsonValue thumbVal = o.value(QLatin1String("thumbnailUrl"));
+    if (thumbVal.isString() && !thumbVal.toString().isEmpty()) {
+        b.thumbnailUrl = QUrl(thumbVal.toString());
+    }
+    b.version = o.value(QLatin1String("version")).toInt(1);
+    b.likeCount = o.value(QLatin1String("likeCount")).toInt();
+    b.sizeBytes = jsonInt64(o, QLatin1String("sizeBytes"));
+    b.createdAt = jsonInt64(o, QLatin1String("createdAt"));
+    b.updatedAt = jsonInt64(o, QLatin1String("updatedAt"));
+    b.likedByMe = o.value(QLatin1String("likedByMe")).toBool();
+    return b;
+}
+
+BoardLiker parseLiker(const QJsonObject& o) {
+    BoardLiker l;
+    l.userId = o.value(QLatin1String("userId")).toString();
+    l.displayName = o.value(QLatin1String("displayName")).toString();
+    l.avatarUrl = QUrl(o.value(QLatin1String("avatarUrl")).toString());
+    l.likedAt = jsonInt64(o, QLatin1String("likedAt"));
+    return l;
+}
+
+CloudErrorCode parseServerErrorCode(const QString& code) {
+    if (code == QLatin1String("unauthorized")) return CloudErrorCode::Unauthorized;
+    if (code == QLatin1String("forbidden")) return CloudErrorCode::Forbidden;
+    if (code == QLatin1String("not_found")) return CloudErrorCode::NotFound;
+    if (code == QLatin1String("conflict")) return CloudErrorCode::Conflict;
+    if (code == QLatin1String("quota_exceeded")) return CloudErrorCode::QuotaExceeded;
+    if (code == QLatin1String("too_large")) return CloudErrorCode::TooLarge;
+    if (code == QLatin1String("invalid_data")) return CloudErrorCode::InvalidData;
+    if (code == QLatin1String("rate_limited")) return CloudErrorCode::RateLimited;
+    if (code == QLatin1String("server_error")) return CloudErrorCode::ServerError;
+    return CloudErrorCode::None;
+}
+
+}  // namespace
+
+CloudConfig CloudConfig::fromEnvironment() {
+    CloudConfig cfg;
+    const QString envApi = qEnvironmentVariable("WB_API_URL");
+    cfg.apiBaseUrl = trimTrailingSlash(envApi.isEmpty() ? QStringLiteral(WB_CLOUD_API_URL) : envApi);
+    cfg.clerk = ClerkConfig::fromEnvironment();
+    return cfg;
+}
+
+CloudService::CloudService(CloudConfig config, QObject* parent)
+    : ICloudService(parent)
+    , m_config(std::move(config))
+    , m_nam(new QNetworkAccessManager(this))
+    , m_credentials(std::make_unique<CredentialStore>(m_config.credentialTarget, m_config.portableOverride))
+    , m_auth(std::make_unique<ClerkAuth>(m_nam, m_credentials.get(), m_config.clerk, this))
+    , m_links(std::make_unique<LinkStore>(m_config.linkStorePath))
+    , m_transfers(std::make_unique<TransferManager>(m_nam, m_config.cacheDir, m_config.cacheLimitBytes, this)) {
+    // Zero network calls on construction/startup.
+    connect(m_auth.get(), &ClerkAuth::authStateChanged, this, [this]() {
+        if (!m_auth->hasSession()) {
+            m_currentUser.reset();
+        }
+        emit authChanged();
+    });
+    connect(m_auth.get(), &ClerkAuth::signInSucceeded, this, [this]() {
+        refreshProfile(nullptr);
+    });
+    connect(m_auth.get(), &ClerkAuth::signInFailed, this, [this](CloudError err) {
+        emit signInFailed(std::move(err));
+    });
+    connect(m_auth.get(), &ClerkAuth::signInCancelled, this, [this]() {
+        emit signInFailed({CloudErrorCode::Cancelled, QStringLiteral("Sign-in cancelled.")});
+    });
+}
+
+CloudService::~CloudService() {
+    for (auto& r : m_transferApiReplies) {
+        if (r) {
+            r->disconnect(this);
+            r->abort();
+            r->deleteLater();
+        }
+    }
+    m_transferApiReplies.clear();
+}
+
+bool CloudService::configured() const {
+    return m_config.isConfigured();
+}
+
+bool CloudService::signedIn() const {
+    return m_config.isConfigured() && m_auth->hasSession();
+}
+
+std::optional<CloudUser> CloudService::currentUser() const {
+    return m_currentUser;
+}
+
+void CloudService::signIn() {
+    if (!configured()) return;
+    m_auth->startSignIn();
+}
+
+void CloudService::cancelSignIn() {
+    m_auth->cancelSignIn();
+}
+
+void CloudService::signOut() {
+    m_currentUser.reset();
+    m_auth->signOut();
+}
+
+QString CloudService::encodeSegment(const QString& raw) {
+    return QString::fromLatin1(QUrl::toPercentEncoding(raw));
+}
+
+QString CloudService::cleanInviteCode(const QString& raw) {
+    QString code = raw.trimmed();
+    static const QString prefix = QStringLiteral("whiteboard://join/");
+    if (code.startsWith(prefix, Qt::CaseInsensitive)) {
+        code = code.mid(prefix.size()).trimmed();
+    }
+    return code;
+}
+
+CloudError CloudService::mapApiError(QNetworkReply* reply, int httpStatus, const QByteArray& body) {
+    if (reply->error() == QNetworkReply::OperationCanceledError) {
+        return {CloudErrorCode::Cancelled, QStringLiteral("Request cancelled.")};
+    }
+    if (httpStatus == 0) {
+        return {CloudErrorCode::Offline, QStringLiteral("Unable to reach Whiteboard cloud service.")};
+    }
+
+    CloudErrorCode code = CloudErrorCode::None;
+    QString message;
+
+    const QJsonDocument doc = QJsonDocument::fromJson(body);
+    if (doc.isObject()) {
+        const QJsonObject errObj = doc.object().value(QLatin1String("error")).toObject();
+        if (!errObj.isEmpty()) {
+            code = parseServerErrorCode(errObj.value(QLatin1String("code")).toString());
+            message = errObj.value(QLatin1String("message")).toString();
+        }
+    }
+
+    if (code == CloudErrorCode::None) {
+        switch (httpStatus) {
+        case 400: code = CloudErrorCode::InvalidData; break;
+        case 401: code = CloudErrorCode::Unauthorized; break;
+        case 403: code = CloudErrorCode::Forbidden; break;
+        case 404: code = CloudErrorCode::NotFound; break;
+        case 409: code = CloudErrorCode::Conflict; break;
+        case 413: code = CloudErrorCode::TooLarge; break;
+        case 429: code = CloudErrorCode::RateLimited; break;
+        default: code = CloudErrorCode::ServerError; break;
+        }
+    }
+
+    if (message.isEmpty()) {
+        message = QStringLiteral("Cloud request failed (HTTP %1).").arg(httpStatus);
+    }
+    return {code, message};
+}
+
+void CloudService::sendApiJson(const QByteArray& method, const QString& path,
+                               const QUrlQuery& query, std::optional<QJsonObject> body,
+                               JsonCallback cb, bool trackAsTransfer) {
+    if (!configured()) {
+        if (cb) cb({}, 0, {CloudErrorCode::Offline, QStringLiteral("Online features are not configured.")});
+        return;
+    }
+    if (!signedIn()) {
+        if (cb) cb({}, 0, {CloudErrorCode::Unauthorized, QStringLiteral("Sign in required.")});
+        return;
+    }
+
+    m_auth->ensureAccessToken(false, [this, method, path, query, body = std::move(body),
+                                      cb = std::move(cb), trackAsTransfer](QString token, CloudError err) mutable {
+        if (err) {
+            if (cb) cb({}, 0, err);
+            return;
+        }
+        sendApiJsonWithToken(method, path, query, std::move(body), token, false, std::move(cb), trackAsTransfer);
+    });
+}
+
+void CloudService::sendApiJsonWithToken(const QByteArray& method, const QString& path,
+                                        const QUrlQuery& query, std::optional<QJsonObject> body,
+                                        const QString& token, bool alreadyRetried,
+                                        JsonCallback cb, bool trackAsTransfer) {
+    QUrl url(m_config.apiBaseUrl + path);
+    if (!query.isEmpty()) {
+        url.setQuery(query);
+    }
+
+    QNetworkRequest req(url);
+    req.setRawHeader(QByteArrayLiteral("Authorization"), QByteArrayLiteral("Bearer ") + token.toUtf8());
+    req.setRawHeader(QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json"));
+    req.setTransferTimeout(30'000);
+
+    QByteArray payload;
+    if (body.has_value()) {
+        req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        payload = QJsonDocument(*body).toJson(QJsonDocument::Compact);
+    }
+
+    QNetworkReply* reply = payload.isEmpty()
+        ? m_nam->sendCustomRequest(req, method)
+        : m_nam->sendCustomRequest(req, method, payload);
+
+    if (trackAsTransfer) {
+        m_transferApiReplies.append(reply);
+    }
+
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, method, path, query, body = std::move(body),
+             alreadyRetried, cb = std::move(cb), trackAsTransfer]() mutable {
+                if (trackAsTransfer) {
+                    m_transferApiReplies.removeAll(reply);
+                }
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const QByteArray raw = reply->readAll();
+                const QNetworkReply::NetworkError netErr = reply->error();
+                const CloudError mappedErr = mapApiError(reply, status, raw);
+                reply->deleteLater();
+
+                // Automatic single-flight 401 refresh + single retry.
+                if (status == 401 && !alreadyRetried) {
+                    m_auth->ensureAccessToken(
+                        true, [this, method, path, query, body = std::move(body),
+                               cb = std::move(cb), trackAsTransfer](QString refreshedToken, CloudError refreshErr) mutable {
+                            if (refreshErr) {
+                                if (cb) cb({}, 401, refreshErr);
+                                return;
+                            }
+                            sendApiJsonWithToken(method, path, query, std::move(body),
+                                                 refreshedToken, true, std::move(cb), trackAsTransfer);
+                        });
+                    return;
+                }
+
+                if (netErr != QNetworkReply::NoError || status < 200 || status >= 300) {
+                    if (cb) cb({}, status, mappedErr);
+                    return;
+                }
+
+                if (status == 204 || raw.trimmed().isEmpty()) {
+                    if (cb) cb({}, status, {});
+                    return;
+                }
+
+                QJsonParseError parseErr{};
+                const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseErr);
+                if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+                    if (cb) cb({}, status, {CloudErrorCode::InvalidData, QStringLiteral("Invalid JSON response from server.")});
+                    return;
+                }
+                if (cb) cb(doc.object(), status, {});
+            });
+}
+
+void CloudService::checkHealth(std::function<void(bool, QString, CloudError)> cb) {
+    if (!configured()) {
+        if (cb) cb(false, {}, {CloudErrorCode::Offline, QStringLiteral("Online features are not configured.")});
+        return;
+    }
+    QNetworkRequest req(QUrl(m_config.apiBaseUrl + QStringLiteral("/v1/health")));
+    req.setRawHeader(QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json"));
+    req.setTransferTimeout(15'000);
+    QNetworkReply* reply = m_nam->get(req);
+    connect(reply, &QNetworkReply::finished, this, [reply, cb = std::move(cb)]() {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray raw = reply->readAll();
+        const QNetworkReply::NetworkError netErr = reply->error();
+        const CloudError mapped = mapApiError(reply, status, raw);
+        reply->deleteLater();
+        if (netErr != QNetworkReply::NoError || status < 200 || status >= 300) {
+            if (cb) cb(false, {}, mapped);
+            return;
+        }
+        const QJsonObject obj = QJsonDocument::fromJson(raw).object();
+        if (cb) cb(obj.value(QLatin1String("ok")).toBool(), obj.value(QLatin1String("version")).toString(), {});
+    });
+}
+
+void CloudService::refreshProfile(std::function<void(CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("GET"), QStringLiteral("/v1/me"), {}, std::nullopt,
+                [this, cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb(err);
+                        return;
+                    }
+                    const QJsonObject userObj = obj.value(QLatin1String("user")).toObject();
+                    if (userObj.isEmpty()) {
+                        if (cb) cb({CloudErrorCode::InvalidData, QStringLiteral("Malformed user profile response.")});
+                        return;
+                    }
+                    m_currentUser = parseUser(userObj);
+                    emit authChanged();
+                    if (cb) cb({});
+                });
+}
+
+void CloudService::updateDisplayName(const QString& name, std::function<void(CloudError)> cb) {
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty() || trimmed.size() > 80) {
+        if (cb) cb({CloudErrorCode::InvalidData, QStringLiteral("Display name must be 1 to 80 characters.")});
+        return;
+    }
+    QJsonObject body;
+    body.insert(QLatin1String("displayName"), trimmed);
+    sendApiJson(QByteArrayLiteral("PATCH"), QStringLiteral("/v1/me"), {}, body,
+                [this, cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb(err);
+                        return;
+                    }
+                    const QJsonObject userObj = obj.value(QLatin1String("user")).toObject();
+                    if (!userObj.isEmpty()) {
+                        m_currentUser = parseUser(userObj);
+                        emit authChanged();
+                    }
+                    if (cb) cb({});
+                });
+}
+
+void CloudService::deleteAccount(std::function<void(CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("DELETE"), QStringLiteral("/v1/me"), {}, std::nullopt,
+                [this, cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb(err);
+                        return;
+                    }
+                    m_currentUser.reset();
+                    m_groupNames.clear();
+                    m_transfers->cancelAll();
+                    m_transfers->clearCache();
+                    const QVector<QUuid> cleared = m_links->clear();
+                    m_auth->signOut();
+                    for (const QUuid& id : cleared) {
+                        emit linksChanged(id);
+                    }
+                    if (cb) cb({});
+                });
+}
+
+void CloudService::listGroups(std::function<void(QVector<CloudGroup>, CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("GET"), QStringLiteral("/v1/groups"), {}, std::nullopt,
+                [this, cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    QVector<CloudGroup> out;
+                    const QJsonArray arr = obj.value(QLatin1String("groups")).toArray();
+                    out.reserve(arr.size());
+                    for (const QJsonValue& v : arr) {
+                        if (!v.isObject()) continue;
+                        CloudGroup g = parseGroup(v.toObject());
+                        if (!g.id.isEmpty()) {
+                            m_groupNames.insert(g.id, g.name);
+                        }
+                        out.append(std::move(g));
+                    }
+                    if (cb) cb(std::move(out), {});
+                });
+}
+
+void CloudService::getGroup(const QString& gid, std::function<void(CloudGroup, CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("GET"), QStringLiteral("/v1/groups/") + encodeSegment(gid), {}, std::nullopt,
+                [this, cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    CloudGroup g = parseGroup(obj.value(QLatin1String("group")).toObject());
+                    if (!g.id.isEmpty()) m_groupNames.insert(g.id, g.name);
+                    if (cb) cb(std::move(g), {});
+                });
+}
+
+void CloudService::createGroup(const QString& name, std::function<void(CloudGroup, CloudError)> cb) {
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty() || trimmed.size() > 80) {
+        if (cb) cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Group name must be 1 to 80 characters.")});
+        return;
+    }
+    QJsonObject body;
+    body.insert(QLatin1String("name"), trimmed);
+    sendApiJson(QByteArrayLiteral("POST"), QStringLiteral("/v1/groups"), {}, body,
+                [this, cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    CloudGroup g = parseGroup(obj.value(QLatin1String("group")).toObject());
+                    if (!g.id.isEmpty()) m_groupNames.insert(g.id, g.name);
+                    if (cb) cb(std::move(g), {});
+                });
+}
+
+void CloudService::renameGroup(const QString& gid, const QString& name, std::function<void(CloudError)> cb) {
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty() || trimmed.size() > 80) {
+        if (cb) cb({CloudErrorCode::InvalidData, QStringLiteral("Group name must be 1 to 80 characters.")});
+        return;
+    }
+    QJsonObject body;
+    body.insert(QLatin1String("name"), trimmed);
+    sendApiJson(QByteArrayLiteral("PATCH"), QStringLiteral("/v1/groups/") + encodeSegment(gid), {}, body,
+                [this, gid, trimmed, cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (!err) {
+                        m_groupNames.insert(gid, trimmed);
+                    }
+                    if (cb) cb(err);
+                });
+}
+
+void CloudService::deleteGroup(const QString& gid, std::function<void(CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("DELETE"), QStringLiteral("/v1/groups/") + encodeSegment(gid), {}, std::nullopt,
+                [this, gid, cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (!err) {
+                        m_groupNames.remove(gid);
+                        const QVector<QUuid> affected = m_links->removeByGroupId(gid);
+                        for (const QUuid& id : affected) {
+                            emit linksChanged(id);
+                        }
+                    }
+                    if (cb) cb(err);
+                });
+}
+
+void CloudService::listMembers(const QString& gid, std::function<void(QVector<GroupMember>, CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("GET"),
+                QStringLiteral("/v1/groups/%1/members").arg(encodeSegment(gid)),
+                {}, std::nullopt,
+                [cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    QVector<GroupMember> out;
+                    const QJsonArray arr = obj.value(QLatin1String("members")).toArray();
+                    out.reserve(arr.size());
+                    for (const QJsonValue& v : arr) {
+                        if (v.isObject()) out.append(parseMember(v.toObject()));
+                    }
+                    if (cb) cb(std::move(out), {});
+                });
+}
+
+void CloudService::setMemberRole(const QString& gid, const QString& uid, GroupRole role,
+                                 std::function<void(CloudError)> cb) {
+    if (role == GroupRole::Owner) {
+        if (cb) cb({CloudErrorCode::InvalidData, QStringLiteral("Cannot assign owner role directly.")});
+        return;
+    }
+    QJsonObject body;
+    body.insert(QLatin1String("role"), roleToApiString(role));
+    sendApiJson(QByteArrayLiteral("PATCH"),
+                QStringLiteral("/v1/groups/%1/members/%2").arg(encodeSegment(gid), encodeSegment(uid)),
+                {}, body,
+                [cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (cb) cb(err);
+                });
+}
+
+void CloudService::removeMember(const QString& gid, const QString& uid, std::function<void(CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("DELETE"),
+                QStringLiteral("/v1/groups/%1/members/%2").arg(encodeSegment(gid), encodeSegment(uid)),
+                {}, std::nullopt,
+                [cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (cb) cb(err);
+                });
+}
+
+void CloudService::leaveGroup(const QString& gid, std::function<void(CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("POST"),
+                QStringLiteral("/v1/groups/%1/leave").arg(encodeSegment(gid)),
+                {}, std::nullopt,
+                [this, gid, cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (!err) {
+                        m_groupNames.remove(gid);
+                        const QVector<QUuid> affected = m_links->removeByGroupId(gid);
+                        for (const QUuid& id : affected) {
+                            emit linksChanged(id);
+                        }
+                    }
+                    if (cb) cb(err);
+                });
+}
+
+void CloudService::listInvites(const QString& gid, std::function<void(QVector<GroupInvite>, CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("GET"),
+                QStringLiteral("/v1/groups/%1/invites").arg(encodeSegment(gid)),
+                {}, std::nullopt,
+                [cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    QVector<GroupInvite> out;
+                    const QJsonArray arr = obj.value(QLatin1String("invites")).toArray();
+                    out.reserve(arr.size());
+                    for (const QJsonValue& v : arr) {
+                        if (v.isObject()) out.append(parseInvite(v.toObject()));
+                    }
+                    if (cb) cb(std::move(out), {});
+                });
+}
+
+void CloudService::createInvite(const QString& gid, int expiresInHours, int maxUses,
+                                std::function<void(GroupInvite, CloudError)> cb) {
+    if (expiresInHours < 1 || expiresInHours > 720 || maxUses < 0 || maxUses > 1000) {
+        if (cb) cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Invalid invite parameters.")});
+        return;
+    }
+    QJsonObject body;
+    body.insert(QLatin1String("expiresInHours"), expiresInHours);
+    body.insert(QLatin1String("maxUses"), maxUses);
+    sendApiJson(QByteArrayLiteral("POST"),
+                QStringLiteral("/v1/groups/%1/invites").arg(encodeSegment(gid)),
+                {}, body,
+                [cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    if (cb) cb(parseInvite(obj.value(QLatin1String("invite")).toObject()), {});
+                });
+}
+
+void CloudService::revokeInvite(const QString& gid, const QString& code, std::function<void(CloudError)> cb) {
+    const QString cleaned = cleanInviteCode(code);
+    sendApiJson(QByteArrayLiteral("DELETE"),
+                QStringLiteral("/v1/groups/%1/invites/%2").arg(encodeSegment(gid), encodeSegment(cleaned)),
+                {}, std::nullopt,
+                [cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (cb) cb(err);
+                });
+}
+
+void CloudService::joinByInvite(const QString& code, std::function<void(CloudGroup, CloudError)> cb) {
+    const QString cleaned = cleanInviteCode(code);
+    if (cleaned.isEmpty()) {
+        if (cb) cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Invite code is empty.")});
+        return;
+    }
+    sendApiJson(QByteArrayLiteral("POST"),
+                QStringLiteral("/v1/invites/%1/join").arg(encodeSegment(cleaned)),
+                {}, std::nullopt,
+                [this, cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    CloudGroup g = parseGroup(obj.value(QLatin1String("group")).toObject());
+                    if (!g.id.isEmpty()) m_groupNames.insert(g.id, g.name);
+                    if (cb) cb(std::move(g), {});
+                });
+}
+
+void CloudService::listBoards(const QString& gid, BoardSort sort, const QString& search,
+                              std::function<void(QVector<SharedBoard>, CloudError)> cb) {
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("sort"), sortToApiString(sort));
+    const QString q = search.trimmed();
+    if (!q.isEmpty()) {
+        query.addQueryItem(QStringLiteral("q"), q);
+    }
+    sendApiJson(QByteArrayLiteral("GET"),
+                QStringLiteral("/v1/groups/%1/boards").arg(encodeSegment(gid)),
+                query, std::nullopt,
+                [cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    QVector<SharedBoard> out;
+                    const QJsonArray arr = obj.value(QLatin1String("boards")).toArray();
+                    out.reserve(arr.size());
+                    for (const QJsonValue& v : arr) {
+                        if (v.isObject()) out.append(parseSharedBoard(v.toObject()));
+                    }
+                    if (cb) cb(std::move(out), {});
+                });
+}
+
+void CloudService::shareBoard(const QString& gid, const BoardSnapshot& snap, const AssetMap& assets,
+                              const QImage& thumb, std::function<void(double)> progress,
+                              std::function<void(SharedBoard, CloudError)> cb) {
+    uploadBoardImpl(gid, {}, m_groupNames.value(gid), snap.boardId, snap, assets, thumb,
+                    std::move(progress), std::move(cb));
+}
+
+void CloudService::updateSharedBoard(const BoardShareLink& link, const BoardSnapshot& snap,
+                                     const AssetMap& assets, const QImage& thumb,
+                                     std::function<void(double)> progress,
+                                     std::function<void(SharedBoard, CloudError)> cb) {
+    const QUuid localId = link.localBoardId.isNull() ? snap.boardId : link.localBoardId;
+    const QString gName = !link.groupName.isEmpty() ? link.groupName : m_groupNames.value(link.groupId);
+    uploadBoardImpl(link.groupId, link.sharedBoardId, gName, localId, snap, assets, thumb,
+                    std::move(progress), std::move(cb));
+}
+
+void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSharedBoardId,
+                                   const QString& groupNameHint, QUuid localBoardId,
+                                   const BoardSnapshot& snap, const AssetMap& assets, const QImage& thumb,
+                                   std::function<void(double)> progress,
+                                   std::function<void(SharedBoard, CloudError)> cb) {
+    if (!configured()) {
+        if (cb) cb({}, {CloudErrorCode::Offline, QStringLiteral("Online features are not configured.")});
+        return;
+    }
+    if (!signedIn()) {
+        if (cb) cb({}, {CloudErrorCode::Unauthorized, QStringLiteral("Sign in required.")});
+        return;
+    }
+
+    const QString trimmedTitle = snap.title.trimmed();
+    if (trimmedTitle.isEmpty() || trimmedTitle.size() > MaxShareTitleChars) {
+        if (cb) cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Board title must be 1 to 120 characters.")});
+        return;
+    }
+
+    // 1. Strip EXIF/metadata from upload copies without mutating local assets or snapshot.
+    BoardSnapshot uploadSnap;
+    AssetMap uploadAssets;
+    prepareUploadPayload(snap, assets, uploadSnap, uploadAssets);
+    uploadSnap.title = trimmedTitle;
+
+    // 2. Encode .wbshare manifest bundle and optional PNG thumbnail.
+    const auto encoded = encodeShareBundle(uploadSnap, uploadAssets);
+    if (!encoded) {
+        if (cb) cb({}, {CloudErrorCode::InvalidData, encoded.error});
+        return;
+    }
+    QByteArray bundleBytes = *encoded.value;
+    QByteArray thumbBytes = encodePng(thumb);
+
+    const QString sourceBoardId = localBoardId.isNull()
+        ? newId().toString(QUuid::WithoutBraces)
+        : localBoardId.toString(QUuid::WithoutBraces);
+
+    QJsonArray assetsJson;
+    QVector<AssetHash> sortedHashes = uploadAssets.keys();
+    std::sort(sortedHashes.begin(), sortedHashes.end());
+    for (const AssetHash& hash : sortedHashes) {
+        const auto& pair = uploadAssets.value(hash);
+        QJsonObject entry;
+        entry.insert(QLatin1String("hash"), QString::fromLatin1(hash.toHex()));
+        entry.insert(QLatin1String("mime"), pair.second);
+        entry.insert(QLatin1String("size"), static_cast<qint64>(pair.first.size()));
+        assetsJson.append(entry);
+    }
+
+    QJsonObject prepBody;
+    if (!existingSharedBoardId.isEmpty()) {
+        prepBody.insert(QLatin1String("sharedBoardId"), existingSharedBoardId);
+    }
+    prepBody.insert(QLatin1String("sourceBoardId"), sourceBoardId);
+    prepBody.insert(QLatin1String("title"), trimmedTitle);
+    prepBody.insert(QLatin1String("manifestSize"), static_cast<qint64>(bundleBytes.size()));
+    prepBody.insert(QLatin1String("thumbnailSize"), static_cast<qint64>(thumbBytes.size()));
+    prepBody.insert(QLatin1String("assets"), assetsJson);
+
+    if (progress) progress(0.05);
+
+    struct UploadCtx {
+        QString gid;
+        QString groupName;
+        QUuid localBoardId;
+        qint64 uploadedModified = 0;
+        QString sourceBoardId;
+        QString title;
+        QByteArray bundleBytes;
+        QByteArray thumbBytes;
+        AssetMap uploadAssets;
+        QJsonArray assetsJson;
+        std::function<void(double)> progress;
+        std::function<void(SharedBoard, CloudError)> cb;
+    };
+    auto ctx = std::make_shared<UploadCtx>(UploadCtx{
+        gid,
+        groupNameHint,
+        localBoardId,
+        snap.modified,
+        sourceBoardId,
+        trimmedTitle,
+        std::move(bundleBytes),
+        std::move(thumbBytes),
+        std::move(uploadAssets),
+        std::move(assetsJson),
+        std::move(progress),
+        std::move(cb),
+    });
+
+    // 3. Call POST /v1/groups/:gid/boards/prepare
+    sendApiJson(
+        QByteArrayLiteral("POST"),
+        QStringLiteral("/v1/groups/%1/boards/prepare").arg(encodeSegment(gid)),
+        {},
+        prepBody,
+        [this, ctx](QJsonObject prepResp, int, CloudError err) {
+            if (err) {
+                if (ctx->cb) ctx->cb({}, err);
+                return;
+            }
+
+            const QString sharedBoardId = prepResp.value(QLatin1String("sharedBoardId")).toString();
+            const int version = prepResp.value(QLatin1String("version")).toInt(1);
+            const QJsonObject manifestSlot = prepResp.value(QLatin1String("manifestUpload")).toObject();
+            const QJsonValue thumbSlotVal = prepResp.value(QLatin1String("thumbnailUpload"));
+            const QJsonArray assetSlots = prepResp.value(QLatin1String("assetUploads")).toArray();
+
+            const QString manifestKey = manifestSlot.value(QLatin1String("key")).toString();
+            const QUrl manifestUrl(manifestSlot.value(QLatin1String("url")).toString());
+            const QString manifestType = manifestSlot.value(QLatin1String("contentType")).toString(
+                QStringLiteral("application/octet-stream"));
+
+            if (sharedBoardId.isEmpty() || manifestKey.isEmpty() || !manifestUrl.isValid()) {
+                if (ctx->cb) ctx->cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Invalid upload preparation response.")});
+                return;
+            }
+
+            QVector<TransferManager::UploadItem> items;
+            items.append({manifestUrl, ctx->bundleBytes, manifestType});
+
+            QString thumbKey;
+            if (thumbSlotVal.isObject() && !ctx->thumbBytes.isEmpty()) {
+                const QJsonObject thumbSlot = thumbSlotVal.toObject();
+                thumbKey = thumbSlot.value(QLatin1String("key")).toString();
+                const QUrl thumbUrl(thumbSlot.value(QLatin1String("url")).toString());
+                const QString thumbType = thumbSlot.value(QLatin1String("contentType")).toString(QStringLiteral("image/png"));
+                if (!thumbUrl.isValid() || thumbKey.isEmpty()) {
+                    if (ctx->cb) ctx->cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Invalid thumbnail upload slot.")});
+                    return;
+                }
+                items.append({thumbUrl, ctx->thumbBytes, thumbType});
+            }
+
+            // Upload only non-deduplicated assets returned in assetUploads.
+            for (const QJsonValue& v : assetSlots) {
+                if (!v.isObject()) continue;
+                const QJsonObject slot = v.toObject();
+                const AssetHash hash = QByteArray::fromHex(slot.value(QLatin1String("hash")).toString().toLatin1());
+                const QUrl assetUrl(slot.value(QLatin1String("url")).toString());
+                const auto aIt = ctx->uploadAssets.constFind(hash);
+                if (aIt == ctx->uploadAssets.constEnd() || !assetUrl.isValid()) {
+                    if (ctx->cb) ctx->cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Unexpected asset upload slot.")});
+                    return;
+                }
+                const QString cType = slot.value(QLatin1String("contentType")).toString(aIt->second);
+                items.append({assetUrl, aIt->first, cType});
+            }
+
+            // 4. Parallel presigned PUTs
+            m_transfers->uploadBatch(
+                std::move(items),
+                [ctx](double p) {
+                    if (ctx->progress) ctx->progress(0.05 + 0.85 * qBound(0.0, p, 1.0));
+                },
+                [this, ctx, sharedBoardId, version, manifestKey, thumbKey](CloudError uploadErr) {
+                    if (uploadErr) {
+                        if (ctx->cb) ctx->cb({}, uploadErr);
+                        return;
+                    }
+
+                    // 5. Commit upload
+                    QJsonObject commitBody;
+                    commitBody.insert(QLatin1String("sharedBoardId"), sharedBoardId);
+                    commitBody.insert(QLatin1String("sourceBoardId"), ctx->sourceBoardId);
+                    commitBody.insert(QLatin1String("title"), ctx->title);
+                    commitBody.insert(QLatin1String("version"), version);
+                    commitBody.insert(QLatin1String("manifestKey"), manifestKey);
+                    commitBody.insert(QLatin1String("manifestSize"), static_cast<qint64>(ctx->bundleBytes.size()));
+                    if (!thumbKey.isEmpty() && !ctx->thumbBytes.isEmpty()) {
+                        commitBody.insert(QLatin1String("thumbnailKey"), thumbKey);
+                        commitBody.insert(QLatin1String("thumbnailSize"), static_cast<qint64>(ctx->thumbBytes.size()));
+                    } else {
+                        commitBody.insert(QLatin1String("thumbnailKey"), QJsonValue::Null);
+                        commitBody.insert(QLatin1String("thumbnailSize"), 0);
+                    }
+                    commitBody.insert(QLatin1String("assets"), ctx->assetsJson);
+
+                    sendApiJson(
+                        QByteArrayLiteral("POST"),
+                        QStringLiteral("/v1/groups/%1/boards/commit").arg(encodeSegment(ctx->gid)),
+                        {},
+                        commitBody,
+                        [this, ctx](QJsonObject commitResp, int, CloudError commitErr) {
+                            if (commitErr) {
+                                if (ctx->cb) ctx->cb({}, commitErr);
+                                return;
+                            }
+                            const SharedBoard board = parseSharedBoard(commitResp.value(QLatin1String("board")).toObject());
+                            if (!ctx->localBoardId.isNull() && !board.id.isEmpty()) {
+                                const QString gName = !ctx->groupName.isEmpty()
+                                    ? ctx->groupName
+                                    : m_groupNames.value(ctx->gid);
+                                m_links->upsert(BoardShareLink{
+                                    ctx->localBoardId,
+                                    ctx->gid,
+                                    gName,
+                                    board.id,
+                                    board.version,
+                                    ctx->uploadedModified,
+                                });
+                                emit linksChanged(ctx->localBoardId);
+                            }
+                            if (ctx->progress) ctx->progress(1.0);
+                            if (ctx->cb) ctx->cb(board, {});
+                        },
+                        true);
+                });
+        },
+        true);
+}
+
+void CloudService::cancelTransfer() {
+    auto apiReplies = std::exchange(m_transferApiReplies, {});
+    for (auto& r : apiReplies) {
+        if (r) {
+            r->abort();
+        }
+    }
+    m_transfers->cancelAll();
+}
+
+void CloudService::openPreview(const QString& gid, const QString& bid,
+                               std::function<void(double)> progress,
+                               std::function<void(std::shared_ptr<IBoardSession>, SharedBoard, CloudError)> cb) {
+    if (progress) progress(0.05);
+    sendApiJson(
+        QByteArrayLiteral("GET"),
+        QStringLiteral("/v1/groups/%1/boards/%2/download").arg(encodeSegment(gid), encodeSegment(bid)),
+        {},
+        std::nullopt,
+        [this, progress = std::move(progress), cb = std::move(cb)](QJsonObject resp, int, CloudError err) mutable {
+            if (err) {
+                if (cb) cb(nullptr, {}, err);
+                return;
+            }
+
+            const SharedBoard board = parseSharedBoard(resp.value(QLatin1String("board")).toObject());
+            const QUrl manifestUrl(resp.value(QLatin1String("manifestUrl")).toString());
+            if (board.id.isEmpty() || !manifestUrl.isValid()) {
+                if (cb) cb(nullptr, {}, {CloudErrorCode::InvalidData, QStringLiteral("Malformed download metadata.")});
+                return;
+            }
+
+            QVector<TransferManager::DownloadAssetSpec> specs;
+            const QJsonArray assetsArr = resp.value(QLatin1String("assets")).toArray();
+            specs.reserve(assetsArr.size());
+            for (const QJsonValue& v : assetsArr) {
+                if (!v.isObject()) continue;
+                const QJsonObject a = v.toObject();
+                const AssetHash hash = QByteArray::fromHex(a.value(QLatin1String("hash")).toString().toLatin1());
+                const QUrl url(a.value(QLatin1String("url")).toString());
+                if (hash.size() != 32 || !url.isValid()) {
+                    if (cb) cb(nullptr, {}, {CloudErrorCode::InvalidData, QStringLiteral("Malformed asset download entry.")});
+                    return;
+                }
+                specs.append({
+                    hash,
+                    a.value(QLatin1String("mime")).toString(),
+                    jsonInt64(a, QLatin1String("size")),
+                    url,
+                });
+            }
+
+            m_transfers->downloadBoard(
+                board.id,
+                board.version,
+                manifestUrl,
+                std::move(specs),
+                [progress](double p) {
+                    if (progress) progress(0.05 + 0.95 * qBound(0.0, p, 1.0));
+                },
+                [board, cb = std::move(cb)](BoardSnapshot snap, AssetMap verifiedAssets, CloudError dlErr) {
+                    if (dlErr) {
+                        if (cb) cb(nullptr, {}, dlErr);
+                        return;
+                    }
+                    snap.boardId = newId();
+                    auto session = std::make_shared<PreviewSession>(snap, verifiedAssets);
+                    if (cb) cb(std::move(session), board, {});
+                });
+        },
+        true);
+}
+
+void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLibrary& library,
+                               std::function<void(double)> progress,
+                               std::function<void(QUuid, CloudError)> cb) {
+    QPointer<IBoardLibrary> libPtr(&library);
+    if (progress) progress(0.05);
+    sendApiJson(
+        QByteArrayLiteral("GET"),
+        QStringLiteral("/v1/groups/%1/boards/%2/download").arg(encodeSegment(gid), encodeSegment(bid)),
+        {},
+        std::nullopt,
+        [this, libPtr, progress = std::move(progress), cb = std::move(cb)](QJsonObject resp, int, CloudError err) mutable {
+            if (err) {
+                if (cb) cb({}, err);
+                return;
+            }
+
+            const SharedBoard board = parseSharedBoard(resp.value(QLatin1String("board")).toObject());
+            const QUrl manifestUrl(resp.value(QLatin1String("manifestUrl")).toString());
+            if (board.id.isEmpty() || !manifestUrl.isValid()) {
+                if (cb) cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Malformed download metadata.")});
+                return;
+            }
+
+            QVector<TransferManager::DownloadAssetSpec> specs;
+            const QJsonArray assetsArr = resp.value(QLatin1String("assets")).toArray();
+            specs.reserve(assetsArr.size());
+            for (const QJsonValue& v : assetsArr) {
+                if (!v.isObject()) continue;
+                const QJsonObject a = v.toObject();
+                const AssetHash hash = QByteArray::fromHex(a.value(QLatin1String("hash")).toString().toLatin1());
+                const QUrl url(a.value(QLatin1String("url")).toString());
+                if (hash.size() != 32 || !url.isValid()) {
+                    if (cb) cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Malformed asset download entry.")});
+                    return;
+                }
+                specs.append({
+                    hash,
+                    a.value(QLatin1String("mime")).toString(),
+                    jsonInt64(a, QLatin1String("size")),
+                    url,
+                });
+            }
+
+            m_transfers->downloadBoard(
+                board.id,
+                board.version,
+                manifestUrl,
+                std::move(specs),
+                [progress](double p) {
+                    if (progress) progress(0.05 + 0.95 * qBound(0.0, p, 1.0));
+                },
+                [libPtr, cb = std::move(cb)](BoardSnapshot snap, AssetMap verifiedAssets, CloudError dlErr) {
+                    if (dlErr) {
+                        if (cb) cb({}, dlErr);
+                        return;
+                    }
+                    if (!libPtr) {
+                        if (cb) cb({}, {CloudErrorCode::Cancelled, QStringLiteral("Board library is no longer available.")});
+                        return;
+                    }
+                    // Clear boardId so IBoardLibrary::add assigns a fresh independent local UUIDv7.
+                    snap.boardId = QUuid{};
+                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                    snap.created = now;
+                    snap.modified = now;
+                    const auto added = libPtr->add(snap, verifiedAssets);
+                    if (!added) {
+                        if (cb) cb({}, {CloudErrorCode::ServerError, added.error});
+                        return;
+                    }
+                    if (cb) cb(*added.value, {});
+                });
+        },
+        true);
+}
+
+void CloudService::deleteSharedBoard(const QString& gid, const QString& bid, std::function<void(CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("DELETE"),
+                QStringLiteral("/v1/groups/%1/boards/%2").arg(encodeSegment(gid), encodeSegment(bid)),
+                {}, std::nullopt,
+                [this, bid, cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (!err) {
+                        const QVector<QUuid> affected = m_links->removeBySharedBoardId(bid);
+                        for (const QUuid& id : affected) {
+                            emit linksChanged(id);
+                        }
+                    }
+                    if (cb) cb(err);
+                });
+}
+
+QVector<BoardShareLink> CloudService::linksForBoard(QUuid localBoardId) const {
+    return m_links->linksForBoard(localBoardId);
+}
+
+void CloudService::setBoardLiked(const QString& gid, const QString& bid, bool liked,
+                                 std::function<void(bool, int, CloudError)> cb) {
+    const QByteArray method = liked ? QByteArrayLiteral("PUT") : QByteArrayLiteral("DELETE");
+    sendApiJson(method,
+                QStringLiteral("/v1/groups/%1/boards/%2/like").arg(encodeSegment(gid), encodeSegment(bid)),
+                {}, std::nullopt,
+                [cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb(false, 0, err);
+                        return;
+                    }
+                    const bool resLiked = obj.value(QLatin1String("liked")).toBool();
+                    const int likeCount = obj.value(QLatin1String("likeCount")).toInt();
+                    if (cb) cb(resLiked, likeCount, {});
+                });
+}
+
+void CloudService::listLikers(const QString& gid, const QString& bid,
+                              std::function<void(QVector<BoardLiker>, CloudError)> cb) {
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("limit"), QStringLiteral("50"));
+    sendApiJson(QByteArrayLiteral("GET"),
+                QStringLiteral("/v1/groups/%1/boards/%2/likes").arg(encodeSegment(gid), encodeSegment(bid)),
+                query, std::nullopt,
+                [cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    QVector<BoardLiker> out;
+                    const QJsonArray arr = obj.value(QLatin1String("likers")).toArray();
+                    out.reserve(arr.size());
+                    for (const QJsonValue& v : arr) {
+                        if (v.isObject()) out.append(parseLiker(v.toObject()));
+                    }
+                    if (cb) cb(std::move(out), {});
+                });
+}
+
+}  // namespace wb

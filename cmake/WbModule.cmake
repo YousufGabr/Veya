@@ -1,4 +1,4 @@
-set(WB_MODULES storage ink recognize text content render edit export input ui)
+set(WB_MODULES storage ink recognize text content render edit export input cloud ui)
 set(WB_REAL "" CACHE STRING "Modules to build from src/<module>; the others use src/fakes/<module>. 'all' = every module")
 set(_wb_real ${WB_REAL})
 if(_wb_real STREQUAL "all")

@@ -18,6 +18,15 @@ BoardController::BoardController(Services& s, WindowEvents& e) : m_services(s), 
     connect(s.router, &IPointerRouter::tabletSeenChanged, this, &BoardController::toolChanged);
     connect(s.textEditing, &ITextEditing::changed, this, &BoardController::formatChanged);
     connect(s.import, &IContentImport::pdfNeedsChoice, this, &BoardController::pdfNeedsChoice);
+    if (s.cloud) {
+        connect(s.cloud, &ICloudService::authChanged, this, &BoardController::refreshShareLinks);
+        connect(s.cloud, &ICloudService::linksChanged, this, [this](QUuid id) {
+            if (m_session && !m_isCloudPreview && m_session->boardId() == id) {
+                m_dirtySinceLink = false;
+                refreshShareLinks();
+            }
+        });
+    }
     e.keys = [this](QKeyEvent& k) { return key(k); };
 }
 BoardController::~BoardController() { m_events.keys = nullptr; end(); }
@@ -33,9 +42,20 @@ void BoardController::setCanvas(QQuickItem* item) {
 }
 
 void BoardController::begin(std::shared_ptr<IBoardSession> s) {
+    beginSession(std::move(s), false, {});
+}
+
+void BoardController::beginPreview(std::shared_ptr<IBoardSession> s, const SharedBoard& meta) {
+    beginSession(std::move(s), true, meta);
+}
+
+void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPreview, const SharedBoard& previewMeta) {
     end();
     if (!m_canvas || !s) return;
     m_session = std::move(s);
+    m_isCloudPreview = isPreview;
+    m_previewBoard = isPreview ? previewMeta : SharedBoard{};
+    m_dirtySinceLink = false;
     Document& doc = m_session->document();
     m_pens.load(m_session->pens());
     m_context.reset(new ToolContext{*m_session, *m_canvas, m_selection, *m_services.settings, m_services, m_session->pens().value(0), {}});
@@ -45,13 +65,23 @@ void BoardController::begin(std::shared_ptr<IBoardSession> s) {
     connect(&doc, &Document::historyChanged, this, &BoardController::historyChanged);
     connect(&doc, &Document::changed, this, [this](const Command& c) {
         m_thumbnailOld = true;
+        if (!m_isCloudPreview) {
+            m_dirtySinceLink = true;
+            refreshShareLinks();
+        }
         if (c.style) emit styleChanged();
         emit historyChanged();             // isEmpty
     });
-    connect(m_session.get(), &IBoardSession::titleChanged, this, &BoardController::titleChanged);
+    connect(m_session.get(), &IBoardSession::titleChanged, this, [this] {
+        if (!m_isCloudPreview) {
+            m_dirtySinceLink = true;
+            refreshShareLinks();
+        }
+        emit titleChanged();
+    });
     connect(m_session.get(), &IBoardSession::saveStateChanged, this, &BoardController::updateSave);
     connect(m_session.get(), &IBoardSession::pensChanged, this, [this] { m_pens.load(m_session->pens()); updatePens(); });
-    m_thumbnailOld = doc.count() == 0;     // a new board has none yet
+    m_thumbnailOld = !m_isCloudPreview && doc.count() == 0;     // a new board has none yet
 
     m_canvas->setSession(m_session.get());
     m_services.edit->setContext(m_context.get());
@@ -66,7 +96,57 @@ void BoardController::begin(std::shared_ptr<IBoardSession> s) {
     if (readOnly()) for (const Device d : {Device::Mouse, Device::Pen}) m_services.router->setTool(d, ToolId::Pan);
     updateSave();
     updateSelection();
-    emit openChanged(); emit titleChanged(); emit historyChanged(); emit toolChanged(); emit styleChanged(); emit viewChanged();
+    refreshShareLinks();
+    emit openChanged(); emit previewBoardChanged(); emit titleChanged(); emit historyChanged(); emit toolChanged(); emit styleChanged(); emit viewChanged();
+}
+
+QVariantMap BoardController::previewBoard() const {
+    if (!m_session || !m_isCloudPreview) return {};
+    return {
+        {QStringLiteral("id"), m_previewBoard.id},
+        {QStringLiteral("groupId"), m_previewBoard.groupId},
+        {QStringLiteral("ownerName"), m_previewBoard.ownerName},
+        {QStringLiteral("ownerAvatarUrl"), m_previewBoard.ownerAvatarUrl.toString()},
+        {QStringLiteral("title"), m_previewBoard.title},
+        {QStringLiteral("version"), m_previewBoard.version},
+        {QStringLiteral("likeCount"), m_previewBoard.likeCount},
+        {QStringLiteral("likedByMe"), m_previewBoard.likedByMe}
+    };
+}
+
+void BoardController::updatePreviewLike(const QString& gid, const QString& bid, bool liked, int likeCount) {
+    if (!m_session || !m_isCloudPreview) return;
+    if (m_previewBoard.groupId != gid || m_previewBoard.id != bid) return;
+    if (m_previewBoard.likedByMe == liked && m_previewBoard.likeCount == likeCount) return;
+    m_previewBoard.likedByMe = liked;
+    m_previewBoard.likeCount = likeCount;
+    emit previewBoardChanged();
+}
+
+void BoardController::refreshShareLinks() {
+    QVariantList links;
+    bool unpushed = false;
+    if (m_session && !m_isCloudPreview && m_services.cloud && m_services.cloud->signedIn()) {
+        const QUuid bid = m_session->boardId();
+        const qint64 modified = m_session->snapshot().modified;
+        for (const BoardShareLink& l : m_services.cloud->linksForBoard(bid)) {
+            const bool dirty = (modified > l.uploadedModified) || m_dirtySinceLink;
+            unpushed |= dirty;
+            links.append(QVariantMap{
+                {QStringLiteral("groupId"), l.groupId},
+                {QStringLiteral("groupName"), l.groupName},
+                {QStringLiteral("sharedBoardId"), l.sharedBoardId},
+                {QStringLiteral("version"), l.version},
+                {QStringLiteral("uploadedModified"), l.uploadedModified},
+                {QStringLiteral("hasLocalChanges"), dirty}
+            });
+        }
+    }
+    if (links != m_shareLinks || unpushed != m_hasUnpushedChanges) {
+        m_shareLinks = std::move(links);
+        m_hasUnpushedChanges = unpushed;
+        emit shareLinksChanged();
+    }
 }
 
 bool BoardController::finishAndFlush() {
@@ -101,15 +181,24 @@ void BoardController::end() {
     if (m_services.exporter->busy()) m_services.exporter->cancel();
     m_services.content->release(m_session->assets());
     m_context.reset();
-    m_penOfBoard.insert(m_session->boardId(), m_penId);
+    if (!m_isCloudPreview) {
+        m_penOfBoard.insert(m_session->boardId(), m_penId);
+    }
     disconnect(m_session.get(), nullptr, this, nullptr);
     disconnect(&m_session->document(), nullptr, this, nullptr);
-    m_session->flush(m_session->saveState() == SaveState::Failing ? 0 : 10000);
+    if (!m_isCloudPreview) {
+        m_session->flush(m_session->saveState() == SaveState::Failing ? 0 : 10000);
+    }
     m_session.reset();
+    m_isCloudPreview = false;
+    m_previewBoard = {};
+    m_shareLinks.clear();
+    m_hasUnpushedChanges = false;
+    m_dirtySinceLink = false;
     m_savingDelay.stop();
     m_saveText = QStringLiteral("saved");
     m_penChord.invalidate();
-    emit openChanged(); emit titleChanged(); emit historyChanged(); emit saveStateChanged(); emit selectionChanged();
+    emit openChanged(); emit previewBoardChanged(); emit shareLinksChanged(); emit titleChanged(); emit historyChanged(); emit saveStateChanged(); emit selectionChanged();
 }
 
 void BoardController::updateSave() {

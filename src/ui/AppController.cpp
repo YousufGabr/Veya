@@ -100,6 +100,11 @@ void AppController::setScreen(const QString& s) {
     m_boards.setActive(s == u"home");
     emit screenChanged();
 }
+void AppController::setSettingsPage(int page) {
+    if (page == m_settingsPage) return;
+    m_settingsPage = page;
+    emit settingsPageChanged();
+}
 void AppController::setLoading(bool l) {
     if (l == m_loading) return;
     m_loading = l;
@@ -120,9 +125,44 @@ void AppController::createBoard(int preset) {
 
 void AppController::openBoard(const QString& id) {
     if (m_loading || m_board.isOpen()) return;
+    m_pendingPreview.reset();
+    m_pendingPreviewMeta = {};
     m_pending = QUuid::fromString(id);
     setLoading(true);
     setScreen(QStringLiteral("board"));    // its canvas calls attachCanvas
+}
+
+void AppController::openLocalBoard(const QString& id) {
+    if (m_loading) return;
+    if (m_board.isOpen()) {
+        if (!m_board.isCloudPreview()) return;
+        m_board.end();
+        m_pendingPreview.reset();
+        m_pendingPreviewMeta = {};
+        m_pending = QUuid::fromString(id);
+        setLoading(true);
+        if (m_board.canvas()) openPending();
+        else setScreen(QStringLiteral("board"));
+        return;
+    }
+    openBoard(id);
+}
+
+void AppController::openPreviewSession(std::shared_ptr<IBoardSession> session, const SharedBoard& meta) {
+    if (!session || m_loading) return;
+    if (m_board.isOpen()) {
+        if (!m_board.isCloudPreview()) return;
+        m_board.end();
+    }
+    m_pending = {};
+    m_pendingPreview = std::move(session);
+    m_pendingPreviewMeta = meta;
+    setLoading(true);
+    if (m_screen == u"board" && m_board.canvas()) {
+        openPending();
+    } else {
+        setScreen(QStringLiteral("board"));
+    }
 }
 
 void AppController::openFile(const QString& path) {
@@ -148,7 +188,20 @@ void AppController::attachCanvas(QQuickItem* canvas) {
 
 void AppController::openPending() {
     if (!m_loading) return;
-    if (!m_board.canvas()) { setLoading(false); setScreen(QStringLiteral("home")); return; }
+    if (!m_board.canvas()) {
+        m_pendingPreview.reset();
+        m_pendingPreviewMeta = {};
+        setLoading(false);
+        setScreen(QStringLiteral("home"));
+        return;
+    }
+    if (m_pendingPreview) {
+        auto preview = std::move(m_pendingPreview);
+        const SharedBoard meta = std::exchange(m_pendingPreviewMeta, {});
+        m_board.beginPreview(std::move(preview), meta);
+        setLoading(false);
+        return;
+    }
     const QString id = m_pending.toString(QUuid::WithoutBraces);
     OpenResult r = m_services.library->open(m_pending);
     if (!r.session) {
@@ -178,12 +231,23 @@ void AppController::restoreBackup(const QString& id) {
 
 // ---- leaving
 
-void AppController::showSettings() { if (!m_board.isOpen() && !m_loading) setScreen(QStringLiteral("settings")); }
+void AppController::showSettings() { showSettingsPage(0); }
+
+void AppController::showSettingsPage(int page) {
+    if (m_board.isOpen() || m_loading) return;
+    setSettingsPage(page);
+    setScreen(QStringLiteral("settings"));
+}
 
 void AppController::showHome() {
     if (m_loading || m_leaving) return;
     if (!m_board.isOpen()) { setScreen(QStringLiteral("home")); return; }
     emit m_events.closePopups();
+    if (m_board.isCloudPreview()) {
+        m_board.end();
+        setScreen(QStringLiteral("home"));
+        return;
+    }
     if (!m_board.finishAndFlush()) {
         m_closingWindow = false;
         emit problem(QStringLiteral("notSaved"), m_board.saveError(), {}, {});
@@ -206,6 +270,10 @@ void AppController::leaveAnyway() {
 }
 bool AppController::mayClose() {
     if (m_force || !m_board.isOpen()) return true;
+    if (m_board.isCloudPreview()) {
+        m_board.end();
+        return true;
+    }
     m_closingWindow = true;
     if (!m_board.finishAndFlush()) {
         emit problem(QStringLiteral("notSaved"), m_board.saveError(), {}, {});

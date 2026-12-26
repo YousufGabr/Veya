@@ -68,8 +68,19 @@ $drop += @(Get-ChildItem "$app\plugins\sqldrivers" -ErrorAction SilentlyContinue
 $drop += @(Get-ChildItem "$app\plugins\platforms" | Where-Object Name -ne 'qwindows.dll' | ForEach-Object FullName)
 # Picture formats that the app does not offer. WebP comes from the same Qt package.
 $drop += @('qicns', 'qtga', 'qtiff', 'qwbmp' | ForEach-Object { "$app\plugins\imageformats\$_.dll" })
-$drop += "$app\plugins\tls", "$app\plugins\networkinformation"
+$drop += "$app\plugins\networkinformation"
 $drop | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force -Confirm:$false }
+
+# Keep only Windows native Schannel TLS backend for HTTPS (Clerk OAuth & cloud API).
+New-Item -ItemType Directory -Force -Path "$app\plugins\tls" | Out-Null
+$schannel = "$app\plugins\tls\qschannelbackend.dll"
+if (-not (Test-Path -LiteralPath $schannel)) {
+    $srcTls = "$qt\plugins\tls\qschannelbackend.dll"
+    if (-not (Test-Path -LiteralPath $srcTls)) { throw "TLS backend not found: $srcTls" }
+    Copy-Item -LiteralPath $srcTls -Destination $schannel
+}
+Get-ChildItem "$app\plugins\tls" -ErrorAction SilentlyContinue | Where-Object Name -ne 'qschannelbackend.dll' |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -Confirm:$false }
 
 Copy-Item 'third_party\pdfium\bin\pdfium.dll' $app
 Copy-Item 'LICENSE' "$app\LICENSE.txt"

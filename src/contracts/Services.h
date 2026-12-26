@@ -1,5 +1,6 @@
 // How modules find each other. Each module fills in its own part in its install function.
 #pragma once
+#include "Cloud.h"
 #include "Content.h"
 #include "Edit.h"
 #include "Export.h"
@@ -27,6 +28,7 @@ struct Services {
     IEditActions* edit = nullptr;
     IExporter* exporter = nullptr;
     IPointerRouter* router = nullptr;
+    ICloudService* cloud = nullptr;
     std::function<void(const QString& path)> openFile;   // by ui: opens a board file given on the command line
     std::function<std::unique_ptr<IStrokeBuilder>()> newStroke;
     std::function<std::unique_ptr<IHoldDetector>()> newHold;
@@ -61,6 +63,7 @@ void installRender(Services&);
 void installEdit(Services&);
 void installExport(Services&);
 void installInput(Services&);
+void installCloud(Services&);
 void installUi(Services&);     // registers what qrc:/wb/ui/Main.qml needs
 void installAll(Services&);
 

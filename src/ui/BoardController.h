@@ -11,7 +11,12 @@ namespace wb {
 class BoardController final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool isOpen READ isOpen NOTIFY openChanged)
+    Q_PROPERTY(QString boardId READ boardId NOTIFY openChanged)
     Q_PROPERTY(bool readOnly READ readOnly NOTIFY openChanged)
+    Q_PROPERTY(bool isCloudPreview READ isCloudPreview NOTIFY openChanged)
+    Q_PROPERTY(QVariantMap previewBoard READ previewBoard NOTIFY previewBoardChanged)
+    Q_PROPERTY(QVariantList shareLinks READ shareLinks NOTIFY shareLinksChanged)
+    Q_PROPERTY(bool hasUnpushedChanges READ hasUnpushedChanges NOTIFY shareLinksChanged)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
@@ -40,13 +45,21 @@ public:
     void setCanvas(QQuickItem*);
     ICanvas* canvas() const { return m_canvas; }
     void begin(std::shared_ptr<IBoardSession>);
+    void beginPreview(std::shared_ptr<IBoardSession>, const SharedBoard&);
+    void updatePreviewLike(const QString& gid, const QString& bid, bool liked, int likeCount);
+    void refreshShareLinks();
     bool finishAndFlush();                 // ends text and gestures, then writes everything
     void takeThumbnail(std::function<void()> done);  // only if the board changed
     void end();
     IBoardSession* session() const { return m_session.get(); }
 
     bool isOpen() const { return bool(m_session); }
+    QString boardId() const { return m_session ? m_session->boardId().toString(QUuid::WithoutBraces) : QString(); }
     bool readOnly() const { return m_session && m_session->readOnly(); }
+    bool isCloudPreview() const { return m_session && m_isCloudPreview; }
+    QVariantMap previewBoard() const;
+    QVariantList shareLinks() const { return m_shareLinks; }
+    bool hasUnpushedChanges() const { return m_hasUnpushedChanges; }
     QString title() const { return m_session ? m_session->title() : QString(); }
     bool canUndo() const { return m_session && !readOnly() && m_session->document().canUndo(); }
     bool canRedo() const { return m_session && !readOnly() && m_session->document().canRedo(); }
@@ -90,6 +103,8 @@ public:
     bool key(QKeyEvent&);                  // from WindowEvents
 signals:
     void openChanged();
+    void previewBoardChanged();
+    void shareLinksChanged();
     void titleChanged();
     void historyChanged();
     void saveStateChanged();
@@ -104,6 +119,7 @@ signals:
 private slots:
     void onView();
 private:
+    void beginSession(std::shared_ptr<IBoardSession>, bool isPreview, const SharedBoard& previewMeta);
     void setTool(Device, ToolId, const QVariantMap&);
     std::pair<ToolId, QVariantMap> shapeTool() const;  // for the shape and line style chosen last
     void run(const QByteArray& id, Device, std::optional<QPointF> pointer = {});  // pointer: on the board, for pasting
@@ -129,6 +145,11 @@ private:
     QVariantMap m_selectionInfo;
     QRectF m_selectionBounds;                          // board
     bool m_thumbnailOld = false;
+    bool m_isCloudPreview = false;
+    SharedBoard m_previewBoard;
+    QVariantList m_shareLinks;
+    bool m_hasUnpushedChanges = false;
+    bool m_dirtySinceLink = false;
     QTimer m_savingDelay;
     QElapsedTimer m_penChord;                          // running after Alt+W, waiting for a digit
 };

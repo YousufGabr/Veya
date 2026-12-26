@@ -4,6 +4,7 @@ import Whiteboard.Canvas
 import Whiteboard.Ui
 import ".."
 import "../components"
+import "../groups"
 
 FocusScope {
     id: screen
@@ -44,7 +45,15 @@ FocusScope {
         id: title
         objectName: "titleBar"
         anchors { left: parent.left; top: parent.top; margins: Theme.margin }
-        available: Math.min(520, parent.width - actions.width - 3 * Theme.margin)
+        available: Math.min(Board.isCloudPreview ? 780 : 640, parent.width - actions.width - 3 * Theme.margin)
+        onShareRequested: shareDialog.openForBoard(Board.boardId, Board.title)
+        onUpdateSharedRequested: {
+            if (Board.shareLinks.length === 1) {
+                Cloud.updateSharedBoards(Board.boardId, [Board.shareLinks[0].groupId])
+            } else if (Board.shareLinks.length > 1) {
+                updateSharedDialog.openForBoard(Board.boardId, Board.shareLinks)
+            }
+        }
     }
     ActionBar {
         id: actions
@@ -81,6 +90,8 @@ FocusScope {
         OpacityAnimator { target: loading; running: App.loading; from: 0; to: 1; duration: 300; easing.type: Easing.InExpo }
     }
     ExportDialog { id: exportDialog; files: files }
+    ShareBoardDialog { id: shareDialog }
+    UpdateSharedDialog { id: updateSharedDialog }
     OptionalPart {
         id: pdf
         objectName: "pdfDialog"

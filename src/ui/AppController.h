@@ -14,6 +14,7 @@ class AppController final : public QObject {
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString extension READ extension CONSTANT)
     Q_PROPERTY(QString screen READ screen NOTIFY screenChanged)        // "home", "board", "settings"
+    Q_PROPERTY(int settingsPage READ settingsPage WRITE setSettingsPage NOTIFY settingsPageChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY reducedMotionChanged)
     Q_PROPERTY(bool dark READ dark NOTIFY darkChanged)                 // colors of the interface
@@ -28,6 +29,8 @@ public:
     QString version() const;
     QString extension() const;
     QString screen() const { return m_screen; }
+    int settingsPage() const { return m_settingsPage; }
+    void setSettingsPage(int page);
     bool loading() const { return m_loading; }
     bool reducedMotion() const { return m_reducedMotion; }
     static bool dark();
@@ -39,12 +42,15 @@ public:
     Q_INVOKABLE void attachWindow(QQuickWindow*);   // also shows a message that came before the window
     Q_INVOKABLE void attachCanvas(QQuickItem*);     // by the board screen; opens the waiting board. Null: it goes away
     Q_INVOKABLE void showSettings();
+    Q_INVOKABLE void showSettingsPage(int page);
     Q_INVOKABLE void showHome();                    // from a board: saves and closes it first
     Q_INVOKABLE void leaveAnyway();                 // after problem "notSaved"
     Q_INVOKABLE bool mayClose();                    // for the window; false: a question is shown
 
     Q_INVOKABLE void createBoard(int preset = -1);  // -1 = default preset. Opens it
     Q_INVOKABLE void openBoard(const QString& id);
+    Q_INVOKABLE void openLocalBoard(const QString& id);  // also works when closing a cloud preview
+    void openPreviewSession(std::shared_ptr<IBoardSession> session, const SharedBoard& meta);
     void openFile(const QString& path);
     Q_INVOKABLE void renameBoard(const QString& id, const QString& title);
     Q_INVOKABLE void removeBoard(const QString& id);   // at once; the home screen asks first
@@ -63,6 +69,7 @@ public:
     Q_INVOKABLE static QString shortcut(const QString& id);
 signals:
     void screenChanged();
+    void settingsPageChanged();
     void loadingChanged();
     void reducedMotionChanged();
     void darkChanged();
@@ -85,7 +92,10 @@ private:
     BoardController& m_board;
     BoardsModel m_boards;
     QString m_screen = QStringLiteral("home");
+    int m_settingsPage = 0;
     QUuid m_pending;
+    std::shared_ptr<IBoardSession> m_pendingPreview;
+    SharedBoard m_pendingPreviewMeta;
     QPointer<QQuickWindow> m_window;
     QTimer m_windowTimer;
     QRect m_place;                          // of the window when it is not maximized
