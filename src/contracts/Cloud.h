@@ -103,9 +103,13 @@ struct BoardShareLink {
     int version = 1;
     qint64 uploadedModified = 0;  // compared against local BoardInfo::modified
     QString uploadedTitle;        // renaming does not count as modified; empty in links from older versions
+    QByteArray uploadedHash;      // 32-byte SHA-256 content hash; empty in links from older versions
     bool operator==(const BoardShareLink&) const = default;
     // Whether the local board is no longer the uploaded one. A restored backup is older, but differs as well.
-    bool isOutdated(qint64 modified, const QString& title) const {
+    bool isOutdated(qint64 modified, const QString& title, const QByteArray& contentHash = {}) const {
+        if (!uploadedHash.isEmpty() && !contentHash.isEmpty()) {
+            return contentHash != uploadedHash;
+        }
         return modified != uploadedModified || (!uploadedTitle.isEmpty() && title != uploadedTitle);
     }
 };

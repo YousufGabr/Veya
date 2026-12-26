@@ -58,7 +58,7 @@ public:
         return v;
     }
     Result<QUuid> create(const QString& t, const BoardStyle& s, const QVector<PenProfile>& p) override { return real.create(t, s, p); }
-    Result<QUuid> add(const BoardSnapshot& s, const AssetMap& a) override { return real.add(s, a); }
+    Result<QUuid> add(const BoardSnapshot& s, const AssetMap& a, const QByteArray& thumb = {}) override { return real.add(s, a, thumb); }
     OpenResult open(QUuid id) override {
         if (openDelayMs) QThread::msleep(ulong(openDelayMs));
         if (problem != OpenProblem::None) return {nullptr, problem, problemText};

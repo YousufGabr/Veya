@@ -635,7 +635,7 @@ void FakeCloudService::shareBoard(const QString& gid, const BoardSnapshot& snap,
     recalcUserStorage(m_currentUserId);
 
     if (!snap.boardId.isNull()) {
-        upsertLink(BoardShareLink{snap.boardId, gid, g->info.name, bid, 1, snap.modified, snap.title});
+        upsertLink(BoardShareLink{snap.boardId, gid, g->info.name, bid, 1, snap.modified, snap.title, shareContentHash(snap)});
     }
     if (progress) progress(1.0);
     if (cb) cb(buildBoardView(m_boards.value(bid), m_currentUserId), {});
@@ -684,7 +684,7 @@ void FakeCloudService::updateSharedBoard(const BoardShareLink& link, const Board
     const QUuid localId = link.localBoardId.isNull() ? snap.boardId : link.localBoardId;
     if (!localId.isNull()) {
         upsertLink(BoardShareLink{localId, link.groupId, g->info.name, link.sharedBoardId,
-                                  bIt->meta.version, snap.modified, snap.title});
+                                  bIt->meta.version, snap.modified, snap.title, shareContentHash(snap)});
     }
     if (progress) progress(1.0);
     if (cb) cb(buildBoardView(*bIt, m_currentUserId), {});
@@ -748,7 +748,7 @@ void FakeCloudService::copyToLocal(const QString& gid, const QString& bid, IBoar
     snap.boardId = newId();
     snap.pens.clear();                                           // the library then takes the default pens of this user
     snap.created = snap.modified = nextTimestamp();
-    const auto added = library.add(snap, decoded.value->second);
+    const auto added = library.add(snap, decoded.value->second, bIt->thumbnailPng);
     if (!added) {
         if (cb) cb({}, makeErr(CloudErrorCode::ServerError, added.error));
         return;

@@ -269,7 +269,7 @@ Result<QUuid> Library::create(const QString& title, const BoardStyle& style, con
     return add(s, {});
 }
 
-Result<QUuid> Library::add(const BoardSnapshot& in, const AssetMap& assets) {
+Result<QUuid> Library::add(const BoardSnapshot& in, const AssetMap& assets, const QByteArray& thumbnail) {
     ensureScanned();
     for (auto it = assets.cbegin(); it != assets.cend(); ++it)
         if (QCryptographicHash::hash(it->first, QCryptographicHash::Sha256) != it.key()) return {{}, tr("The content of the board is damaged.")};
@@ -283,10 +283,14 @@ Result<QUuid> Library::add(const BoardSnapshot& in, const AssetMap& assets) {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (s.created <= 0) s.created = now;
     s.modified = now;                                            // newest first: a new board is found at the top
+    QByteArray safeThumb;
+    if (!thumbnail.isEmpty()) {
+        if (const QImage img = QImage::fromData(thumbnail); !img.isNull()) safeThumb = encodeThumbnail(img);
+    }
     QString error;
     if (!makeFolder(error)) return {{}, error};
     const QString path = unusedPath(folder(), fileNameFor(s.title, folder()));
-    error = writeBoardFile(path, s, [&](const AssetHash& h) { const auto a = assets.value(h); return std::pair(a.first, a.second); }, {}, false);
+    error = writeBoardFile(path, s, [&](const AssetHash& h) { const auto a = assets.value(h); return std::pair(a.first, a.second); }, safeThumb, false);
     if (!error.isEmpty()) return {{}, tr("The board could not be saved. %1").arg(error)};
     refresh(s.boardId, path);
     emit changed();

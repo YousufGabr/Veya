@@ -852,6 +852,7 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
         QUuid localBoardId;
         qint64 uploadedModified = 0;
         QString uploadedTitle;
+        QByteArray uploadedHash;
         QString sourceBoardId;
         QString title;
         QByteArray bundleBytes;
@@ -861,12 +862,14 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
         std::function<void(double)> progress;
         std::function<void(SharedBoard, CloudError)> cb;
     };
+    const QByteArray uploadedHash = shareContentHash(snap);
     auto ctx = std::make_shared<UploadCtx>(UploadCtx{
         gid,
         groupNameHint,
         localBoardId,
         snap.modified,
         snap.title,
+        uploadedHash,
         sourceBoardId,
         trimmedTitle,
         std::move(bundleBytes),
@@ -988,6 +991,7 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
                                     board.version,
                                     ctx->uploadedModified,
                                     ctx->uploadedTitle,
+                                    ctx->uploadedHash,
                                 });
                                 emit linksChanged(ctx->localBoardId);
                             }
@@ -1091,6 +1095,10 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
 
             const SharedBoard board = parseSharedBoard(resp.value(QLatin1String("board")).toObject());
             const QUrl manifestUrl(resp.value(QLatin1String("manifestUrl")).toString());
+            QUrl thumbUrl(resp.value(QLatin1String("thumbnailUrl")).toString());
+            if (!thumbUrl.isValid()) {
+                thumbUrl = board.thumbnailUrl;
+            }
             if (board.id.isEmpty() || !manifestUrl.isValid()) {
                 if (cb) cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Malformed download metadata.")});
                 return;
@@ -1116,15 +1124,16 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
                 });
             }
 
+            QPointer<CloudService> self(this);
             m_transfers->downloadBoard(
                 board.id,
                 board.version,
                 manifestUrl,
                 std::move(specs),
                 [progress](double p) {
-                    if (progress) progress(0.05 + 0.95 * qBound(0.0, p, 1.0));
+                    if (progress) progress(0.05 + 0.90 * qBound(0.0, p, 1.0));
                 },
-                [libPtr, cb = std::move(cb)](BoardSnapshot snap, AssetMap verifiedAssets, CloudError dlErr) {
+                [self, libPtr, thumbUrl, progress, cb = std::move(cb)](BoardSnapshot snap, AssetMap verifiedAssets, CloudError dlErr) mutable {
                     if (dlErr) {
                         if (cb) cb({}, dlErr);
                         return;
@@ -1139,12 +1148,51 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
                     const qint64 now = QDateTime::currentMSecsSinceEpoch();
                     snap.created = now;
                     snap.modified = now;
-                    const auto added = libPtr->add(snap, verifiedAssets);
-                    if (!added) {
-                        if (cb) cb({}, {CloudErrorCode::ServerError, added.error});
+
+                    auto finishAdd = [libPtr, snap = std::move(snap), verifiedAssets = std::move(verifiedAssets), progress, cb](const QByteArray& thumbBytes) mutable {
+                        if (!libPtr) {
+                            if (cb) cb({}, {CloudErrorCode::Cancelled, QStringLiteral("Board library is no longer available.")});
+                            return;
+                        }
+                        const auto added = libPtr->add(snap, verifiedAssets, thumbBytes);
+                        if (!added) {
+                            if (cb) cb({}, {CloudErrorCode::ServerError, added.error});
+                            return;
+                        }
+                        if (progress) progress(1.0);
+                        if (cb) cb(*added.value, {});
+                    };
+
+                    if (!self || !thumbUrl.isValid()) {
+                        finishAdd({});
                         return;
                     }
-                    if (cb) cb(*added.value, {});
+
+                    QNetworkRequest req(thumbUrl);
+                    req.setTransferTimeout(15'000);
+                    QNetworkReply* reply = self->m_nam->get(req);
+                    self->m_transferApiReplies.append(reply);
+                    QObject::connect(reply, &QNetworkReply::finished, self,
+                                     [self, reply, finishAdd = std::move(finishAdd), cb]() mutable {
+                                         if (self) {
+                                             self->m_transferApiReplies.removeAll(reply);
+                                         }
+                                         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                                         const QNetworkReply::NetworkError netErr = reply->error();
+                                         const QByteArray raw = reply->read(5 * 1024 * 1024 + 1);
+                                         reply->deleteLater();
+                                         if (netErr == QNetworkReply::OperationCanceledError) {
+                                             if (cb) cb({}, {CloudErrorCode::Cancelled, QStringLiteral("Transfer cancelled.")});
+                                             return;
+                                         }
+                                         if (netErr == QNetworkReply::NoError && status >= 200 && status < 300
+                                             && raw.size() <= 5 * 1024 * 1024
+                                             && !QImage::fromData(raw, "PNG").isNull()) {
+                                             finishAdd(raw);
+                                         } else {
+                                             finishAdd({});
+                                         }
+                                     });
                 });
         },
         true);

@@ -1326,7 +1326,13 @@ private slots:
         QCOMPARE(updated.title, QStringLiteral("Architecture Review v2"));
         QCOMPARE(svc.linksForBoard(snap.boardId).first().version, 2);
         QCOMPARE(svc.linksForBoard(snap.boardId).first().uploadedModified, 2500);
-        QCOMPARE(LinkStore(tmp.filePath(QStringLiteral("cloud-links.json"))).linksForBoard(snap.boardId).first().uploadedTitle, snap.title);
+        const QByteArray expectedHash = shareContentHash(snap);
+        const BoardShareLink reloadedLink = LinkStore(tmp.filePath(QStringLiteral("cloud-links.json"))).linksForBoard(snap.boardId).first();
+        QCOMPARE(reloadedLink.uploadedTitle, snap.title);
+        QCOMPARE(reloadedLink.uploadedHash, expectedHash);
+        QCOMPARE(expectedHash.size(), 32);
+        QVERIFY(!reloadedLink.isOutdated(999999, QStringLiteral("Different"), expectedHash));
+        QVERIFY(reloadedLink.isOutdated(2500, snap.title, QByteArray(32, '\x01')));
         QVERIFY(!svc.linksForBoard(snap.boardId).first().isOutdated(2500, snap.title));
         QVERIFY(svc.linksForBoard(snap.boardId).first().isOutdated(2501, snap.title));
         QVERIFY(svc.linksForBoard(snap.boardId).first().isOutdated(2500, QStringLiteral("Another")));
@@ -1386,6 +1392,17 @@ private slots:
         QCOMPARE(opened.session->document().count(), snap.objects.size());
         QCOMPARE(opened.session->document().style(), snap.style);        // of the original
         QCOMPARE(opened.session->pens(), mine);                          // of this user
+
+        // Verify copyToLocal persisted the shared board's PNG thumbnail in IBoardLibrary
+        const QVector<BoardInfo> localBoards = m.services.library->boards();
+        const auto foundInfo = std::find_if(localBoards.begin(), localBoards.end(),
+                                            [&](const BoardInfo& bi) { return bi.id == copiedId; });
+        QVERIFY(foundInfo != localBoards.end());
+        QVERIFY(!foundInfo->thumbnail.isEmpty());
+        const QImage copiedThumb = QImage::fromData(foundInfo->thumbnail, "PNG");
+        QVERIFY(!copiedThumb.isNull());
+        QCOMPARE(copiedThumb.size(), QSize(32, 24));
+        QCOMPARE(copiedThumb.pixelColor(10, 10), QColor(Qt::blue));
 
         // 7. Somebody else deletes the copy in Group 1: its link goes with the next full list, not with a search.
         const auto list = [&](const QString& gid, const QString& search) {

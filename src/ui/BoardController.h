@@ -130,6 +130,7 @@ private:
     void run(const QByteArray& id, Device, std::optional<QPointF> pointer = {});  // pointer: on the board, for pasting
     bool plainKey(const QKeyEvent&);
     void applyPen();
+    void recomputeContentHash();
     void updateSelection();
     void updateSave();
     void updatePens();
@@ -154,7 +155,9 @@ private:
     SharedBoard m_previewBoard;
     QVariantList m_shareLinks;
     bool m_hasUnpushedChanges = false;
-    bool m_dirtySinceLink = false;
+    QByteArray m_objectsXor;
+    QByteArray m_contentHash;
+    QByteArray m_cleanHash;
     QTimer m_savingDelay;
     QElapsedTimer m_penChord;                          // running after Alt+W, waiting for a digit
 };

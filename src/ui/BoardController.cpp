@@ -1,11 +1,20 @@
 #include "BoardController.h"
 #include "KeyMap.h"
 #include "SettingsController.h"
+#include "ShareCodec.h"
 #include <QUrl>
 #include <algorithm>
 #include <numeric>
 
 namespace wb {
+namespace {
+void xorHash(QByteArray& acc, const QByteArray& h) {
+    if (acc.size() != 32 || h.size() != 32) return;
+    for (qsizetype i = 0; i < 32; ++i) {
+        acc[i] = char(acc[i] ^ h[i]);
+    }
+}
+}  // namespace
 BoardController::BoardController(Services& s, WindowEvents& e) : m_services(s), m_events(e) {
     m_savingDelay.setSingleShot(true);
     m_savingDelay.setInterval(600);        // saving usually takes a moment only; a flickering text would disturb
@@ -22,7 +31,7 @@ BoardController::BoardController(Services& s, WindowEvents& e) : m_services(s), 
         connect(s.cloud, &ICloudService::authChanged, this, &BoardController::refreshShareLinks);
         connect(s.cloud, &ICloudService::linksChanged, this, [this](QUuid id) {
             if (m_session && !m_isCloudPreview && m_session->boardId() == id) {
-                m_dirtySinceLink = false;
+                m_cleanHash = m_contentHash;
                 refreshShareLinks();
             }
         });
@@ -55,8 +64,26 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
     m_session = std::move(s);
     m_isCloudPreview = isPreview;
     m_previewBoard = isPreview ? previewMeta : SharedBoard{};
-    m_dirtySinceLink = false;
+    m_objectsXor.fill('\0', 32);
+    m_contentHash.clear();
+    m_cleanHash.clear();
     Document& doc = m_session->document();
+    if (!m_isCloudPreview) {
+        for (const auto& obj : doc.inOrder()) {
+            if (obj) xorHash(m_objectsXor, objectContentHash(*obj));
+        }
+        recomputeContentHash();
+        if (m_services.cloud && m_services.cloud->signedIn()) {
+            const auto links = m_services.cloud->linksForBoard(m_session->boardId());
+            if (!links.isEmpty()) {
+                const qint64 modified = m_session->snapshot().modified;
+                const bool anyOutdated = std::any_of(links.begin(), links.end(), [&](const BoardShareLink& l) {
+                    return l.isOutdated(modified, m_session->title());
+                });
+                if (!anyOutdated) m_cleanHash = m_contentHash;
+            }
+        }
+    }
     m_pens.load(m_session->pens());
     m_context.reset(new ToolContext{*m_session, *m_canvas, m_selection, *m_services.settings, m_services, m_session->pens().value(0), {}});
     m_penId = m_penOfBoard.value(m_session->boardId());
@@ -66,7 +93,11 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
     connect(&doc, &Document::changed, this, [this](const Command& c) {
         m_thumbnailOld = true;
         if (!m_isCloudPreview) {
-            m_dirtySinceLink = true;
+            for (const Change& ch : c.changes) {
+                if (ch.before) xorHash(m_objectsXor, objectContentHash(*ch.before));
+                if (ch.after) xorHash(m_objectsXor, objectContentHash(*ch.after));
+            }
+            recomputeContentHash();
             refreshShareLinks();
         }
         if (c.style) emit styleChanged();
@@ -74,7 +105,7 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
     });
     connect(m_session.get(), &IBoardSession::titleChanged, this, [this] {
         if (!m_isCloudPreview) {
-            m_dirtySinceLink = true;
+            recomputeContentHash();
             refreshShareLinks();
         }
         emit titleChanged();
@@ -123,6 +154,14 @@ void BoardController::updatePreviewLike(const QString& gid, const QString& bid, 
     emit previewBoardChanged();
 }
 
+void BoardController::recomputeContentHash() {
+    if (!m_session || m_isCloudPreview) {
+        m_contentHash.clear();
+        return;
+    }
+    m_contentHash = boardContentHash(m_session->title(), m_session->document().style(), m_objectsXor);
+}
+
 void BoardController::refreshShareLinks() {
     QVariantList links;
     bool unpushed = false;
@@ -130,7 +169,9 @@ void BoardController::refreshShareLinks() {
         const QUuid bid = m_session->boardId();
         const qint64 modified = m_session->snapshot().modified;
         for (const BoardShareLink& l : m_services.cloud->linksForBoard(bid)) {
-            const bool dirty = l.isOutdated(modified, m_session->title()) || m_dirtySinceLink;
+            const bool dirty = !l.uploadedHash.isEmpty()
+                ? l.isOutdated(modified, m_session->title(), m_contentHash)
+                : (!m_cleanHash.isEmpty() ? (m_contentHash != m_cleanHash) : l.isOutdated(modified, m_session->title()));
             unpushed |= dirty;
             links.append(QVariantMap{
                 {QStringLiteral("groupId"), l.groupId},
@@ -207,7 +248,9 @@ void BoardController::end() {
     m_previewBoard = {};
     m_shareLinks.clear();
     m_hasUnpushedChanges = false;
-    m_dirtySinceLink = false;
+    m_objectsXor.clear();
+    m_contentHash.clear();
+    m_cleanHash.clear();
     m_savingDelay.stop();
     m_saveText = QStringLiteral("saved");
     m_penChord.invalidate();
