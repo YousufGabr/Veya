@@ -101,7 +101,6 @@ public:
     Q_INVOKABLE void createInvite(const QString& gid, int expiresHours, int maxUses);
     Q_INVOKABLE void revokeInvite(const QString& gid, const QString& code);
     Q_INVOKABLE void joinByInvite(const QString& code);
-    Q_INVOKABLE void handleDeepLink(const QString& url);
 
     // Shared boards & likes actions
     Q_INVOKABLE void refreshGroupBoards();
@@ -139,7 +138,7 @@ signals:
     void linksChanged();
     void groupCreated(QString groupId);
     void groupJoined(QString groupId);
-    void inviteCreated(QString code, QString joinUrl);
+    void inviteCreated(QString code);
     void shareFinished(bool ok);
     void boardCopied(QString localBoardId);
     void accountDeleted();
