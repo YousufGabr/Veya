@@ -112,6 +112,11 @@ private:
                          std::function<void(double)> progress,
                          std::function<void(SharedBoard, CloudError)> cb);
 
+    QString profileCachePath() const;
+    void loadCachedProfile();
+    void saveCachedProfile() const;
+    void clearCachedProfile() const;
+
     static CloudError mapApiError(QNetworkReply* reply, int httpStatus, const QByteArray& body);
     static QString encodeSegment(const QString& raw);
     static QString cleanInviteCode(const QString& raw);

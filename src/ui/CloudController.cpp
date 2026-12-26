@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QLocale>
 #include <QPointer>
+#include <QTimer>
 #include <algorithm>
 
 namespace wb {
@@ -49,6 +50,18 @@ CloudController::CloudController(Services& services, AppController& app, BoardCo
             ++m_linksRevision;
             emit linksChanged();
         });
+        if (signedIn()) {
+            // Silently hydrate profile in the background (no toast on offline startup).
+            QPointer<CloudController> self(this);
+            QTimer::singleShot(0, this, [self]() {
+                if (!self || !self->m_cloud || !self->signedIn()) return;
+                self->m_cloud->refreshProfile([self](CloudError err) {
+                    if (!self || err) return;
+                    self->syncUser();
+                    emit self->authChanged();
+                });
+            });
+        }
     }
 }
 

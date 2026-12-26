@@ -5,9 +5,13 @@
 #include "ShareCodec.h"
 #include <QBuffer>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkRequest>
+#include <QSaveFile>
 #include <algorithm>
 
 namespace wb {
@@ -169,9 +173,13 @@ CloudService::CloudService(CloudConfig config, QObject* parent)
     , m_links(std::make_unique<LinkStore>(m_config.linkStorePath))
     , m_transfers(std::make_unique<TransferManager>(m_nam, m_config.cacheDir, m_config.cacheLimitBytes, this)) {
     // Zero network calls on construction/startup.
+    if (m_auth->hasSession()) {
+        loadCachedProfile();
+    }
     connect(m_auth.get(), &ClerkAuth::authStateChanged, this, [this]() {
         if (!m_auth->hasSession()) {
             m_currentUser.reset();
+            clearCachedProfile();
         }
         emit authChanged();
     });
@@ -220,7 +228,53 @@ void CloudService::cancelSignIn() {
 
 void CloudService::signOut() {
     m_currentUser.reset();
+    clearCachedProfile();
     m_auth->signOut();
+}
+
+QString CloudService::profileCachePath() const {
+    return QFileInfo(m_links->filePath()).dir().filePath(QStringLiteral("cloud-profile.json"));
+}
+
+void CloudService::loadCachedProfile() {
+    QFile file(profileCachePath());
+    if (!file.exists() || !file.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject()) return;
+    CloudUser u = parseUser(doc.object());
+    if (!u.id.isEmpty() || !u.displayName.isEmpty()) {
+        m_currentUser = std::move(u);
+    }
+}
+
+void CloudService::saveCachedProfile() const {
+    if (!m_currentUser.has_value()) return;
+    const QString path = profileCachePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QJsonObject obj;
+    obj.insert(QLatin1String("id"), m_currentUser->id);
+    obj.insert(QLatin1String("displayName"), m_currentUser->displayName);
+    obj.insert(QLatin1String("email"), m_currentUser->email);
+    obj.insert(QLatin1String("avatarUrl"), m_currentUser->avatarUrl.toString());
+    obj.insert(QLatin1String("storageUsedBytes"), m_currentUser->storageUsedBytes);
+    obj.insert(QLatin1String("storageLimitBytes"), m_currentUser->storageLimitBytes);
+    obj.insert(QLatin1String("maxBoardBytes"), m_currentUser->maxBoardBytes);
+
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly)) return;
+    const QByteArray json = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    if (out.write(json) != json.size()) {
+        out.cancelWriting();
+        return;
+    }
+    out.commit();
+}
+
+void CloudService::clearCachedProfile() const {
+    const QString path = profileCachePath();
+    if (QFile::exists(path)) {
+        QFile::remove(path);
+    }
 }
 
 QString CloudService::encodeSegment(const QString& raw) {
@@ -409,6 +463,7 @@ void CloudService::refreshProfile(std::function<void(CloudError)> cb) {
                         return;
                     }
                     m_currentUser = parseUser(userObj);
+                    saveCachedProfile();
                     emit authChanged();
                     if (cb) cb({});
                 });
@@ -431,6 +486,7 @@ void CloudService::updateDisplayName(const QString& name, std::function<void(Clo
                     const QJsonObject userObj = obj.value(QLatin1String("user")).toObject();
                     if (!userObj.isEmpty()) {
                         m_currentUser = parseUser(userObj);
+                        saveCachedProfile();
                         emit authChanged();
                     }
                     if (cb) cb({});
@@ -445,6 +501,7 @@ void CloudService::deleteAccount(std::function<void(CloudError)> cb) {
                         return;
                     }
                     m_currentUser.reset();
+                    clearCachedProfile();
                     m_groupNames.clear();
                     m_transfers->cancelAll();
                     m_transfers->clearCache();

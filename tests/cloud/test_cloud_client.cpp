@@ -1092,6 +1092,28 @@ private slots:
         QVERIFY(svc.currentUser().has_value());
         QCOMPARE(svc.currentUser()->displayName, QStringLiteral("Alice"));
         QCOMPARE(svc.credentialStore()->readToken(), std::optional<QString>(srv.validRefreshToken));
+
+        // 4. Restarting with a stored session immediately restores cached profile with zero network requests
+        const int requestsBeforeRestart = srv.totalRequests;
+        CloudConfig restartCfg = makeTestConfig(srv, tmp);
+        restartCfg.portableOverride = false;
+        restartCfg.credentialTarget = QStringLiteral("Whiteboard_Test_ProfileCache_") +
+                                      QUuid::createUuid().toString(QUuid::Id128);
+        {
+            CredentialStore seedStore(restartCfg.credentialTarget, false);
+            QVERIFY(seedStore.writeToken(srv.validRefreshToken));
+            CloudService restarted(restartCfg);
+            QVERIFY(restarted.signedIn());
+            QVERIFY(restarted.currentUser().has_value());
+            QCOMPARE(restarted.currentUser()->displayName, QStringLiteral("Alice"));
+            QCOMPARE(srv.totalRequests, requestsBeforeRestart);
+
+            restarted.signOut();
+            QVERIFY(!restarted.signedIn());
+            QVERIFY(!restarted.currentUser().has_value());
+            QVERIFY(!QFile::exists(QFileInfo(restarted.linkStore()->filePath()).dir().filePath(QStringLiteral("cloud-profile.json"))));
+            QVERIFY(!seedStore.readToken().has_value());
+        }
     }
 
     void singleFlight401RefreshRetry() {
