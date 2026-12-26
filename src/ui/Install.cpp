@@ -1,4 +1,5 @@
 #include "AppController.h"
+#include "CloudController.h"
 #include "ExportController.h"
 #include "Images.h"
 #include "SettingsController.h"
@@ -7,7 +8,10 @@
 namespace wb {
 namespace {
 struct Ui {
-    explicit Ui(Services& s) : board(s, events), exports(s, board), settings(*s.settings), app(s, events, board) { current = this; }
+    explicit Ui(Services& s)
+        : board(s, events), exports(s, board), settings(*s.settings), app(s, events, board), cloud(s, app, board) {
+        current = this;
+    }
     ~Ui() { if (current == this) current = nullptr; }
     static inline Ui* current = nullptr;
     WindowEvents events;
@@ -15,6 +19,7 @@ struct Ui {
     ExportController exports;
     SettingsController settings;
     AppController app;
+    CloudController cloud;
 };
 template <auto Member> QObject* single(QQmlEngine* e, QJSEngine*) {
     if (!Ui::current) return nullptr;
@@ -36,9 +41,12 @@ void installUi(Services& s) {
         qmlRegisterSingletonType<ExportController>(uri, 1, 0, "Exports", single<&Ui::exports>);
         qmlRegisterSingletonType<SettingsController>(uri, 1, 0, "Prefs", single<&Ui::settings>);
         qmlRegisterSingletonType<AppController>(uri, 1, 0, "App", single<&Ui::app>);
+        qmlRegisterSingletonType<CloudController>(uri, 1, 0, "Cloud", single<&Ui::cloud>);
         qmlRegisterType<PenPreview>(uri, 1, 0, "PenPreview");
         qmlRegisterAnonymousType<PenList>(uri, 1);
         qmlRegisterAnonymousType<BoardsModel>(uri, 1);
+        qmlRegisterAnonymousType<GroupsModel>(uri, 1);
+        qmlRegisterAnonymousType<SharedBoardsModel>(uri, 1);
         return true;
     }();
     Q_UNUSED(once)
