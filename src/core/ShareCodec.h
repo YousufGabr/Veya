@@ -19,4 +19,9 @@ bool verifyAssetBytes(const QByteArray& data, const AssetHash& expectedHash, con
 Result<QByteArray> encodeShareBundle(const BoardSnapshot& snapshot, const AssetMap& assets);
 Result<ShareBundle> decodeShareBundle(const QByteArray& bytes);
 
+// Canonical content hashes ignoring timestamps and revision counters so undo/redo cancels out cleanly.
+QByteArray objectContentHash(const Object& o);
+QByteArray boardContentHash(const QString& title, const BoardStyle& style, const QByteArray& objectsXor);
+QByteArray shareContentHash(const BoardSnapshot& snap);
+
 }  // namespace wb

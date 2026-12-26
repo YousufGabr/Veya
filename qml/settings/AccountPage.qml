@@ -64,9 +64,17 @@ Column {
                 width: 44; height: 44; radius: 22
                 color: Theme.accentSoft
                 anchors.verticalCenter: parent.verticalCenter
+                Icon {
+                    anchors.centerIn: parent
+                    visible: !(Cloud.user.displayName || "").length
+                    name: "user"
+                    size: 22
+                    color: Theme.accent
+                }
                 Text {
                     anchors.centerIn: parent
-                    text: Cloud.initials(Cloud.user.displayName || "?")
+                    visible: (Cloud.user.displayName || "").length > 0
+                    text: Cloud.initials(Cloud.user.displayName || "")
                     color: Theme.accent
                     font { pixelSize: 16; weight: Font.DemiBold }
                     textFormat: Text.PlainText

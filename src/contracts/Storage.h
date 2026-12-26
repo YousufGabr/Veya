@@ -66,7 +66,7 @@ public:
     virtual QVector<BoardInfo> boards() const = 0;     // newest first
     virtual Result<QUuid> create(const QString& title, const BoardStyle&, const QVector<PenProfile>& pens) = 0;
     // Keeps the board id if it is set and unused, otherwise makes a new one. No pens: those of the default pen preset.
-    virtual Result<QUuid> add(const BoardSnapshot&, const AssetMap&) = 0;
+    virtual Result<QUuid> add(const BoardSnapshot&, const AssetMap&, const QByteArray& thumbnail = {}) = 0;
     virtual OpenResult open(QUuid) = 0;
     // The id of the board in this file, for open(). A file from outside the folder is copied into it, unless the
     // same board is there already and not older.

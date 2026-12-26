@@ -91,12 +91,12 @@ public:
         s.created = s.modified = QDateTime::currentMSecsSinceEpoch();
         return insert(s, {});
     }
-    Result<QUuid> add(const BoardSnapshot& in, const AssetMap& assets) override {
+    Result<QUuid> add(const BoardSnapshot& in, const AssetMap& assets, const QByteArray& thumbnail = {}) override {
         BoardSnapshot s = in;
         if (s.boardId.isNull() || m_boards.contains(s.boardId)) s.boardId = newId();
         if (s.pens.isEmpty())
             for (const PenPreset& p : m_settings.penPresets()) if (p.id == m_settings.defaultPenPreset()) s.pens = p.pens;
-        return insert(s, assets);
+        return insert(s, assets, thumbnail);
     }
     OpenResult open(QUuid id) override {
         const auto b = m_boards.value(id);
@@ -122,9 +122,9 @@ public:
     Result<QUuid> restoreBackup(QUuid) override { return {{}, tr("There is no backup.")}; }
     void shutdown() override {}
 private:
-    Result<QUuid> insert(const BoardSnapshot& s, const AssetMap& a) {
+    Result<QUuid> insert(const BoardSnapshot& s, const AssetMap& a, const QByteArray& thumbnail = {}) {
         auto b = std::make_shared<Board>();
-        b->snapshot = s; b->assets = a;
+        b->snapshot = s; b->assets = a; b->thumbnail = thumbnail;
         m_boards.insert(s.boardId, b);
         emit changed();
         return {s.boardId, {}};

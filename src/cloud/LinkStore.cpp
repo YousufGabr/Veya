@@ -144,6 +144,11 @@ void LinkStore::load() {
             link.version = obj.value(QStringLiteral("version")).toInt(1);
             link.uploadedModified = static_cast<qint64>(obj.value(QStringLiteral("uploadedModified")).toDouble(0));
             link.uploadedTitle = obj.value(QStringLiteral("uploadedTitle")).toString();
+            const QByteArray hash = QByteArray::fromHex(
+                obj.value(QStringLiteral("uploadedHash")).toString().toLatin1());
+            if (hash.size() == 32) {
+                link.uploadedHash = hash;
+            }
             if (!link.groupId.isEmpty() && !link.sharedBoardId.isEmpty()) {
                 list.append(link);
             }
@@ -171,6 +176,9 @@ bool LinkStore::save() const {
             obj.insert(QStringLiteral("version"), link.version);
             obj.insert(QStringLiteral("uploadedModified"), static_cast<double>(link.uploadedModified));
             obj.insert(QStringLiteral("uploadedTitle"), link.uploadedTitle);
+            if (!link.uploadedHash.isEmpty()) {
+                obj.insert(QStringLiteral("uploadedHash"), QString::fromLatin1(link.uploadedHash.toHex()));
+            }
             arr.append(obj);
         }
         boards.insert(it.key().toString(QUuid::WithoutBraces), arr);

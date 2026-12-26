@@ -301,6 +301,98 @@ private slots:
             QCOMPARE(session.assets().mime(it.key()), it->second);
         }
     }
+
+    void contentHashInvariantsAndUndoCancellation() {
+        const auto xorInto = [](QByteArray& acc, const QByteArray& h) {
+            for (qsizetype i = 0; i < 32; ++i) acc[i] = char(acc[i] ^ h[i]);
+        };
+
+        AssetMap assets;
+        BoardSnapshot snap = wbtest::oneOfEach(assets);
+        snap.title = QStringLiteral("Hash Board");
+        snap.style = BoardStyle{0xffffffff, Pattern::Dots, 32.f};
+        const QByteArray baseHash = shareContentHash(snap);
+        QCOMPARE(baseHash.size(), 32);
+
+        // Timestamps, revision counters, and object ordering do not affect the hash.
+        BoardSnapshot restamped = snap;
+        restamped.created += 9999;
+        restamped.modified += 9999;
+        std::reverse(restamped.objects.begin(), restamped.objects.end());
+        if (!restamped.objects.isEmpty()) {
+            Object copy = *restamped.objects.first();
+            copy.created += 500;
+            copy.modified += 1000;
+            copy.revision += 7;
+            restamped.objects[0] = std::make_shared<const Object>(std::move(copy));
+        }
+        QCOMPARE(shareContentHash(restamped), baseHash);
+
+        // Title changes & trimming.
+        BoardSnapshot trimmed = snap;
+        trimmed.title = QStringLiteral("  Hash Board  ");
+        QCOMPARE(shareContentHash(trimmed), baseHash);
+
+        BoardSnapshot renamed = snap;
+        renamed.title = QStringLiteral("Renamed Board");
+        QVERIFY(shareContentHash(renamed) != baseHash);
+
+        // Style changes.
+        BoardSnapshot restyled = snap;
+        restyled.style.pattern = Pattern::Grid;
+        QVERIFY(shareContentHash(restyled) != baseHash);
+
+        // Incremental XOR matches full shareContentHash across add+undo, edit+undo, and rename+rename-back.
+        Document doc;
+        doc.load(snap);
+        QByteArray acc(32, '\0');
+        for (const auto& o : doc.inOrder()) {
+            if (o) xorInto(acc, objectContentHash(*o));
+        }
+        QString liveTitle = snap.title;
+        connect(&doc, &Document::changed, this, [&](const Command& c) {
+            for (const Change& ch : c.changes) {
+                if (ch.before) xorInto(acc, objectContentHash(*ch.before));
+                if (ch.after) xorInto(acc, objectContentHash(*ch.after));
+            }
+        });
+        const auto currentHash = [&] { return boardContentHash(liveTitle, doc.style(), acc); };
+        QCOMPARE(currentHash(), baseHash);
+
+        // Add object -> hash changes -> undo -> hash returns to baseHash.
+        ObjectPtr addedObj = wbtest::emoji({42, 24});
+        doc.apply(Command{QStringLiteral("Add"), {Change{nullptr, addedObj}}, std::nullopt, {}});
+        QVERIFY(currentHash() != baseHash);
+        doc.undo();
+        QCOMPARE(currentHash(), baseHash);
+
+        // Redo -> changes again -> undo -> matches baseHash again.
+        doc.redo();
+        QVERIFY(currentHash() != baseHash);
+        doc.undo();
+        QCOMPARE(currentHash(), baseHash);
+
+        // Edit existing object -> hash changes -> undo -> hash returns to baseHash.
+        const ObjectPtr target = doc.inOrder().first();
+        Object moved = *target;
+        moved.origin += QPointF(15, -10);
+        doc.apply(Command{QStringLiteral("Move"), {Change{target, std::make_shared<const Object>(std::move(moved))}}, std::nullopt, {}});
+        QVERIFY(currentHash() != baseHash);
+        doc.undo();
+        QCOMPARE(currentHash(), baseHash);
+
+        // Style change -> hash changes -> undo -> hash returns to baseHash.
+        doc.apply(Command{QStringLiteral("Style"), {}, std::make_pair(doc.style(), BoardStyle{0xff101010, Pattern::Lines, 24.f}), {}});
+        QVERIFY(currentHash() != baseHash);
+        doc.undo();
+        QCOMPARE(currentHash(), baseHash);
+
+        // Rename -> changes -> rename back -> matches baseHash.
+        liveTitle = QStringLiteral("Temp Title");
+        QVERIFY(currentHash() != baseHash);
+        liveTitle = snap.title;
+        QCOMPARE(currentHash(), baseHash);
+    }
 };
 
 WB_TEST_MAIN(ShareCodecTest)

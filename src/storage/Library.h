@@ -17,7 +17,7 @@ public:
     QString folder() const override;
     QVector<BoardInfo> boards() const override;
     Result<QUuid> create(const QString& title, const BoardStyle&, const QVector<PenProfile>& pens) override;
-    Result<QUuid> add(const BoardSnapshot&, const AssetMap&) override;
+    Result<QUuid> add(const BoardSnapshot&, const AssetMap&, const QByteArray& thumbnail = {}) override;
     OpenResult open(QUuid) override;
     Result<QUuid> openFile(const QString& path) override;
     bool rename(QUuid, const QString&) override;

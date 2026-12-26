@@ -361,4 +361,35 @@ Result<ShareBundle> decodeShareBundle(const QByteArray& bytes) {
     }
 }
 
+QByteArray objectContentHash(const Object& o) {
+    Object canonical = o;
+    canonical.created = 0;
+    canonical.modified = 0;
+    canonical.revision = 0;
+    return QCryptographicHash::hash(encodeObject(canonical), QCryptographicHash::Sha256);
+}
+
+QByteArray boardContentHash(const QString& title, const BoardStyle& style, const QByteArray& objectsXor) {
+    static constexpr char nul = '\0';
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    h.addData(QByteArrayLiteral("WBHASH1"));
+    h.addData(title.trimmed().toUtf8());
+    h.addData(QByteArrayView(&nul, 1));
+    h.addData(encodeStyle(style));
+    h.addData(objectsXor);
+    return h.result();
+}
+
+QByteArray shareContentHash(const BoardSnapshot& snap) {
+    QByteArray objectsXor(32, '\0');
+    for (const auto& obj : snap.objects) {
+        if (!obj) continue;
+        const QByteArray oh = objectContentHash(*obj);
+        for (qsizetype i = 0; i < 32 && i < oh.size(); ++i) {
+            objectsXor[i] = char(objectsXor[i] ^ oh[i]);
+        }
+    }
+    return boardContentHash(snap.title, snap.style, objectsXor);
+}
+
 }  // namespace wb

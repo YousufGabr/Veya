@@ -95,9 +95,17 @@ FocusScope {
                                 width: 22; height: 22; radius: 11
                                 color: Theme.accentSoft
                                 anchors.verticalCenter: parent.verticalCenter
+                                Icon {
+                                    anchors.centerIn: parent
+                                    visible: !(Cloud.user.displayName || "").length
+                                    name: "user"
+                                    size: 13
+                                    color: Theme.accent
+                                }
                                 Text {
                                     anchors.centerIn: parent
-                                    text: Cloud.initials(Cloud.user.displayName || "?")
+                                    visible: (Cloud.user.displayName || "").length > 0
+                                    text: Cloud.initials(Cloud.user.displayName || "")
                                     color: Theme.accent
                                     font { pixelSize: 10; weight: Font.DemiBold }
                                     textFormat: Text.PlainText

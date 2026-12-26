@@ -5,9 +5,13 @@
 #include "ShareCodec.h"
 #include <QBuffer>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkRequest>
+#include <QSaveFile>
 #include <algorithm>
 
 namespace wb {
@@ -169,9 +173,13 @@ CloudService::CloudService(CloudConfig config, QObject* parent)
     , m_links(std::make_unique<LinkStore>(m_config.linkStorePath))
     , m_transfers(std::make_unique<TransferManager>(m_nam, m_config.cacheDir, m_config.cacheLimitBytes, this)) {
     // Zero network calls on construction/startup.
+    if (m_auth->hasSession()) {
+        loadCachedProfile();
+    }
     connect(m_auth.get(), &ClerkAuth::authStateChanged, this, [this]() {
         if (!m_auth->hasSession()) {
             m_currentUser.reset();
+            clearCachedProfile();
         }
         emit authChanged();
     });
@@ -220,7 +228,53 @@ void CloudService::cancelSignIn() {
 
 void CloudService::signOut() {
     m_currentUser.reset();
+    clearCachedProfile();
     m_auth->signOut();
+}
+
+QString CloudService::profileCachePath() const {
+    return QFileInfo(m_links->filePath()).dir().filePath(QStringLiteral("cloud-profile.json"));
+}
+
+void CloudService::loadCachedProfile() {
+    QFile file(profileCachePath());
+    if (!file.exists() || !file.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject()) return;
+    CloudUser u = parseUser(doc.object());
+    if (!u.id.isEmpty() || !u.displayName.isEmpty()) {
+        m_currentUser = std::move(u);
+    }
+}
+
+void CloudService::saveCachedProfile() const {
+    if (!m_currentUser.has_value()) return;
+    const QString path = profileCachePath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QJsonObject obj;
+    obj.insert(QLatin1String("id"), m_currentUser->id);
+    obj.insert(QLatin1String("displayName"), m_currentUser->displayName);
+    obj.insert(QLatin1String("email"), m_currentUser->email);
+    obj.insert(QLatin1String("avatarUrl"), m_currentUser->avatarUrl.toString());
+    obj.insert(QLatin1String("storageUsedBytes"), m_currentUser->storageUsedBytes);
+    obj.insert(QLatin1String("storageLimitBytes"), m_currentUser->storageLimitBytes);
+    obj.insert(QLatin1String("maxBoardBytes"), m_currentUser->maxBoardBytes);
+
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly)) return;
+    const QByteArray json = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    if (out.write(json) != json.size()) {
+        out.cancelWriting();
+        return;
+    }
+    out.commit();
+}
+
+void CloudService::clearCachedProfile() const {
+    const QString path = profileCachePath();
+    if (QFile::exists(path)) {
+        QFile::remove(path);
+    }
 }
 
 QString CloudService::encodeSegment(const QString& raw) {
@@ -409,6 +463,7 @@ void CloudService::refreshProfile(std::function<void(CloudError)> cb) {
                         return;
                     }
                     m_currentUser = parseUser(userObj);
+                    saveCachedProfile();
                     emit authChanged();
                     if (cb) cb({});
                 });
@@ -431,6 +486,7 @@ void CloudService::updateDisplayName(const QString& name, std::function<void(Clo
                     const QJsonObject userObj = obj.value(QLatin1String("user")).toObject();
                     if (!userObj.isEmpty()) {
                         m_currentUser = parseUser(userObj);
+                        saveCachedProfile();
                         emit authChanged();
                     }
                     if (cb) cb({});
@@ -445,6 +501,7 @@ void CloudService::deleteAccount(std::function<void(CloudError)> cb) {
                         return;
                     }
                     m_currentUser.reset();
+                    clearCachedProfile();
                     m_groupNames.clear();
                     m_transfers->cancelAll();
                     m_transfers->clearCache();
@@ -795,6 +852,7 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
         QUuid localBoardId;
         qint64 uploadedModified = 0;
         QString uploadedTitle;
+        QByteArray uploadedHash;
         QString sourceBoardId;
         QString title;
         QByteArray bundleBytes;
@@ -804,12 +862,14 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
         std::function<void(double)> progress;
         std::function<void(SharedBoard, CloudError)> cb;
     };
+    const QByteArray uploadedHash = shareContentHash(snap);
     auto ctx = std::make_shared<UploadCtx>(UploadCtx{
         gid,
         groupNameHint,
         localBoardId,
         snap.modified,
         snap.title,
+        uploadedHash,
         sourceBoardId,
         trimmedTitle,
         std::move(bundleBytes),
@@ -931,6 +991,7 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
                                     board.version,
                                     ctx->uploadedModified,
                                     ctx->uploadedTitle,
+                                    ctx->uploadedHash,
                                 });
                                 emit linksChanged(ctx->localBoardId);
                             }
@@ -1034,6 +1095,10 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
 
             const SharedBoard board = parseSharedBoard(resp.value(QLatin1String("board")).toObject());
             const QUrl manifestUrl(resp.value(QLatin1String("manifestUrl")).toString());
+            QUrl thumbUrl(resp.value(QLatin1String("thumbnailUrl")).toString());
+            if (!thumbUrl.isValid()) {
+                thumbUrl = board.thumbnailUrl;
+            }
             if (board.id.isEmpty() || !manifestUrl.isValid()) {
                 if (cb) cb({}, {CloudErrorCode::InvalidData, QStringLiteral("Malformed download metadata.")});
                 return;
@@ -1059,15 +1124,16 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
                 });
             }
 
+            QPointer<CloudService> self(this);
             m_transfers->downloadBoard(
                 board.id,
                 board.version,
                 manifestUrl,
                 std::move(specs),
                 [progress](double p) {
-                    if (progress) progress(0.05 + 0.95 * qBound(0.0, p, 1.0));
+                    if (progress) progress(0.05 + 0.90 * qBound(0.0, p, 1.0));
                 },
-                [libPtr, cb = std::move(cb)](BoardSnapshot snap, AssetMap verifiedAssets, CloudError dlErr) {
+                [self, libPtr, thumbUrl, progress, cb = std::move(cb)](BoardSnapshot snap, AssetMap verifiedAssets, CloudError dlErr) mutable {
                     if (dlErr) {
                         if (cb) cb({}, dlErr);
                         return;
@@ -1082,12 +1148,51 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
                     const qint64 now = QDateTime::currentMSecsSinceEpoch();
                     snap.created = now;
                     snap.modified = now;
-                    const auto added = libPtr->add(snap, verifiedAssets);
-                    if (!added) {
-                        if (cb) cb({}, {CloudErrorCode::ServerError, added.error});
+
+                    auto finishAdd = [libPtr, snap = std::move(snap), verifiedAssets = std::move(verifiedAssets), progress, cb](const QByteArray& thumbBytes) mutable {
+                        if (!libPtr) {
+                            if (cb) cb({}, {CloudErrorCode::Cancelled, QStringLiteral("Board library is no longer available.")});
+                            return;
+                        }
+                        const auto added = libPtr->add(snap, verifiedAssets, thumbBytes);
+                        if (!added) {
+                            if (cb) cb({}, {CloudErrorCode::ServerError, added.error});
+                            return;
+                        }
+                        if (progress) progress(1.0);
+                        if (cb) cb(*added.value, {});
+                    };
+
+                    if (!self || !thumbUrl.isValid()) {
+                        finishAdd({});
                         return;
                     }
-                    if (cb) cb(*added.value, {});
+
+                    QNetworkRequest req(thumbUrl);
+                    req.setTransferTimeout(15'000);
+                    QNetworkReply* reply = self->m_nam->get(req);
+                    self->m_transferApiReplies.append(reply);
+                    QObject::connect(reply, &QNetworkReply::finished, self,
+                                     [self, reply, finishAdd = std::move(finishAdd), cb]() mutable {
+                                         if (self) {
+                                             self->m_transferApiReplies.removeAll(reply);
+                                         }
+                                         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                                         const QNetworkReply::NetworkError netErr = reply->error();
+                                         const QByteArray raw = reply->read(5 * 1024 * 1024 + 1);
+                                         reply->deleteLater();
+                                         if (netErr == QNetworkReply::OperationCanceledError) {
+                                             if (cb) cb({}, {CloudErrorCode::Cancelled, QStringLiteral("Transfer cancelled.")});
+                                             return;
+                                         }
+                                         if (netErr == QNetworkReply::NoError && status >= 200 && status < 300
+                                             && raw.size() <= 5 * 1024 * 1024
+                                             && !QImage::fromData(raw, "PNG").isNull()) {
+                                             finishAdd(raw);
+                                         } else {
+                                             finishAdd({});
+                                         }
+                                     });
                 });
         },
         true);
