@@ -18,6 +18,7 @@ WDialog {
     property var selectedGroupIds: ({})  // groupId -> bool
     property var existingLinkMap: ({})   // groupId -> version
     property string pickedBoardId: ""
+    property string errorText: ""
 
     function openForBoard(bid, btitle) {
         mode = "pickGroups"
@@ -26,6 +27,7 @@ WDialog {
         targetGroupId = ""
         targetGroupName = ""
         selectedGroupIds = ({})
+        errorText = ""
         const links = Cloud.linksForBoard(bid)
         const lm = {}
         for (let i = 0; i < links.length; ++i) lm[links[i].groupId] = links[i].version
@@ -40,6 +42,7 @@ WDialog {
         boardTitle = ""
         targetGroupId = gid
         targetGroupName = gname
+        errorText = ""
         pickedBoardId = App.boards.count > 0 ? App.boards.data(App.boards.index(0, 0), Qt.UserRole + 1) : ""
         open()
     }
@@ -63,7 +66,9 @@ WDialog {
     Connections {
         target: Cloud
         function onShareFinished(ok) {
-            if (d.opened && ok) d.close()
+            if (!d.opened) return
+            if (ok) d.close()
+            else d.errorText = Cloud.lastError || qsTr("Upload failed. Please try again.")
         }
     }
 
@@ -233,6 +238,14 @@ WDialog {
         }
     }
 
+    WLabel {
+        objectName: "shareErrorText"
+        visible: !Cloud.transferActive && d.errorText.length > 0
+        width: parent.width
+        color: Theme.danger
+        text: d.errorText
+    }
+
     buttons: [
         WButton {
             objectName: "shareCancelBtn"
@@ -250,6 +263,7 @@ WDialog {
             text: qsTr("Share")
             enabled: d.mode === "pickGroups" ? d.selectedList().length > 0 : d.pickedBoardId.length > 0
             onClicked: {
+                d.errorText = ""
                 if (d.mode === "pickGroups") Cloud.shareLocalBoard(d.boardId, d.selectedList())
                 else Cloud.shareLocalBoard(d.pickedBoardId, [d.targetGroupId])
             }

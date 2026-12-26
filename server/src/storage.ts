@@ -31,7 +31,10 @@ export class S3ObjectStore implements ObjectStore {
   private readonly baseUrl: string;
 
   constructor(env: Env) {
-    const endpoint = env.S3_ENDPOINT?.trim().replace(/\/+$/, "");
+    const rawEndpoint = env.S3_ENDPOINT?.trim().replace(/\/+$/, "") ?? "";
+    const endpoint = rawEndpoint
+      ? (/^https?:\/\//i.test(rawEndpoint) ? rawEndpoint : `https://${rawEndpoint}`)
+      : "";
     const region = env.S3_REGION?.trim();
     const bucket = env.S3_BUCKET?.trim();
     const accessKeyId = env.S3_ACCESS_KEY_ID?.trim();
@@ -89,27 +92,111 @@ export class S3ObjectStore implements ObjectStore {
     return signed.url;
   }
 
-  async head(key: string): Promise<ObjectHead | null> {
+  private async presignMethod(
+    method: "HEAD" | "DELETE",
+    key: string,
+    ttlSeconds: number,
+  ): Promise<string> {
     const url = this.objectUrl(key);
-    const res = await this.client.fetch(url.toString(), { method: "HEAD" });
-    if (res.status === 404) return null;
-    if (!res.ok) {
-      throw new HttpError(500, "server_error", `Storage HEAD failed (${res.status})`);
+    url.searchParams.set("X-Amz-Expires", String(Math.max(1, Math.min(3600, ttlSeconds))));
+    const req = new Request(url.toString(), { method });
+    const signed = await this.client.sign(req, {
+      aws: { signQuery: true },
+    });
+    return signed.url;
+  }
+
+  private static normalizeType(raw: string | null): string {
+    return (raw ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  }
+
+  private static parseContentLength(raw: string | null): number | null {
+    if (raw === null) return null;
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const value = Number.parseInt(trimmed, 10);
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+
+  private static parseContentRangeTotal(raw: string | null): number | null {
+    if (raw === null) return null;
+    const match = /^bytes\s+(?:\d+-\d+|\*)\/(\d+)$/i.exec(raw.trim());
+    if (!match || !match[1]) return null;
+    const value = Number.parseInt(match[1], 10);
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+
+  async head(key: string): Promise<ObjectHead | null> {
+    // 1. Try query-presigned HEAD first (signs only host; avoids edge header mutation).
+    try {
+      const headUrl = await this.presignMethod("HEAD", key, 60);
+      const res = await fetch(headUrl, { method: "HEAD" });
+      try {
+        if (res.status === 404) return null;
+        if (res.ok) {
+          const contentLength = S3ObjectStore.parseContentLength(res.headers.get("content-length"));
+          if (contentLength !== null) {
+            return {
+              contentLength,
+              contentType: S3ObjectStore.normalizeType(res.headers.get("content-type")),
+            };
+          }
+        }
+      } finally {
+        await res.body?.cancel().catch(() => {});
+      }
+    } catch (err) {
+      console.error("Storage presigned HEAD failed, trying Range GET fallback:", key, err);
     }
-    const rawLen = res.headers.get("content-length");
-    const contentLength = rawLen !== null ? Number.parseInt(rawLen, 10) : Number.NaN;
-    if (!Number.isSafeInteger(contentLength) || contentLength < 0) {
-      throw new HttpError(500, "server_error", "Storage HEAD returned invalid Content-Length");
+
+    // 2. Fallback: presigned GET with Range: bytes=0-0 (handles Cloudflare-proxied B2 HEAD stripping Content-Length).
+    const getUrl = await this.presignGet(key, 60);
+    const res = await fetch(getUrl, {
+      method: "GET",
+      headers: { Range: "bytes=0-0" },
+    });
+    try {
+      if (res.status === 404) return null;
+      const contentType = S3ObjectStore.normalizeType(res.headers.get("content-type"));
+
+      if (res.status === 206 || res.status === 416) {
+        const total = S3ObjectStore.parseContentRangeTotal(res.headers.get("content-range"));
+        if (total !== null) {
+          return { contentLength: total, contentType };
+        }
+      }
+
+      if (res.status === 200) {
+        const contentLength = S3ObjectStore.parseContentLength(res.headers.get("content-length"));
+        if (contentLength !== null) {
+          return { contentLength, contentType };
+        }
+      }
+
+      console.error("Storage HEAD/Range fallback failed:", {
+        key,
+        status: res.status,
+        headers: Object.fromEntries(res.headers.entries()),
+      });
+      throw new HttpError(
+        500,
+        "server_error",
+        `Storage HEAD failed (${res.status})`,
+      );
+    } finally {
+      await res.body?.cancel().catch(() => {});
     }
-    const contentType = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-    return { contentLength, contentType };
   }
 
   async delete(key: string): Promise<void> {
-    const url = this.objectUrl(key);
-    const res = await this.client.fetch(url.toString(), { method: "DELETE" });
-    if (res.status === 404 || res.ok) return;
-    throw new HttpError(500, "server_error", `Storage DELETE failed (${res.status})`);
+    const deleteUrl = await this.presignMethod("DELETE", key, 60);
+    const res = await fetch(deleteUrl, { method: "DELETE" });
+    try {
+      if (res.status === 404 || res.status === 204 || res.ok) return;
+      throw new HttpError(500, "server_error", `Storage DELETE failed (${res.status})`);
+    } finally {
+      await res.body?.cancel().catch(() => {});
+    }
   }
 }
 

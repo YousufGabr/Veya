@@ -14,6 +14,7 @@ WDialog {
     property string boardId: ""
     property var links: []
     property var checkedMap: ({})
+    property string errorText: ""
 
     function openForBoard(bid, boardLinks) {
         boardId = bid
@@ -21,6 +22,7 @@ WDialog {
         const m = {}
         for (let i = 0; i < links.length; ++i) m[links[i].groupId] = true
         checkedMap = m
+        errorText = ""
         open()
     }
 
@@ -41,7 +43,9 @@ WDialog {
     Connections {
         target: Cloud
         function onShareFinished(ok) {
-            if (d.opened && ok) d.close()
+            if (!d.opened) return
+            if (ok) d.close()
+            else d.errorText = Cloud.lastError || qsTr("Update failed. Please try again.")
         }
     }
 
@@ -123,6 +127,14 @@ WDialog {
         }
     }
 
+    WLabel {
+        objectName: "updateSharedErrorText"
+        visible: !Cloud.transferActive && d.errorText.length > 0
+        width: parent.width
+        color: Theme.danger
+        text: d.errorText
+    }
+
     buttons: [
         WButton {
             objectName: "cancelUpdateShared"
@@ -139,7 +151,10 @@ WDialog {
             iconName: "upload"
             text: qsTr("Update selected")
             enabled: d.selectedGroupIds().length > 0
-            onClicked: Cloud.updateSharedBoards(d.boardId, d.selectedGroupIds())
+            onClicked: {
+                d.errorText = ""
+                Cloud.updateSharedBoards(d.boardId, d.selectedGroupIds())
+            }
         }
     ]
 }
