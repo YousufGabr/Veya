@@ -2,7 +2,7 @@ import QtQuick
 import Whiteboard.Ui
 import ".."
 
-// Color, pattern and spacing of a board or preset. "edited" reports what changed.
+// Color, pattern and spacing of a board or background preset. "edited" reports what changed.
 Column {
     id: root
     property var style: ({})

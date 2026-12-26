@@ -62,6 +62,7 @@ FocusScope {
                     objectName: "signInBtn"
                     visible: Cloud.configured && !Cloud.signedIn
                     iconName: "user"
+                    busy: Cloud.signingIn
                     text: Cloud.signingIn ? qsTr("Signing in…") : qsTr("Sign in")
                     onClicked: Cloud.signingIn ? Cloud.cancelSignIn() : Cloud.signIn()
                 }
@@ -151,13 +152,13 @@ FocusScope {
                 }
                 Row {
                     spacing: 1
-                    WButton { objectName: "newBoard"; highlighted: true; iconName: "plus"; text: qsTr("New board"); hint: Prefs.presets.length > 1 ? qsTr("With the default preset") : ""; onClicked: App.createBoard() }
+                    WButton { objectName: "newBoard"; highlighted: true; iconName: "plus"; text: qsTr("New board"); hint: Prefs.backgroundPresets.all.length > 1 || Prefs.penPresets.all.length > 1 ? qsTr("With the default background and pens") : ""; onClicked: App.createBoard() }
                     WButton {
                         id: choose
                         objectName: "choosePreset"
                         highlighted: true; width: 34; leftPadding: 8; rightPadding: 8
-                        Accessible.name: qsTr("New board from a preset")
-                        hint: qsTr("Choose a preset")
+                        Accessible.name: qsTr("New board from presets")
+                        hint: qsTr("Choose a background and pens")
                         onClicked: presetMenu.toggle(choose)
                         Icon { anchors.centerIn: parent; name: "chevron-down"; size: 18; color: Theme.accentText }
                     }
@@ -268,20 +269,23 @@ FocusScope {
         id: presetMenu
         objectName: "presetMenu"
         exclusive: true; above: false
-        name: qsTr("New board from a preset")
-        padding: 6
-        contentWidth: 250
+        name: qsTr("New board from presets")
+        padding: 10
+        contentWidth: 270
+        onAboutToShow: {
+            backgroundChoice.chosen = Prefs.backgroundPresets.defaultIndex; backgroundChoice.reveal()
+            penChoice.chosen = Prefs.penPresets.defaultIndex; penChoice.reveal()
+        }
         contentItem: Column {
-            Repeater {
-                model: Prefs.presets
-                WMenuRow {
-                    required property var modelData
-                    required property int index
-                    objectName: "preset-" + index
-                    text: modelData.name
-                    detail: modelData.isDefault ? qsTr("Default") : ""
-                    onClicked: { presetMenu.close(); App.createBoard(index) }
-                }
+            spacing: 10
+            PresetChoice { id: backgroundChoice; prefix: "newBackground"; title: qsTr("Background"); presets: Prefs.backgroundPresets; onPicked: i => chosen = i }
+            Rectangle { width: parent.width; height: 1; color: Theme.line }
+            PresetChoice { id: penChoice; prefix: "newPens"; title: qsTr("Pens"); presets: Prefs.penPresets; onPicked: i => chosen = i }
+            WButton {
+                objectName: "createFromPresets"
+                width: parent.width
+                highlighted: true; iconName: "plus"; text: qsTr("Create board")
+                onClicked: { presetMenu.close(); App.createBoard(backgroundChoice.chosen, penChoice.chosen) }
             }
         }
     }
@@ -295,7 +299,7 @@ FocusScope {
         contentWidth: 230
         contentItem: Column {
             WMenuRow { iconName: "board"; text: qsTr("Open"); onClicked: { cardMenu.close(); App.openBoard(cardMenu.card.boardId) } }
-            WMenuRow { objectName: "menuShare"; visible: Cloud.signedIn; iconName: "share"; text: qsTr("Share to group…"); onClicked: { cardMenu.close(); shareBoardDialog.openForBoard(cardMenu.card.boardId, cardMenu.card.title) } }
+            WMenuRow { objectName: "menuShare"; visible: Cloud.signedIn; enabled: !Cloud.transferActive; iconName: "share"; text: qsTr("Share to group…"); onClicked: { cardMenu.close(); shareBoardDialog.openForBoard(cardMenu.card.boardId, cardMenu.card.title) } }
             WMenuRow { objectName: "menuRename"; enabled: !(cardMenu.card?.readOnly ?? false); iconName: "rename"; text: qsTr("Rename"); detail: "F2"; onClicked: { cardMenu.close(); Qt.callLater(cardMenu.card.rename) } }
             WMenuRow { objectName: "menuReveal"; iconName: "folder"; text: qsTr("Reveal in File Explorer"); onClicked: { cardMenu.close(); App.revealBoard(cardMenu.card.boardId) } }
             WMenuRow { objectName: "menuDelete"; danger: true; iconName: "trash"; text: qsTr("Delete"); detail: qsTr("Del"); onClicked: { cardMenu.close(); deleteDialog.ask(cardMenu.card) } }

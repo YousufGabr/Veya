@@ -263,9 +263,9 @@ bool Library::makeFolder(QString& error) {
     return false;
 }
 
-Result<QUuid> Library::create(const QString& title, const Preset& p) {
+Result<QUuid> Library::create(const QString& title, const BoardStyle& style, const QVector<PenProfile>& pens) {
     BoardSnapshot s;
-    s.title = title; s.style = p.style; s.pens = p.pens;
+    s.title = title; s.style = style; s.pens = pens;
     return add(s, {});
 }
 
@@ -277,7 +277,7 @@ Result<QUuid> Library::add(const BoardSnapshot& in, const AssetMap& assets) {
     if (s.boardId.isNull() || m_entries.contains(s.boardId)) s.boardId = newId();
     s.title = cleanTitle(s.title);
     if (s.title.isEmpty()) s.title = tr("Untitled board");
-    if (s.pens.isEmpty()) s.pens = m_settings.defaultPresetValue().pens;
+    if (s.pens.isEmpty()) s.pens = m_settings.defaultPens();
     if (s.pens.size() > MaxPens) s.pens.resize(MaxPens);
     if (s.view.zoom < MinZoom || s.view.zoom > MaxZoom) s.view.zoom = 1;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -334,7 +334,7 @@ OpenResult Library::open(QUuid id) {
     }
     const Entry e = m_entries.at(id);
     auto s = std::make_shared<BoardSession>(id, e.info.path, m_paths.temp(), backupFolder(id));
-    const OpenedFile r = s->open(m_settings.defaultPresetValue().pens);
+    const OpenedFile r = s->open(m_settings.defaultPens());
     if (r.problem != OpenProblem::None) {
         QString error = r.error;
         if (r.problem == OpenProblem::Damaged) {

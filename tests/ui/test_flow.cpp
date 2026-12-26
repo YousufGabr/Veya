@@ -412,7 +412,7 @@ private slots:
     void smallWindowKeepsEverythingReachable() {
         UiTest t({720, 480});
         BoardSnapshot s = emptyBoard();
-        s.pens = t.services.settings->presets().first().pens;
+        s.pens = t.services.settings->penPresets().first().pens;
         while (s.pens.size() < 10) { s.pens << s.pens[0]; s.pens.last().id = newId(); }
         QVERIFY(t.openBoard(s));
         QVERIFY(t.find("more"));

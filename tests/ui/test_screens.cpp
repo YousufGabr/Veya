@@ -20,7 +20,7 @@ class T : public QObject {
     }
     static BoardSnapshot content(const Services& s) {
         BoardSnapshot b = emptyBoard("Weekly planning");
-        b.pens = s.settings->presets().first().pens;
+        b.pens = s.settings->penPresets().first().pens;
         b.style.pattern = Pattern::Dots;
         b.objects = {stroke({-300, -100}, {-120, -60}, Texture::Pen, 4, 0xff1f5fd0), stroke({-300, 0}, {-120, 30}, Texture::Pencil, 6, 0xff6b6b6b),
                      stroke({-300, 90}, {-120, 90}, Texture::Highlighter, 20, 0xffffe600), shape(ShapeKind::Ellipse, {60, -40}, {160, 100}, 4, 0xffd13438),
@@ -104,6 +104,7 @@ private slots:
         open("tool-note", "notePopup", "board-note");
         open("tool-insert", "insertPopup", "board-insert");
         open("background", "backgroundPopup", "board-background");
+        open("boardPresets", "boardPresetPopup", "board-presets");
         open("export", "exportDialog", "board-export");
         QVERIFY(t.click("tool-select"));
         t.selection().set({t.doc().inOrder()[3]->id});

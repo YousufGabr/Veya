@@ -8,8 +8,8 @@ void FakeBoard::open(QQuickItem* item) {
     close();
     m_canvas = dynamic_cast<ICanvas*>(item);
     if (!m_canvas) { qWarning("WhiteboardCanvas is not an ICanvas"); return; }
-    const auto presets = m_services.settings->presets();
-    const auto id = m_services.library->create(QStringLiteral("Test board"), presets.first());
+    const auto id = m_services.library->create(QStringLiteral("Test board"), m_services.settings->backgroundPresets().first().style,
+                                               m_services.settings->penPresets().first().pens);
     const OpenResult r = m_services.library->open(id.value.value_or(QUuid()));
     if (!r.session) { qWarning() << r.error; return; }
     m_session = r.session;

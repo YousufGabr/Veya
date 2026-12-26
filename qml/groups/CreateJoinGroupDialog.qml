@@ -92,6 +92,7 @@ WDialog {
             objectName: "confirmCreateGroup"
             visible: d.mode === "create"
             highlighted: true
+            busy: Cloud.busy
             enabled: nameField.text.trim().length > 0 && !Cloud.busy
             text: qsTr("Create group")
             onClicked: Cloud.createGroup(nameField.text)
@@ -100,6 +101,7 @@ WDialog {
             objectName: "confirmJoinGroup"
             visible: d.mode === "join"
             highlighted: true
+            busy: Cloud.busy
             enabled: codeField.text.trim().length > 0 && !Cloud.busy
             text: qsTr("Join group")
             onClicked: Cloud.joinByInvite(codeField.text)

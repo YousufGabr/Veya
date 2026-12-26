@@ -40,12 +40,7 @@ WPopup {
             }
         }
 
-        WLabel {
-            visible: Cloud.likersLoading
-            width: parent.width
-            subtle: true
-            text: qsTr("Loading…")
-        }
+        LoadingRow { visible: Cloud.likersLoading }
 
         WLabel {
             objectName: "likersEmpty"

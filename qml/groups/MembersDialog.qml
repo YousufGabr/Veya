@@ -33,6 +33,8 @@ WDialog {
         }
     }
 
+    LoadingRow { visible: Cloud.membersLoading && Cloud.members.length === 0 }
+
     Column {
         objectName: "membersList"
         width: parent.width

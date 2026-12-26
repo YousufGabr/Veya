@@ -1229,7 +1229,7 @@ private slots:
         BoardSnapshot snap = wbtest::oneOfEach(assets);
         snap.boardId = newId();
         snap.title = QStringLiteral("Architecture Review");
-        snap.pens = m.services.settings->presets().first().pens;
+        snap.pens = m.services.settings->penPresets().first().pens;
         snap.modified = 1000;
 
         QImage photo(16, 16, QImage::Format_RGB32);
@@ -1304,6 +1304,10 @@ private slots:
         QCOMPARE(updated.title, QStringLiteral("Architecture Review v2"));
         QCOMPARE(svc.linksForBoard(snap.boardId).first().version, 2);
         QCOMPARE(svc.linksForBoard(snap.boardId).first().uploadedModified, 2500);
+        QCOMPARE(LinkStore(tmp.filePath(QStringLiteral("cloud-links.json"))).linksForBoard(snap.boardId).first().uploadedTitle, snap.title);
+        QVERIFY(!svc.linksForBoard(snap.boardId).first().isOutdated(2500, snap.title));
+        QVERIFY(svc.linksForBoard(snap.boardId).first().isOutdated(2501, snap.title));
+        QVERIFY(svc.linksForBoard(snap.boardId).first().isOutdated(2500, QStringLiteral("Another")));
 
         // 4. openPreview -> downloads & verifies manifest + assets -> read-only PreviewSession
         std::shared_ptr<IBoardSession> preview1;
@@ -1340,6 +1344,10 @@ private slots:
         QCOMPARE(srv.s3GetRequests, getsAfterFirstPreview);  // 100% cache hit!
 
         // 6. copyToLocal creates an independent local board in IBoardLibrary
+        const QVector<PenProfile> mine{{newId(), QStringLiteral("My own pen"), Texture::Ink, 7, 0xff107c41}};
+        m.services.settings->setPenPresets(m.services.settings->penPresets() << PenPreset{newId(), QStringLiteral("Mine"), mine});
+        m.services.settings->setDefaultPenPreset(m.services.settings->penPresets().last().id);
+        QVERIFY(snap.pens != mine);
         QUuid copiedId;
         done = false;
         svc.copyToLocal(g1.id, sb1.id, *m.services.library, nullptr,
@@ -1354,6 +1362,25 @@ private slots:
         QVERIFY(!opened.session->readOnly());
         QCOMPARE(opened.session->title(), QStringLiteral("Architecture Review v2"));
         QCOMPARE(opened.session->document().count(), snap.objects.size());
+        QCOMPARE(opened.session->document().style(), snap.style);        // of the original
+        QCOMPARE(opened.session->pens(), mine);                          // of this user
+
+        // 7. Somebody else deletes the copy in Group 1: its link goes with the next full list, not with a search.
+        const auto list = [&](const QString& gid, const QString& search) {
+            done = false;
+            svc.listBoards(gid, BoardSort::Updated, search, [&](QVector<SharedBoard>, CloudError e) { err = e; done = true; });
+            return waitUntil([&]() { return done; });
+        };
+        QVERIFY(list(g1.id, {}));
+        QCOMPARE(svc.linksForBoard(snap.boardId).size(), 2);
+        srv.boards.remove(sb1.id);
+        QVERIFY(list(g1.id, QStringLiteral("something")));
+        QCOMPARE(svc.linksForBoard(snap.boardId).size(), 2);
+        linksSpy.clear();
+        QVERIFY(list(g1.id, {}));
+        QCOMPARE(linksSpy.count(), 1);
+        QCOMPARE(svc.linksForBoard(snap.boardId).size(), 1);
+        QCOMPARE(svc.linksForBoard(snap.boardId).first().sharedBoardId, sb2.id);
     }
 
     void integrityMismatchCorruptedBundleAndCancellation() {
@@ -1377,7 +1404,7 @@ private slots:
         BoardSnapshot snap = wbtest::oneOfEach(assets);
         snap.boardId = newId();
         snap.title = QStringLiteral("Integrity Board");
-        snap.pens = m.services.settings->presets().first().pens;
+        snap.pens = m.services.settings->penPresets().first().pens;
 
         SharedBoard sb;
         done = false;
@@ -1463,7 +1490,7 @@ private slots:
             BoardSnapshot s;
             s.boardId = newId();
             s.title = title;
-            s.pens = m.services.settings->presets().first().pens;
+            s.pens = m.services.settings->penPresets().first().pens;
             return s;
         };
         SharedBoard bA, bB;

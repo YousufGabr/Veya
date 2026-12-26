@@ -31,7 +31,7 @@ struct App {                                // one run of the app
         return *r.value;
     }
     QUuid create(const QString& title) {
-        const auto r = library.create(title, settings.presets().first());
+        const auto r = library.create(title, settings.backgroundPresets().first().style, settings.penPresets().first().pens);
         if (!r) qFatal("create: %s", qPrintable(r.error));
         return *r.value;
     }

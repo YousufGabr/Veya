@@ -64,8 +64,8 @@ public:
     using QObject::QObject;
     virtual QString folder() const = 0;
     virtual QVector<BoardInfo> boards() const = 0;     // newest first
-    virtual Result<QUuid> create(const QString& title, const Preset&) = 0;
-    // Keeps the board id if it is set and unused, otherwise makes a new one. No pens: those of the default preset.
+    virtual Result<QUuid> create(const QString& title, const BoardStyle&, const QVector<PenProfile>& pens) = 0;
+    // Keeps the board id if it is set and unused, otherwise makes a new one. No pens: those of the default pen preset.
     virtual Result<QUuid> add(const BoardSnapshot&, const AssetMap&) = 0;
     virtual OpenResult open(QUuid) = 0;
     // The id of the board in this file, for open(). A file from outside the folder is copied into it, unless the
@@ -108,8 +108,10 @@ public:
     WB_SETTING(TextRun, textFormat, TextFormat)                    // last used in text boxes; without text and color
     WB_SETTING(TextRun, noteFormat, NoteFormat)                    // the same for sticky notes
     WB_SETTING(QString, windowPlace, WindowPlace)                  // only the interface knows its meaning
-    WB_SETTING(QVector<Preset>, presets, Presets)                  // never empty
-    WB_SETTING(QUuid, defaultPreset, DefaultPreset)                // always one of presets
+    WB_SETTING(QVector<BackgroundPreset>, backgroundPresets, BackgroundPresets)  // never empty
+    WB_SETTING(QUuid, defaultBackgroundPreset, DefaultBackgroundPreset)          // always one of them
+    WB_SETTING(QVector<PenPreset>, penPresets, PenPresets)                       // never empty
+    WB_SETTING(QUuid, defaultPenPreset, DefaultPenPreset)                        // always one of them
 #undef WB_SETTING
 signals:
     void changed(QString key);  // the getter's name, e.g. "eraseMode"

@@ -30,7 +30,7 @@ class CloudUiTest : public QObject {
 #ifndef WB_REAL_CLOUD
     static BoardSnapshot sampleBoard(const Services& s, const QString& title) {
         BoardSnapshot b = emptyBoard(title);
-        b.pens = s.settings->presets().first().pens;
+        b.pens = s.settings->penPresets().first().pens;
         b.style.pattern = Pattern::Dots;
         b.objects = {
             stroke({-220, -60}, {-40, -20}, Texture::Pen, 4, 0xff1f5fd0),
@@ -44,6 +44,34 @@ class CloudUiTest : public QObject {
     static QObject* singleton(UiTest& t, const char* name) {
         return t.engine->singletonInstance<QObject*>("Whiteboard.Ui", name);
     }
+#ifndef WB_REAL_CLOUD
+    // Signed in, with groups "Group 0", "Group 1", ... and an open board that is shared to all of them.
+    static QStringList openShared(UiTest& t, int groups) {
+        t.cloud->seedUser(QStringLiteral("usr_alice"), QStringLiteral("Alice Park"), QStringLiteral("alice@example.com"));
+        t.cloud->signInAs(QStringLiteral("usr_alice"));
+        QStringList ids;
+        for (int i = 0; i < groups; ++i) ids << t.cloud->seedGroup(QStringLiteral("Group %1").arg(i), QStringLiteral("usr_alice")).id;
+        QObject* cloud = singleton(t, "Cloud");
+        QMetaObject::invokeMethod(cloud, "refreshGroups");
+        if (!t.openBoard(sampleBoard(t.services, QStringLiteral("Shared board")))) return {};
+        QMetaObject::invokeMethod(cloud, "shareLocalBoard", Q_ARG(QString, t.session()->boardId().toString(QUuid::WithoutBraces)), Q_ARG(QStringList, ids));
+        if (!QTest::qWaitFor([&] { return singleton(t, "Board")->property("shareLinks").toList().size() == groups; }, 3000)) return {};
+        t.settle();
+        return ids;
+    }
+    static void draw(UiTest& t, float y) {
+        t.doc().apply({QStringLiteral("draw"), {{nullptr, stroke({-200, y}, {200, y + 30}, Texture::Pen, 30, 0xffd13438)}}, {}, {}});
+        t.settle();
+    }
+    static bool isBusy(UiTest& t, const QString& name) { auto* b = t.find(name); return b && b->property("busy").toBool(); }
+    static bool isOn(UiTest& t, const QString& name) { auto* b = t.find(name); return b && b->isEnabled(); }
+    static int version(UiTest& t, int link) { return singleton(t, "Board")->property("shareLinks").toList().value(link).toMap().value(QStringLiteral("version")).toInt(); }
+    static void openGroupScreen(UiTest& t, const QString& gid) {
+        QMetaObject::invokeMethod(t.find(QStringLiteral("homeTabs")), "chosen", Q_ARG(QVariant, QStringLiteral("groups")));
+        QMetaObject::invokeMethod(singleton(t, "Cloud"), "openGroup", Q_ARG(QString, gid));
+        t.settle();
+    }
+#endif
 
 private slots:
     void signedOutStartupAndLocalFlow() {
@@ -368,11 +396,18 @@ private slots:
         QVERIFY(!t.opened(QStringLiteral("likersPopup")));
 
         // Copy preview to My Boards -> new independent local board created
+        const QVector<PenProfile> mine{{newId(), QStringLiteral("My own pen"), Texture::Ink, 7, 0xff107c41}};
+        ISettings& prefs = *t.services.settings;
+        prefs.setPenPresets(prefs.penPresets() << PenPreset{newId(), QStringLiteral("Mine"), mine});
+        prefs.setDefaultPenPreset(prefs.penPresets().last().id);
+        prefs.setBackgroundPresets(prefs.backgroundPresets() << BackgroundPreset{newId(), QStringLiteral("Black"), {0xff000000, Pattern::Lines, 20}});
+        prefs.setDefaultBackgroundPreset(prefs.backgroundPresets().last().id);
         const int localBefore = int(t.library->boards().size());
         QVERIFY(t.click(QStringLiteral("copyToLocalBtn")));
         t.settle();
         QCOMPARE(int(t.library->boards().size()), localBefore + 1);
         QVERIFY(t.find(QStringLiteral("messageAction")));
+        QVERIFY(!t.find(QStringLiteral("boardPresets")));               // a preview cannot be changed
 
         // Clicking "Open" in toast opens the new editable local copy
         QVERIFY(t.click(QStringLiteral("messageAction")));
@@ -380,12 +415,249 @@ private slots:
         t.settle();
         QVERIFY(!board->property("readOnly").toBool());
         QVERIFY(t.find(QStringLiteral("toolbar")));
+        QCOMPARE(t.session()->pens(), mine);                            // not those of the original
+        QCOMPARE(t.doc().style(), sampleBoard(t.services, {}).style);   // but its background, not the default one
 
         // Return home cleanly
         QVERIFY(t.click(QStringLiteral("back")));
         QTRY_VERIFY(t.find(QStringLiteral("home")));
         t.settle();
 
+        NO_WARNINGS;
+    }
+
+    // "Update shared" can be pressed only if there is something new, and once.
+    void updateButtonFollowsTheBoard() {
+        UiTest t;
+        const QString button = QStringLiteral("updateSharedBtn");
+        QCOMPARE(openShared(t, 1).size(), 1);
+        QObject* cloud = singleton(t, "Cloud");
+        QVERIFY(!isOn(t, button));                                      // just shared
+        QCOMPARE(t.named(t.window->contentItem()), QString());
+
+        draw(t, 120);
+        QVERIFY(isOn(t, button));
+        QVERIFY(t.find(QStringLiteral("unpushedDot")));
+        t.cloud->holdTransfers();
+        QVERIFY(t.click(button));
+        QTRY_COMPARE(t.cloud->heldTransfers(), 1);
+        QVERIFY(isBusy(t, button));
+        QVERIFY(!isOn(t, button));
+        QVERIFY(!isOn(t, QStringLiteral("shareBoardIconBtn")));
+        QVERIFY(!isBusy(t, QStringLiteral("shareBoardIconBtn")));           // only the one that was pressed
+        QVERIFY(!t.find(QStringLiteral("unpushedDot")));
+        QCOMPARE(t.layoutProblems(), QString());
+        maybeShot(t, QStringLiteral("cloud-updating"));
+        t.clickAt(t.rect(t.find(button)).center());                     // again
+        QMetaObject::invokeMethod(cloud, "updateSharedBoards", Q_ARG(QString, t.session()->boardId().toString(QUuid::WithoutBraces)), Q_ARG(QStringList, {}));
+        t.settle();
+        QCOMPARE(t.cloud->heldTransfers(), 1);
+        t.cloud->releaseTransfers();
+        QTRY_VERIFY(!cloud->property("transferActive").toBool());
+        t.settle();
+        QCOMPARE(version(t, 0), 2);
+        QVERIFY(!isBusy(t, button));
+        QVERIFY(!isOn(t, button));                                      // nothing new any more
+        QVERIFY(isOn(t, QStringLiteral("shareBoardIconBtn")));
+
+        // Drawn while the update is running: that is new again.
+        draw(t, 160);
+        t.cloud->holdTransfers();
+        QVERIFY(t.click(button));
+        QTRY_COMPARE(t.cloud->heldTransfers(), 1);
+        QTest::qWait(5);
+        draw(t, 200);
+        t.cloud->releaseTransfers();
+        QTRY_COMPARE(version(t, 0), 3);
+        t.settle();
+        QVERIFY(isOn(t, button));
+
+        // Cancelled: still something to update, and it can be tried again.
+        t.cloud->holdTransfers();
+        QVERIFY(t.click(button));
+        QTRY_COMPARE(t.cloud->heldTransfers(), 1);
+        QMetaObject::invokeMethod(cloud, "cancelTransfer");
+        t.settle();
+        QCOMPARE(version(t, 0), 3);
+        QVERIFY(isOn(t, button));
+        QVERIFY(!isBusy(t, button));
+        t.cloud->releaseTransfers();
+        QVERIFY(t.click(button));
+        QTRY_COMPARE(version(t, 0), 4);
+        t.settle();
+        QVERIFY(!isOn(t, button));
+
+        // It stays like this after closing and opening the board; a new name counts as something new.
+        const auto reopen = [&] { return t.click(QStringLiteral("back")) && QTest::qWaitFor([&] { return t.find(QStringLiteral("home")) != nullptr; }, 3000) && t.openFirst(); };
+        QVERIFY(reopen());
+        QVERIFY(t.find(button));
+        QVERIFY(!isOn(t, button));
+        QVERIFY(t.library->rename(t.session()->boardId(), QStringLiteral("Another name")));
+        t.settle();
+        QVERIFY(isOn(t, button));
+        QVERIFY(reopen());
+        QVERIFY(isOn(t, button));
+        QVERIFY(t.click(button));
+        QTRY_COMPARE(version(t, 0), 5);
+        t.settle();
+        QVERIFY(!isOn(t, button));
+        NO_WARNINGS;
+    }
+
+    // The buttons of a shared board fit beside those at the top right, also while updating.
+    void sharedBoardInSmallWindow() {
+        UiTest t({720, 480});
+        QCOMPARE(openShared(t, 1).size(), 1);
+        draw(t, 120);
+        const auto inside = [&] {
+            const QRectF bar = t.rect(t.find(QStringLiteral("titleBar")));
+            for (const char* n : {"title", "updateSharedBtn", "shareBoardIconBtn"}) {
+                auto* i = t.find(QLatin1String(n));
+                if (!i || !bar.contains(t.rect(i))) return QString::fromLatin1(n);
+            }
+            return t.rect(t.find(QStringLiteral("title"))).right() <= t.rect(t.find(QStringLiteral("updateSharedBtn"))).left() ? t.layoutProblems() : QStringLiteral("title covers the button");
+        };
+        maybeShot(t, QStringLiteral("cloud-small-shared"));
+        QCOMPARE(inside(), QString());
+        t.cloud->holdTransfers();
+        QVERIFY(t.click(QStringLiteral("updateSharedBtn")));
+        QTRY_COMPARE(t.cloud->heldTransfers(), 1);
+        maybeShot(t, QStringLiteral("cloud-small-updating"));
+        QCOMPARE(inside(), QString());
+        t.cloud->releaseTransfers();
+        QTRY_COMPARE(version(t, 0), 2);
+        NO_WARNINGS;
+    }
+
+    // The picture must show what is uploaded, also while the board is still open.
+    void updateRenewsThumbnail() {
+        UiTest t;
+        const QStringList groups = openShared(t, 1);
+        QCOMPARE(groups.size(), 1);
+        const QString bid = singleton(t, "Board")->property("shareLinks").toList()[0].toMap().value(QStringLiteral("sharedBoardId")).toString();
+        const QByteArray first = t.cloud->storedThumbnail(bid);
+        QVERIFY(!QImage::fromData(first).isNull());
+
+        draw(t, 60);
+        QVERIFY(t.click(QStringLiteral("updateSharedBtn")));
+        QTRY_COMPARE(version(t, 0), 2);
+        const QByteArray second = t.cloud->storedThumbnail(bid);
+        QVERIFY(!QImage::fromData(second).isNull());
+        // The thick red stroke is in the new picture only (a thin ellipse of the same color is in both).
+        const auto red = [](const QByteArray& png) {
+            const QImage i = QImage::fromData(png).convertToFormat(QImage::Format_RGB32);
+            int n = 0;
+            for (int y = 0; y < i.height(); ++y) for (int x = 0; x < i.width(); ++x) {
+                const QRgb c = i.pixel(x, y);
+                n += qRed(c) > 180 && qGreen(c) < 90 && qBlue(c) < 90;
+            }
+            return n;
+        };
+        QVERIFY2(red(second) > red(first) + 2000, qPrintable(QStringLiteral("%1 -> %2").arg(red(first)).arg(red(second))));
+
+        // The group shows the board.
+        QVERIFY(t.click(QStringLiteral("back")));
+        QTRY_VERIFY(t.find(QStringLiteral("home")));
+        t.settle(600);
+        openGroupScreen(t, groups[0]);
+        QTRY_VERIFY(t.find(QStringLiteral("sharedBoardCard")));
+        NO_WARNINGS;
+    }
+
+    // A group that has the current version cannot be chosen again.
+    void dialogsOfferOnlyWhatIsNew() {
+        UiTest t;
+        const QStringList groups = openShared(t, 2);
+        QCOMPARE(groups.size(), 2);
+        QObject* cloud = singleton(t, "Cloud");
+        QVERIFY(t.click(QStringLiteral("shareBoardIconBtn")));
+        QVERIFY(t.opened(QStringLiteral("shareBoardDialog")));
+        QVERIFY(!isOn(t, QStringLiteral("shareGroupCheck-0")));
+        QVERIFY(!isOn(t, QStringLiteral("shareGroupCheck-1")));
+        QVERIFY(!isOn(t, QStringLiteral("shareConfirmBtn")));
+        maybeShot(t, QStringLiteral("cloud-share-uptodate"));
+        QVERIFY(t.click(QStringLiteral("shareCancelBtn")));
+
+        // One of the two gets the change through the share dialog.
+        draw(t, 120);
+        QVERIFY(t.click(QStringLiteral("shareBoardIconBtn")));
+        QVERIFY(t.opened(QStringLiteral("shareBoardDialog")));
+        QVERIFY(t.click(QStringLiteral("shareGroupCheck-0")));
+        t.cloud->holdTransfers();
+        QVERIFY(t.click(QStringLiteral("shareConfirmBtn")));
+        QTRY_COMPARE(t.cloud->heldTransfers(), 1);
+        QVERIFY(isBusy(t, QStringLiteral("shareConfirmBtn")));
+        QVERIFY(!isOn(t, QStringLiteral("shareConfirmBtn")));
+        QCOMPARE(t.layoutProblems(), QString());
+        maybeShot(t, QStringLiteral("cloud-sharing"));
+        t.cloud->releaseTransfers();
+        QTRY_VERIFY(!cloud->property("transferActive").toBool());
+        t.settle();
+        QVERIFY(!t.opened(QStringLiteral("shareBoardDialog")));
+
+        // The other one is all that is left to update.
+        QVERIFY(t.click(QStringLiteral("updateSharedBtn")));
+        QVERIFY(t.opened(QStringLiteral("updateSharedDialog")));
+        QVERIFY(isOn(t, QStringLiteral("updateGroupCheck-0")) != isOn(t, QStringLiteral("updateGroupCheck-1")));
+        const int left = isOn(t, QStringLiteral("updateGroupCheck-0")) ? 0 : 1;
+        maybeShot(t, QStringLiteral("cloud-update-one"));
+        QVERIFY(t.click(QStringLiteral("updateGroupCheck-%1").arg(left)));
+        QVERIFY(!isOn(t, QStringLiteral("confirmUpdateShared")));       // none chosen
+        QVERIFY(t.click(QStringLiteral("updateGroupCheck-%1").arg(left)));
+        t.cloud->holdTransfers();
+        QVERIFY(t.click(QStringLiteral("confirmUpdateShared")));
+        QTRY_COMPARE(t.cloud->heldTransfers(), 1);
+        QVERIFY(isBusy(t, QStringLiteral("confirmUpdateShared")));
+        QVERIFY(!isOn(t, QStringLiteral("confirmUpdateShared")));
+        t.cloud->releaseTransfers();
+        QTRY_VERIFY(!cloud->property("transferActive").toBool());
+        t.settle();
+        QCOMPARE(version(t, 0), 2);
+        QCOMPARE(version(t, 1), 2);
+        QVERIFY(!isOn(t, QStringLiteral("updateSharedBtn")));
+
+        // From inside a group: the only board is there already.
+        QVERIFY(t.click(QStringLiteral("back")));
+        QTRY_VERIFY(t.find(QStringLiteral("home")));
+        openGroupScreen(t, groups[0]);
+        QVERIFY(t.click(QStringLiteral("groupShareBtn")));
+        QVERIFY(t.opened(QStringLiteral("shareBoardDialog")));
+        QVERIFY(t.find(QStringLiteral("sharePickedUpToDate")));
+        QVERIFY(!isOn(t, QStringLiteral("shareConfirmBtn")));
+        NO_WARNINGS;
+    }
+
+    void groupScreenDuringTransfers() {
+        UiTest t;
+        const QStringList groups = openShared(t, 1);
+        QCOMPARE(groups.size(), 1);
+        QObject* cloud = singleton(t, "Cloud");
+        QVERIFY(t.click(QStringLiteral("back")));
+        QTRY_VERIFY(t.find(QStringLiteral("home")));
+        openGroupScreen(t, groups[0]);
+        const int boards = int(t.library->boards().size());
+
+        t.cloud->holdTransfers();
+        QVERIFY(t.click(QStringLiteral("sharedBoardCard")));
+        QTRY_COMPARE(t.cloud->heldTransfers(), 1);
+        QVERIFY(t.find(QStringLiteral("previewLoading")));
+        QVERIFY(!isOn(t, QStringLiteral("groupShareBtn")));
+        QCOMPARE(t.layoutProblems(), QString());
+        maybeShot(t, QStringLiteral("cloud-preview-loading"));
+        t.clickAt(t.rect(t.find(QStringLiteral("sharedBoardCard"))).center());
+        QCOMPARE(t.cloud->heldTransfers(), 1);
+        QMetaObject::invokeMethod(cloud, "cancelTransfer");
+        t.settle();
+        QVERIFY(!t.find(QStringLiteral("previewLoading")));
+        QVERIFY(isOn(t, QStringLiteral("groupShareBtn")));
+        QVERIFY(!singleton(t, "Board")->property("isOpen").toBool());
+
+        const QString bid = [&] { QVariantMap row; QMetaObject::invokeMethod(cloud->property("sharedBoards").value<QObject*>(), "get", Q_RETURN_ARG(QVariantMap, row), Q_ARG(int, 0)); return row.value(QStringLiteral("id")).toString(); }();
+        QMetaObject::invokeMethod(cloud, "copySharedBoard", Q_ARG(QString, groups[0]), Q_ARG(QString, bid));
+        QMetaObject::invokeMethod(cloud, "copySharedBoard", Q_ARG(QString, groups[0]), Q_ARG(QString, bid));
+        QTRY_COMPARE(t.cloud->heldTransfers(), 1);
+        t.cloud->releaseTransfers();
+        QTRY_COMPARE(int(t.library->boards().size()), boards + 1);      // one copy
         NO_WARNINGS;
     }
 

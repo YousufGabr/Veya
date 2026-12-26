@@ -46,8 +46,10 @@ FocusScope {
         objectName: "titleBar"
         anchors { left: parent.left; top: parent.top; margins: Theme.margin }
         available: Math.min(Board.isCloudPreview ? 780 : 640, parent.width - actions.width - 3 * Theme.margin)
-        onShareRequested: shareDialog.openForBoard(Board.boardId, Board.title)
+        onShareRequested: { Board.finishText(); shareDialog.openForBoard(Board.boardId, Board.title) }
         onUpdateSharedRequested: {
+            Board.finishText()                    // may be the only change
+            if (!Board.hasUnpushedChanges) return
             if (Board.shareLinks.length === 1) {
                 Cloud.updateSharedBoards(Board.boardId, [Board.shareLinks[0].groupId])
             } else if (Board.shareLinks.length > 1) {

@@ -51,7 +51,7 @@ struct Modules {
     }
     std::shared_ptr<wb::IBoardSession> board(const wb::BoardSnapshot& s = {}, const wb::AssetMap& a = {}) {
         wb::BoardSnapshot b = s;
-        if (b.pens.isEmpty()) b.pens = services.settings->presets().first().pens;
+        if (b.pens.isEmpty()) b.pens = services.settings->penPresets().first().pens;
         if (b.title.isEmpty()) b.title = QStringLiteral("Test");
         const auto id = services.library->add(b, a);
         return id ? services.library->open(*id.value).session : nullptr;

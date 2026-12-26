@@ -2,7 +2,7 @@ import QtQuick
 import Whiteboard.Ui
 import ".."
 
-// Edits one pen of a list, on a board or in a preset.
+// Edits one pen of a list, on a board or in a pen preset.
 Row {
     id: root
     property var pens

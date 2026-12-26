@@ -2,6 +2,7 @@
 #pragma once
 #include "Cloud.h"
 #include <QHash>
+#include <QSet>
 
 namespace wb {
 
@@ -13,6 +14,8 @@ public:
 
     QString filePath() const { return m_filePath; }
     QVector<BoardShareLink> linksForBoard(QUuid localBoardId) const;
+
+    QSet<QString> sharedBoardsOfGroup(const QString& groupId) const;
 
     void upsert(const BoardShareLink& link);
     QVector<QUuid> removeBySharedBoardId(const QString& sharedBoardId);

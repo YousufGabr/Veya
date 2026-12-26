@@ -54,7 +54,7 @@ private slots:
         Whole w(dir.filePath("Boards"));
         AssetMap assets;
         BoardSnapshot b = handwriting(10000);
-        b.pens = w.services->settings->presets().first().pens;
+        b.pens = w.services->settings->penPresets().first().pens;
         QRectF all;
         for (const auto& o : b.objects) all |= worldBounds(*o);
         QByteArray z = b.objects.last()->z;

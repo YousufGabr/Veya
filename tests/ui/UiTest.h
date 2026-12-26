@@ -57,7 +57,7 @@ public:
         std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.modified > b.modified; });
         return v;
     }
-    Result<QUuid> create(const QString& t, const Preset& p) override { return real.create(t, p); }
+    Result<QUuid> create(const QString& t, const BoardStyle& s, const QVector<PenProfile>& p) override { return real.create(t, s, p); }
     Result<QUuid> add(const BoardSnapshot& s, const AssetMap& a) override { return real.add(s, a); }
     OpenResult open(QUuid id) override {
         if (openDelayMs) QThread::msleep(ulong(openDelayMs));

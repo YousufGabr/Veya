@@ -1,7 +1,7 @@
 wb_add_module(ui SOURCES
   AppController.cpp AppController.h BoardController.cpp BoardController.h BoardsModel.cpp BoardsModel.h
   CloudController.cpp CloudController.h ExportController.cpp ExportController.h GroupsModel.cpp GroupsModel.h
-  Images.cpp Images.h Install.cpp KeyMap.cpp KeyMap.h PenList.cpp PenList.h
+  Images.cpp Images.h Install.cpp KeyMap.cpp KeyMap.h PenList.cpp PenList.h PresetList.h
   SettingsController.cpp SettingsController.h SharedBoardsModel.cpp SharedBoardsModel.h
   WindowEvents.cpp WindowEvents.h
   LIBS Qt6::Quick Qt6::Svg)

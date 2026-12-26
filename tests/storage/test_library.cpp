@@ -157,7 +157,7 @@ private slots:
         QVERIFY(second != first);
         b.boardId = {};
         b.pens.clear();
-        QCOMPARE(a.open(a.add(b, assets))->pens(), a.settings.presets().first().pens);
+        QCOMPARE(a.open(a.add(b, assets))->pens(), a.settings.penPresets().first().pens);
         assets.insert(QByteArray(32, 'x'), {"wrong", QStringLiteral("image/png")});
         QVERIFY(!a.library.add(b, assets));
         QCOMPARE(a.library.boards().size(), 3);
@@ -220,7 +220,7 @@ private slots:
     }
     void settingsStay() {
         Place p;
-        QUuid second;
+        QUuid second, secondPens;
         {
             App a(p);
             auto& s = a.settings;
@@ -231,18 +231,27 @@ private slots:
             s.setTextFormat({{}, QStringLiteral("Arial"), 31, true, false, true, 0xff000000});
             s.setNoteFormat({{}, QStringLiteral("Georgia"), 12, false, true, false, 0xff000000});
             s.setWindowPlace(QStringLiteral("1 2 800 600"));
-            auto v = s.presets();
-            Preset n = v[0];
-            n.id = second = newId(); n.name = QStringLiteral("Night"); n.style = {0xff101010, Pattern::Dots, 40};
+            auto v = s.backgroundPresets();
+            second = newId();
+            s.setBackgroundPresets(v << BackgroundPreset{second, QStringLiteral("Night"), {0xff101010, Pattern::Dots, 40}});
+            s.setDefaultBackgroundPreset(second);
+            auto w = s.penPresets();
+            PenPreset n = w[0];
+            n.id = secondPens = newId(); n.name = QStringLiteral("Fine");
             n.pens[1].texture = Texture::Ink; n.pens[1].thickness = 1.3f;
-            s.setPresets(v << n);
-            s.setDefaultPreset(second);
+            s.setPenPresets(w << n);
+            s.setDefaultPenPreset(secondPens);
             // The default preset cannot be deleted, and invalid lists are ignored.
-            s.setPresets({v[0]});
-            QCOMPARE(s.presets().size(), 2);
-            auto bad = s.presets(); bad[0].pens = QVector<PenProfile>(11, bad[0].pens[0]);
-            s.setPresets(bad);
-            QCOMPARE(s.presets()[0].pens.size(), 3);
+            s.setBackgroundPresets({v[0]});
+            QCOMPARE(s.backgroundPresets().size(), 2);
+            s.setPenPresets({w[0]});
+            QCOMPARE(s.penPresets().size(), 2);
+            auto bad = s.penPresets(); bad[0].pens = QVector<PenProfile>(11, bad[0].pens[0]);
+            s.setPenPresets(bad);
+            QCOMPARE(s.penPresets()[0].pens.size(), 3);
+            auto far = s.backgroundPresets(); far[0].style.spacing = 5000;
+            s.setBackgroundPresets(far);
+            QCOMPARE(s.backgroundPresets()[0].style.spacing, 32.f);
         }
         App a(p);
         auto& s = a.settings;
@@ -251,12 +260,57 @@ private slots:
         QVERIFY(!s.scribbleToErase() && s.exportPattern() && s.theme() == ThemeMode::Dark);
         QCOMPARE(s.recentColors(), (QVector<QRgb>{0xff010203, 0xffaabbcc}));
         QCOMPARE(s.recentEmoji(), QStringList{QStringLiteral("1f600")});
-        QCOMPARE(s.defaultPreset(), second);
+        QCOMPARE(s.defaultBackgroundPreset(), second);
+        QCOMPARE(s.defaultPenPreset(), secondPens);
         QCOMPARE(s.textFormat(), (TextRun{{}, QStringLiteral("Arial"), 31, true, false, true, 0xff000000}));
         QCOMPARE(s.noteFormat(), (TextRun{{}, QStringLiteral("Georgia"), 12, false, true, false, 0xff000000}));
         QCOMPARE(s.windowPlace(), QStringLiteral("1 2 800 600"));
-        const Preset n = s.presets()[1];
-        QVERIFY(n.name == u"Night" && n.style == (BoardStyle{0xff101010, Pattern::Dots, 40}) && n.pens[1].texture == Texture::Ink && n.pens[1].thickness == 1.3f);
+        const BackgroundPreset b = s.backgroundPresets()[1];
+        QVERIFY(b.name == u"Night" && b.style == (BoardStyle{0xff101010, Pattern::Dots, 40}));
+        const PenPreset n = s.penPresets()[1];
+        QVERIFY(n.name == u"Fine" && n.pens[1].texture == Texture::Ink && n.pens[1].thickness == 1.3f);
+    }
+    // A preset used to hold a background and pens together.
+    void oldPresetsAreSeparated() {
+        Place p;
+        QVERIFY(QDir().mkpath(p.paths.data));
+        const QByteArray old = QByteArray("{'presets':["
+            "{'id':'11111111-1111-4111-8111-111111111111','name':'Default','background':'#ffffff','pattern':'none','spacing':32,"
+             "'pens':[{'id':'aaaaaaaa-1111-4111-8111-111111111111','name':'Pen','texture':'pen','thickness':3,'color':'#1f1f1f'}]},"
+            "{'id':'22222222-2222-4222-8222-222222222222','name':'Maths','background':'#14213d','pattern':'grid','spacing':48,"
+             "'pens':[{'id':'bbbbbbbb-1111-4111-8111-111111111111','name':'Chalk','texture':'pencil','thickness':6,'color':'#ffffff'},"
+                     "{'id':'cccccccc-1111-4111-8111-111111111111','name':'Mark','texture':'highlighter','thickness':20,'color':'#ffe600'}]}],"
+            "'defaultPreset':'22222222-2222-4222-8222-222222222222'}").replace('\'', '"');
+        QVERIFY(setBytes(p.paths.settingsFile, old));
+        const QUuid first(QStringLiteral("11111111-1111-4111-8111-111111111111")), maths(QStringLiteral("22222222-2222-4222-8222-222222222222"));
+        const auto check = [&](Settings& s) {
+            QCOMPARE(s.backgroundPresets().size(), 2);
+            QCOMPARE(s.backgroundPresets()[0].id, first);
+            QCOMPARE(s.backgroundPresets()[1].name, QStringLiteral("Maths"));
+            QCOMPARE(s.backgroundPresets()[1].style, (BoardStyle{0xff14213d, Pattern::Grid, 48}));
+            QCOMPARE(s.defaultBackgroundPreset(), maths);
+            QCOMPARE(s.penPresets().size(), 2);
+            QCOMPARE(s.penPresets()[1].name, QStringLiteral("Maths"));
+            QCOMPARE(s.penPresets()[1].pens.size(), 2);
+            QCOMPARE(s.penPresets()[1].pens[0].name, QStringLiteral("Chalk"));
+            QCOMPARE(s.penPresets()[1].pens[0].texture, Texture::Pencil);
+        };
+        {
+            App a(p);
+            check(a.settings);
+            QCOMPARE(a.settings.defaultPenPreset(), maths);
+            a.settings.setDefaultPenPreset(first);           // from now on on its own
+        }
+        {
+            App a(p);
+            check(a.settings);                               // read from the new entries, not once more from the old ones
+            QCOMPARE(a.settings.defaultPenPreset(), first);
+            a.settings.setPenPresets({a.settings.penPresets()[0]});
+        }
+        App a(p);
+        QCOMPARE(a.settings.penPresets().size(), 1);         // deleted ones do not come back
+        QCOMPARE(a.settings.backgroundPresets().size(), 2);
+        QVERIFY(bytes(p.paths.settingsFile).contains("\"defaultPreset\""));   // an older version still finds its own
     }
     void settingsDamaged_data() {
         QTest::addColumn<QByteArray>("text");
@@ -278,8 +332,11 @@ private slots:
             App a(p);
             QCOMPARE(a.settings.mouseTool(), ToolId::Select);
             QCOMPARE(a.settings.eraserSizePx(), 24.f);
-            QCOMPARE(a.settings.presets().size(), 1);
-            QCOMPARE(a.settings.defaultPreset(), a.settings.presets()[0].id);
+            QCOMPARE(a.settings.backgroundPresets().size(), 1);
+            QCOMPARE(a.settings.defaultBackgroundPreset(), a.settings.backgroundPresets()[0].id);
+            QCOMPARE(a.settings.penPresets().size(), 1);
+            QCOMPARE(a.settings.penPresets()[0].pens.size(), 3);
+            QCOMPARE(a.settings.defaultPenPreset(), a.settings.penPresets()[0].id);
             a.settings.setMouseTool(ToolId::Pan);
         }
         const auto kept = p.files(p.paths.data).filter(QStringLiteral("damaged"));

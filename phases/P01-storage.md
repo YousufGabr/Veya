@@ -55,8 +55,8 @@ CREATE TABLE thumb   (id INTEGER PRIMARY KEY CHECK (id = 1), png BLOB);
 
 ### 6. Settings and presets
 - JSON written with `QSaveFile`. A damaged file is renamed and defaults are used.
-- Default preset: white background, no pattern, one black normal pen, one grey pencil, one yellow highlighter.
-- 1 to 10 pens per preset. There is always exactly one default preset, and it cannot be deleted.
+- Backgrounds and pens have separate presets. Default background: white, no pattern. Default pens: one black normal pen, one grey pencil, one yellow highlighter.
+- 1 to 10 pens per pen preset. There is always exactly one default preset of each kind, and it cannot be deleted.
 
 ## Gate
 - [ ] Contract tests pass.

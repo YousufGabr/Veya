@@ -102,8 +102,8 @@ Items marked **(proposed)** are suggestions that have not been confirmed yet. Ev
 
 ## 10. Whiteboard presets
 
-- A preset saves the background color, background pattern, number of pens and each pen's settings.
-- Users can have multiple presets, but only one can be the default.
+- Backgrounds and pens have separate presets: a background preset saves the background color and pattern, a pen preset saves the number of pens and each pen's settings.
+- Users can have multiple presets of each kind, but only one of each can be the default.
 
 ## 11. Storage and autosave
 
@@ -128,7 +128,7 @@ Items marked **(proposed)** are suggestions that have not been confirmed yet. Ev
 | Setting | Default |
 |---|---|
 | Storage path for whiteboards | App default folder |
-| Default whiteboard preset | One preset |
+| Default whiteboard presets | One background preset and one pen preset |
 | Mouse mode | Selection |
 | Tablet mode | Draw |
 | Scribble to erase | On |

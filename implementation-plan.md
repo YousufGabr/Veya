@@ -195,8 +195,10 @@ CREATE TABLE thumb   (id INTEGER PRIMARY KEY CHECK (id = 1), png BLOB);
 - Deleting asks first, then sends the file to the Windows Recycle Bin and shows an Undo message.
 - Settings and presets are JSON in the app data folder, written atomically with `QSaveFile`.
 - **Portable copy:** if `portable.ini` is next to the program, settings, backups and the default boards folder live in `Data\` beside it, and nothing is written elsewhere.
-- A preset holds background color, pattern (none, dots, grid, lines), pattern spacing and 1 to 10 pens. Exactly one preset is the default; it cannot be deleted until another is chosen.
-- A new board copies the preset. Editing the preset later does not change existing boards.
+- There are two kinds of preset, each with its own list: a background preset holds the color, pattern (none, dots, grid, lines) and pattern spacing; a pen preset holds 1 to 10 pens. Exactly one preset of each kind is the default; it cannot be deleted until another is chosen.
+- A new board copies one background preset and one pen preset. Editing a preset later does not change existing boards. An open board can be given another preset of either kind.
+- A board copied from a group keeps its background and gets the default pen preset of the user who copies it.
+- Combined presets of earlier versions become one of each kind, with the same name.
 
 ### 5.6 Sharing format
 
@@ -339,7 +341,7 @@ Style: light, rounded, with a floating toolbar as in Microsoft Whiteboard. Anima
 
 ### 9.1 Screens
 
-- **Home:** grid of boards with thumbnails, New board (default preset, or choose one), rename in place, delete, sort by date or name, search, Settings.
+- **Home:** grid of boards with thumbnails, New board (default presets, or choose a background and pens), rename in place, delete, sort by date or name, search, Settings.
 - **Board:** bottom toolbar (select, pens, eraser, shapes, text, note, emoji, insert), back and title at top left, undo, redo and export at top right, zoom control at bottom right, saved status next to the title.
 - **Emoji picker:** categories, search by name, and recently used. Pictures load only as they scroll into view.
 - **Sticky notes:** a row of note colors. Text shrinks to fit the note, as in Microsoft Whiteboard, and can be formatted like any other text.

@@ -22,6 +22,8 @@ class AppController final : public QObject {
     Q_PROPERTY(QString folder READ folder NOTIFY folderChanged)
     Q_PROPERTY(QRect windowPlace READ windowPlace CONSTANT)   // where the window opens
     Q_PROPERTY(double folderProgress READ folderProgress NOTIFY folderChanged)  // below 0: not moving
+    Q_PROPERTY(int boardBackground READ boardBackground NOTIFY boardPresetsChanged)  // index of the preset that the open board
+    Q_PROPERTY(int boardPens READ boardPens NOTIFY boardPresetsChanged)              // looks like, or -1
 public:
     AppController(Services&, WindowEvents&, BoardController&);
     ~AppController() override;
@@ -38,6 +40,8 @@ public:
     QString folder() const;
     QRect windowPlace();
     double folderProgress() const { return m_folderProgress; }
+    int boardBackground() const;
+    int boardPens() const;
 
     Q_INVOKABLE void attachWindow(QQuickWindow*);   // also shows a message that came before the window
     Q_INVOKABLE void attachCanvas(QQuickItem*);     // by the board screen; opens the waiting board. Null: it goes away
@@ -47,7 +51,9 @@ public:
     Q_INVOKABLE void leaveAnyway();                 // after problem "notSaved"
     Q_INVOKABLE bool mayClose();                    // for the window; false: a question is shown
 
-    Q_INVOKABLE void createBoard(int preset = -1);  // -1 = default preset. Opens it
+    Q_INVOKABLE void createBoard(int background = -1, int pens = -1);  // indexes of presets, -1 = the default one. Opens it
+    Q_INVOKABLE void useBackgroundPreset(int index);   // for the open board; can be undone there
+    Q_INVOKABLE void usePenPreset(int index);          // offers to bring back pens that are in no preset
     Q_INVOKABLE void openBoard(const QString& id);
     Q_INVOKABLE void openLocalBoard(const QString& id);  // also works when closing a cloud preview
     void openPreviewSession(std::shared_ptr<IBoardSession> session, const SharedBoard& meta);
@@ -74,6 +80,7 @@ signals:
     void reducedMotionChanged();
     void darkChanged();
     void folderChanged();
+    void boardPresetsChanged();
     void message(QString text, QString action);
     // kind: "damaged", "inUse", "failed", "notSaved". backup: time of the newest one, or empty
     void problem(QString kind, QString text, QString id, QString backup);
@@ -94,6 +101,7 @@ private:
     QString m_screen = QStringLiteral("home");
     int m_settingsPage = 0;
     QUuid m_pending;
+    QUuid m_usedBackground, m_usedPens;     // presets chosen last, to tell equal ones apart
     std::shared_ptr<IBoardSession> m_pendingPreview;
     SharedBoard m_pendingPreviewMeta;
     QPointer<QQuickWindow> m_window;

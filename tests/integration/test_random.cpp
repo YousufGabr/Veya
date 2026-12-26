@@ -19,7 +19,7 @@ private slots:
         Modules::clear();
         QTemporaryDir dir;
         Whole w(dir.filePath("Boards"));
-        const auto id = w.services->library->create(QStringLiteral("Board"), w.services->settings->presets().first());
+        const auto id = w.services->library->create(QStringLiteral("Board"), w.services->settings->backgroundPresets().first().style, w.services->settings->penPresets().first().pens);
         QVERIFY(id);
         QVector<double> memory;
         for (int n = 0; n < 40; ++n) {
@@ -39,7 +39,7 @@ private slots:
         QTemporaryDir dir;
         Whole w(dir.filePath("Boards"));
         // The home screen is full from the start, so that further boards need no further cards.
-        for (int n = 0; n < 40; ++n) QVERIFY(w.services->library->create(QStringLiteral("Old %1").arg(n), w.services->settings->presets().first()));
+        for (int n = 0; n < 40; ++n) QVERIFY(w.services->library->create(QStringLiteral("Old %1").arg(n), w.services->settings->backgroundPresets().first().style, w.services->settings->penPresets().first().pens));
         QVector<double> memory;
         QElapsedTimer t;
         t.start();

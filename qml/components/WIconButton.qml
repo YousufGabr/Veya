@@ -10,6 +10,7 @@ T.Button {
     property string hint
     property string shortcut
     property bool active
+    property bool busy                    // a turning circle in place of the icon
     implicitWidth: Theme.cell; implicitHeight: Theme.cell
     focusPolicy: Qt.TabFocus
     hoverEnabled: true
@@ -18,7 +19,9 @@ T.Button {
     Accessible.checkable: active
     Accessible.checked: active
     contentItem: Item {
+        Spinner { visible: b.busy; anchors.centerIn: parent }
         Icon {
+            visible: !b.busy
             anchors.centerIn: parent
             name: b.iconName
             color: !b.enabled ? Theme.disabled : b.active ? Theme.accent : b.iconColor

@@ -102,7 +102,12 @@ struct BoardShareLink {
     QString sharedBoardId;
     int version = 1;
     qint64 uploadedModified = 0;  // compared against local BoardInfo::modified
+    QString uploadedTitle;        // renaming does not count as modified; empty in links from older versions
     bool operator==(const BoardShareLink&) const = default;
+    // Whether the local board is no longer the uploaded one. A restored backup is older, but differs as well.
+    bool isOutdated(qint64 modified, const QString& title) const {
+        return modified != uploadedModified || (!uploadedTitle.isEmpty() && title != uploadedTitle);
+    }
 };
 
 struct ShareAssetMeta {
@@ -164,6 +169,7 @@ public:
     virtual void openPreview(const QString& gid, const QString& bid,
                              std::function<void(double)> progress,
                              std::function<void(std::shared_ptr<IBoardSession>, SharedBoard, CloudError)>) = 0;
+    // The copy keeps the background, but gets the default pens of this user.
     virtual void copyToLocal(const QString& gid, const QString& bid, IBoardLibrary&,
                              std::function<void(double)> progress,
                              std::function<void(QUuid localId, CloudError)>) = 0;

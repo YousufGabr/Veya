@@ -16,7 +16,7 @@ All screens and controls: simple, similar to Microsoft Whiteboard, and smooth wi
 - Style: light, rounded corners, soft shadows, animations of 120 to 180 ms that follow the Windows setting for reduced animations. No animation may repeat endlessly, because the app must use no resources when idle.
 
 ### 2. Home
-Grid of boards with thumbnail, title and date. New board (default preset, or a menu to choose one). Rename in place, delete with an Undo message, search, sort by date or name, Settings. A friendly empty state. Only visible thumbnails are loaded.
+Grid of boards with thumbnail, title and date. New board (default presets, or a menu to choose a background and pens). Rename in place, delete with an Undo message, search, sort by date or name, Settings. A friendly empty state. Only visible thumbnails are loaded.
 
 ### 3. Board
 - **Bottom toolbar:** select, up to 10 pens and "+", eraser, shapes, text, note, emoji, insert. Pens show their color and texture. On a small window, extra items move into a menu.
@@ -33,7 +33,7 @@ Grid of boards with thumbnail, title and date. New board (default preset, or a m
 | Page | Content |
 |---|---|
 | General | Storage folder with the choice to move boards, thickness when resizing, scribble to erase |
-| Presets | Create, edit, duplicate, delete, choose the default. Background, pattern, pens |
+| Presets | Two lists, backgrounds and pens. Create, edit, duplicate, delete, choose the default. The board itself has a menu to use another one |
 | Mouse and tablet | Mode of each device, input system, action of each pen button, a "press the button now" display, and a note that WinTab is better for two separate buttons |
 | Export | Include background pattern |
 | About | Version, GPLv3, third-party notices |

@@ -45,11 +45,16 @@ public:
     void setRecentColors(QVector<QRgb>) override;
     QStringList recentEmoji() const override { return m_emoji; }
     void setRecentEmoji(QStringList) override;
-    QVector<Preset> presets() const override { return m_presets; }
-    void setPresets(QVector<Preset>) override;      // ignored if invalid or if the default preset is missing
-    QUuid defaultPreset() const override { return m_defaultPreset; }
-    void setDefaultPreset(QUuid) override;
-    Preset defaultPresetValue() const;
+    // Lists are ignored if they are invalid or if the default preset is missing.
+    QVector<BackgroundPreset> backgroundPresets() const override { return m_backgrounds; }
+    void setBackgroundPresets(QVector<BackgroundPreset>) override;
+    QUuid defaultBackgroundPreset() const override { return m_defaultBackground; }
+    void setDefaultBackgroundPreset(QUuid) override;
+    QVector<PenPreset> penPresets() const override { return m_penPresets; }
+    void setPenPresets(QVector<PenPreset>) override;
+    QUuid defaultPenPreset() const override { return m_defaultPenPreset; }
+    void setDefaultPenPreset(QUuid) override;
+    QVector<PenProfile> defaultPens() const;        // those of the default pen preset
 
 private:
     void touched(const QString& key);
@@ -62,8 +67,9 @@ private:
     float m_eraser = 24;
     QVector<QRgb> m_colors;
     QStringList m_emoji;
-    QVector<Preset> m_presets;
-    QUuid m_defaultPreset;
+    QVector<BackgroundPreset> m_backgrounds;
+    QVector<PenPreset> m_penPresets;
+    QUuid m_defaultBackground, m_defaultPenPreset;
 };
 
 }  // namespace wb

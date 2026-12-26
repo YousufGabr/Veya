@@ -118,8 +118,19 @@ void CloudController::setBusy(bool b) {
     emit busyChanged();
 }
 
+void CloudController::beginTransfer(const QString& kind, const QString& boardId, const QString& label) {
+    ++m_transferRun;
+    m_transferKind = kind;
+    m_transferBoardId = boardId;
+    setTransfer(true, 0.0, label);
+}
+
 void CloudController::setTransfer(bool active, double progress, const QString& label) {
     m_transferActive = active;
+    if (!active) {
+        m_transferKind.clear();
+        m_transferBoardId.clear();
+    }
     m_transferProgress = std::clamp(progress, 0.0, 1.0);
     m_transferLabel = label;
     emit transferChanged();
@@ -139,6 +150,12 @@ void CloudController::clearError() {
     if (m_lastError.isEmpty()) return;
     m_lastError.clear();
     emit lastErrorChanged();
+}
+
+void CloudController::setBoardsLoading(bool l) {
+    if (m_boardsLoading == l) return;
+    m_boardsLoading = l;
+    emit boardsLoadingChanged();
 }
 
 BoardSort CloudController::sortEnum() const {
@@ -344,10 +361,13 @@ void CloudController::leaveGroup(const QString& gid) {
 
 void CloudController::loadMembers(const QString& gid) {
     if (!m_cloud || !signedIn() || gid.isEmpty()) return;
+    m_membersLoading = true;
+    emit membersChanged();
     QPointer<CloudController> self(this);
     m_cloud->listMembers(gid, [self, gid](QVector<GroupMember> members, CloudError err) {
         if (!self) return;
-        if (err) { self->reportError(err); return; }
+        self->m_membersLoading = false;
+        if (err) { emit self->membersChanged(); self->reportError(err); return; }
         QVariantList out;
         out.reserve(members.size());
         for (const GroupMember& m : members) {
@@ -402,10 +422,13 @@ void CloudController::removeMember(const QString& gid, const QString& uid) {
 
 void CloudController::loadInvites(const QString& gid) {
     if (!m_cloud || !signedIn() || gid.isEmpty()) return;
+    m_invitesLoading = true;
+    emit invitesChanged();
     QPointer<CloudController> self(this);
     m_cloud->listInvites(gid, [self](QVector<GroupInvite> invites, CloudError err) {
         if (!self) return;
-        if (err) { self->reportError(err); return; }
+        self->m_invitesLoading = false;
+        if (err) { emit self->invitesChanged(); self->reportError(err); return; }
         QVariantList out;
         out.reserve(invites.size());
         for (const GroupInvite& inv : invites) {
@@ -493,11 +516,17 @@ void CloudController::setBoardSearch(const QString& search) {
 void CloudController::refreshGroupBoards() {
     if (!m_cloud || !signedIn() || m_currentGroupId.isEmpty()) return;
     const QString gid = m_currentGroupId;
+    const int request = ++m_boardsRequest;
+    setBoardsLoading(true);
     QPointer<CloudController> self(this);
-    m_cloud->listBoards(gid, sortEnum(), m_boardSearch, [self, gid](QVector<SharedBoard> boards, CloudError err) {
-        if (!self || self->m_currentGroupId != gid) return;
-        if (err) { self->reportError(err); return; }
-        self->m_sharedBoards.setBoards(std::move(boards));
+    m_cloud->listBoards(gid, sortEnum(), m_boardSearch, [self, gid, request](QVector<SharedBoard> boards, CloudError err) {
+        if (!self) return;
+        const bool newest = request == self->m_boardsRequest;
+        if (self->m_currentGroupId == gid) {
+            if (err) self->reportError(err);
+            else self->m_sharedBoards.setBoards(std::move(boards));
+        }
+        if (newest) self->setBoardsLoading(false);   // after the boards, so that "no boards" does not flash up
     });
 }
 
@@ -597,34 +626,41 @@ void CloudController::deleteSharedBoard(const QString& gid, const QString& bid) 
 }
 
 void CloudController::cancelTransfer() {
-    m_transferCancelled = true;
+    ++m_transferRun;                               // whatever still arrives for the cancelled one is ignored
     if (m_cloud) m_cloud->cancelTransfer();
     setTransfer(false, 0.0, {});
 }
 
 // ---- Multi-group sharing & updates
 
-qint64 CloudController::localBoardModified(QUuid id) const {
-    if (id.isNull()) return 0;
-    if (m_board.session() && !m_board.isCloudPreview() && m_board.session()->boardId() == id) {
-        return m_board.session()->snapshot().modified;
+bool CloudController::isOpenLocally(QUuid id) const {
+    return m_board.session() && !m_board.isCloudPreview() && m_board.session()->boardId() == id;
+}
+
+BoardInfo CloudController::localBoard(QUuid id) const {
+    if (id.isNull()) return {};
+    for (BoardInfo b : m_services.library->boards()) {
+        if (b.id != id) continue;
+        if (isOpenLocally(id)) {
+            b.modified = m_board.session()->snapshot().modified;
+            b.title = m_board.session()->title();
+        }
+        return b;
     }
-    for (const BoardInfo& b : m_services.library->boards()) {
-        if (b.id == id) return b.modified;
-    }
-    return 0;
+    return {};
 }
 
 QVariantList CloudController::linksForBoard(const QString& localBoardId) const {
     if (!m_cloud) return {};
     const QUuid uid = QUuid::fromString(localBoardId);
     if (uid.isNull()) return {};
-    const qint64 modified = localBoardModified(uid);
-    const bool openDirty = m_board.session() && !m_board.isCloudPreview() &&
-                           m_board.session()->boardId() == uid && m_board.hasUnpushedChanges();
+    if (isOpenLocally(uid)) return m_board.shareLinks();
+    const QVector<BoardShareLink> links = m_cloud->linksForBoard(uid);
+    if (links.isEmpty()) return {};
+    const BoardInfo local = localBoard(uid);
     QVariantList out;
-    for (const BoardShareLink& link : m_cloud->linksForBoard(uid)) {
-        const bool hasLocalChanges = (modified > link.uploadedModified) || openDirty;
+    for (const BoardShareLink& link : links) {
+        const bool hasLocalChanges = link.isOutdated(local.modified, local.title);
         out.append(QVariantMap{
             {QStringLiteral("groupId"), link.groupId},
             {QStringLiteral("groupName"), link.groupName},
@@ -644,16 +680,8 @@ CloudController::ExtractedBoard CloudController::extractLocalBoard(QUuid localId
         return out;
     }
 
-    // Grab cached thumbnail from library first as fallback
-    for (const BoardInfo& b : m_services.library->boards()) {
-        if (b.id == localId && !b.thumbnail.isEmpty()) {
-            out.thumbnail = QImage::fromData(b.thumbnail, "PNG");
-            break;
-        }
-    }
-
     // Case 1: board is currently open in BoardController
-    if (m_board.session() && !m_board.isCloudPreview() && m_board.session()->boardId() == localId) {
+    if (isOpenLocally(localId)) {
         m_board.finishAndFlush();
         IBoardSession& s = *m_board.session();
         out.snapshot = s.snapshot();
@@ -674,7 +702,7 @@ CloudController::ExtractedBoard CloudController::extractLocalBoard(QUuid localId
 }
 
 void CloudController::shareLocalBoard(const QString& localBoardId, const QStringList& groupIds) {
-    if (!m_cloud || !signedIn() || groupIds.isEmpty()) return;
+    if (!m_cloud || !signedIn() || groupIds.isEmpty() || m_transferActive) return;
     const QUuid localId = QUuid::fromString(localBoardId);
     ExtractedBoard ex = extractLocalBoard(localId);
     if (!ex.error.isEmpty()) {
@@ -682,17 +710,18 @@ void CloudController::shareLocalBoard(const QString& localBoardId, const QString
         emit shareFinished(false);
         return;
     }
-    runUploadQueue(localId, std::move(ex.snapshot), std::move(ex.assets), std::move(ex.thumbnail), groupIds, false);
+    upload(localId, std::move(ex), groupIds, false);
 }
 
 void CloudController::updateSharedBoards(const QString& localBoardId, const QStringList& groupIds) {
-    if (!m_cloud || !signedIn()) return;
+    if (!m_cloud || !signedIn() || m_transferActive) return;
     const QUuid localId = QUuid::fromString(localBoardId);
-    QStringList targets = groupIds;
-    if (targets.isEmpty()) {
-        for (const BoardShareLink& l : m_cloud->linksForBoard(localId)) {
-            targets.append(l.groupId);
-        }
+    if (isOpenLocally(localId)) m_board.finishText();
+    QStringList targets;                           // only where there is something new
+    for (const QVariant& v : linksForBoard(localBoardId)) {
+        const QVariantMap l = v.toMap();
+        const QString gid = l.value(QStringLiteral("groupId")).toString();
+        if (l.value(QStringLiteral("hasLocalChanges")).toBool() && (groupIds.isEmpty() || groupIds.contains(gid))) targets.append(gid);
     }
     if (targets.isEmpty()) return;
 
@@ -702,7 +731,22 @@ void CloudController::updateSharedBoards(const QString& localBoardId, const QStr
         emit shareFinished(false);
         return;
     }
-    runUploadQueue(localId, std::move(ex.snapshot), std::move(ex.assets), std::move(ex.thumbnail), targets, true);
+    upload(localId, std::move(ex), targets, true);
+}
+
+void CloudController::upload(QUuid localId, ExtractedBoard ex, QStringList groupIds, bool updateOnly) {
+    beginTransfer(updateOnly ? QStringLiteral("update") : QStringLiteral("share"), localId.toString(QUuid::WithoutBraces),
+                  updateOnly ? tr("Updating shared board…") : tr("Sharing board…"));
+    const auto start = [this, localId, ex = std::move(ex), groupIds = std::move(groupIds), updateOnly](QImage picture) {
+        if (picture.isNull()) picture = QImage::fromData(localBoard(localId).thumbnail, "PNG");
+        runUploadQueue(localId, ex.snapshot, ex.assets, std::move(picture), groupIds, updateOnly);
+    };
+    // The library renews its picture of a board only when the board is left, so an open one is drawn now.
+    if (!isOpenLocally(localId)) { start({}); return; }
+    QPointer<CloudController> self(this);
+    m_board.drawThumbnail([self, start, run = m_transferRun](const QImage& picture) {
+        if (self && run == self->m_transferRun) start(picture);
+    });
 }
 
 void CloudController::runUploadQueue(QUuid localId, BoardSnapshot snap, AssetMap assets, QImage thumb,
@@ -714,6 +758,8 @@ void CloudController::runUploadQueue(QUuid localId, BoardSnapshot snap, AssetMap
         QImage thumb;
         QStringList groupIds;
         bool updateOnly = false;
+        int run = 0;                               // the transfer it belongs to
+        bool stopped = false;
         int index = 0;
         int succeeded = 0;
         QString lastGroupName;
@@ -727,19 +773,18 @@ void CloudController::runUploadQueue(QUuid localId, BoardSnapshot snap, AssetMap
     state->thumb = std::move(thumb);
     state->groupIds = std::move(groupIds);
     state->updateOnly = updateOnly;
+    state->run = m_transferRun;
     state->existingLinks = m_cloud->linksForBoard(localId);
-
-    m_transferCancelled = false;
-    setTransfer(true, 0.0, updateOnly ? tr("Updating shared board…") : tr("Sharing board…"));
 
     QPointer<CloudController> self(this);
     auto step = std::make_shared<std::function<void()>>();
     *step = [self, state, step]() {
         if (!self || !self->m_cloud) return;
         const int total = int(state->groupIds.size());
-        if (self->m_transferCancelled || state->index >= total) {
-            const bool ok = !self->m_transferCancelled && state->succeeded > 0;
-            self->setTransfer(false, 0.0, {});
+        const bool cancelled = state->stopped || state->run != self->m_transferRun;
+        if (cancelled || state->index >= total) {
+            const bool ok = !cancelled && state->succeeded > 0;
+            if (state->run == self->m_transferRun) self->setTransfer(false, 0.0, {});   // not one started since
             self->syncUser();
             emit self->authChanged();
             self->m_board.refreshShareLinks();
@@ -772,8 +817,8 @@ void CloudController::runUploadQueue(QUuid localId, BoardSnapshot snap, AssetMap
                                   : tr("Sharing (%1/%2)…").arg(idx + 1).arg(total);
         self->setTransfer(true, double(idx) / double(total), label);
 
-        const auto progressCb = [self, idx, total, label](double p) {
-            if (!self || self->m_transferCancelled) return;
+        const auto progressCb = [self, idx, total, label, run = state->run](double p) {
+            if (!self || run != self->m_transferRun) return;
             self->setTransfer(true, (double(idx) + std::clamp(p, 0.0, 1.0)) / double(total), label);
         };
 
@@ -788,7 +833,7 @@ void CloudController::runUploadQueue(QUuid localId, BoardSnapshot snap, AssetMap
             if (err) {
                 self->reportError(err);
                 if (err.code == CloudErrorCode::Cancelled) {
-                    self->m_transferCancelled = true;
+                    state->stopped = true;
                 }
             } else {
                 state->succeeded += 1;
@@ -813,18 +858,18 @@ void CloudController::runUploadQueue(QUuid localId, BoardSnapshot snap, AssetMap
 // ---- Preview & copy
 
 void CloudController::openPreview(const QString& gid, const QString& bid) {
-    if (!m_cloud || !signedIn() || gid.isEmpty() || bid.isEmpty()) return;
-    m_transferCancelled = false;
-    setTransfer(true, 0.0, tr("Loading preview…"));
+    if (!m_cloud || !signedIn() || gid.isEmpty() || bid.isEmpty() || m_transferActive) return;
+    beginTransfer(QStringLiteral("preview"), bid, tr("Loading preview…"));
+    const int run = m_transferRun;
     QPointer<CloudController> self(this);
     m_cloud->openPreview(
         gid, bid,
-        [self](double p) {
-            if (!self || self->m_transferCancelled) return;
+        [self, run](double p) {
+            if (!self || run != self->m_transferRun) return;
             self->setTransfer(true, p, tr("Loading preview…"));
         },
-        [self](std::shared_ptr<IBoardSession> session, SharedBoard meta, CloudError err) {
-            if (!self) return;
+        [self, run](std::shared_ptr<IBoardSession> session, SharedBoard meta, CloudError err) {
+            if (!self || run != self->m_transferRun) return;
             self->setTransfer(false, 0.0, {});
             if (err || !session) {
                 self->reportError(err ? err : CloudError{CloudErrorCode::ServerError, tr("Could not open preview.")});
@@ -841,19 +886,19 @@ void CloudController::copyPreviewToLocal() {
 }
 
 void CloudController::copySharedBoard(const QString& gid, const QString& bid) {
-    if (!m_cloud || !signedIn() || gid.isEmpty() || bid.isEmpty()) return;
-    m_transferCancelled = false;
-    setTransfer(true, 0.0, tr("Copying to My Boards…"));
+    if (!m_cloud || !signedIn() || gid.isEmpty() || bid.isEmpty() || m_transferActive) return;
+    beginTransfer(QStringLiteral("copy"), bid, tr("Copying to My Boards…"));
+    const int run = m_transferRun;
     QPointer<CloudController> self(this);
     m_cloud->copyToLocal(
         gid, bid, *m_services.library,
-        [self](double p) {
-            if (!self || self->m_transferCancelled) return;
+        [self, run](double p) {
+            if (!self || run != self->m_transferRun) return;
             self->setTransfer(true, p, tr("Copying to My Boards…"));
         },
-        [self](QUuid localId, CloudError err) {
+        [self, run](QUuid localId, CloudError err) {
             if (!self) return;
-            self->setTransfer(false, 0.0, {});
+            if (run == self->m_transferRun) self->setTransfer(false, 0.0, {});
             if (err || localId.isNull()) {
                 self->reportError(err ? err : CloudError{CloudErrorCode::ServerError, tr("Could not copy board.")});
                 return;

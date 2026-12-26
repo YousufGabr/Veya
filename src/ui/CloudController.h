@@ -25,20 +25,25 @@ class CloudController final : public QObject {
     Q_PROPERTY(bool hasCurrentGroup READ hasCurrentGroup NOTIFY currentGroupChanged)
     Q_PROPERTY(QVariantMap currentGroup READ currentGroup NOTIFY currentGroupChanged)
     Q_PROPERTY(QVariantList members READ members NOTIFY membersChanged)
+    Q_PROPERTY(bool membersLoading READ membersLoading NOTIFY membersChanged)
     Q_PROPERTY(QVariantList invites READ invites NOTIFY invitesChanged)
+    Q_PROPERTY(bool invitesLoading READ invitesLoading NOTIFY invitesChanged)
 
     // Shared boards & likes
     Q_PROPERTY(wb::SharedBoardsModel* sharedBoards READ sharedBoards CONSTANT)
+    Q_PROPERTY(bool boardsLoading READ boardsLoading NOTIFY boardsLoadingChanged)
     Q_PROPERTY(QString boardSort READ boardSort WRITE setBoardSort NOTIFY boardFilterChanged)
     Q_PROPERTY(QString boardSearch READ boardSearch WRITE setBoardSearch NOTIFY boardFilterChanged)
     Q_PROPERTY(QVariantList likers READ likers NOTIFY likersChanged)
     Q_PROPERTY(bool likersLoading READ likersLoading NOTIFY likersChanged)
 
-    // Activity & transfer state
+    // Activity & transfer state. There is one transfer at a time; starting another meanwhile does nothing.
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool transferActive READ transferActive NOTIFY transferChanged)
     Q_PROPERTY(double transferProgress READ transferProgress NOTIFY transferChanged)
     Q_PROPERTY(QString transferLabel READ transferLabel NOTIFY transferChanged)
+    Q_PROPERTY(QString transferKind READ transferKind NOTIFY transferChanged)        // "share", "update", "preview", "copy" or empty
+    Q_PROPERTY(QString transferBoardId READ transferBoardId NOTIFY transferChanged)  // local for share and update, otherwise shared
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(int linksRevision READ linksRevision NOTIFY linksChanged)
 
@@ -57,10 +62,13 @@ public:
     bool hasCurrentGroup() const { return !m_currentGroupId.isEmpty(); }
     QVariantMap currentGroup() const { return m_currentGroup; }
     QVariantList members() const { return m_members; }
+    bool membersLoading() const { return m_membersLoading; }
     QVariantList invites() const { return m_invites; }
+    bool invitesLoading() const { return m_invitesLoading; }
 
     // Shared boards & likes getters
     SharedBoardsModel* sharedBoards() { return &m_sharedBoards; }
+    bool boardsLoading() const { return m_boardsLoading; }
     QString boardSort() const { return m_boardSort; }
     void setBoardSort(const QString& sort);
     QString boardSearch() const { return m_boardSearch; }
@@ -73,6 +81,8 @@ public:
     bool transferActive() const { return m_transferActive; }
     double transferProgress() const { return m_transferProgress; }
     QString transferLabel() const { return m_transferLabel; }
+    QString transferKind() const { return m_transferKind; }
+    QString transferBoardId() const { return m_transferBoardId; }
     QString lastError() const { return m_lastError; }
     int linksRevision() const { return m_linksRevision; }
 
@@ -132,6 +142,7 @@ signals:
     void membersChanged();
     void invitesChanged();
     void boardFilterChanged();
+    void boardsLoadingChanged();
     void likersChanged();
     void busyChanged();
     void transferChanged();
@@ -148,19 +159,22 @@ private:
     struct ExtractedBoard {
         BoardSnapshot snapshot;
         AssetMap assets;
-        QImage thumbnail;
         QString error;
     };
 
     void onAuthChanged();
     void syncUser();
     void setBusy(bool busy);
+    void setBoardsLoading(bool);
+    void beginTransfer(const QString& kind, const QString& boardId, const QString& label);
     void setTransfer(bool active, double progress = 0.0, const QString& label = {});
     void reportError(const CloudError& err);
     void clearError();
     BoardSort sortEnum() const;
-    qint64 localBoardModified(QUuid id) const;
+    bool isOpenLocally(QUuid id) const;
+    BoardInfo localBoard(QUuid id) const;          // null id if there is none
     ExtractedBoard extractLocalBoard(QUuid localId);
+    void upload(QUuid localId, ExtractedBoard, QStringList groupIds, bool updateOnly);
     void runUploadQueue(QUuid localId, BoardSnapshot snap, AssetMap assets, QImage thumb,
                         QStringList groupIds, bool updateOnly);
 
@@ -178,18 +192,24 @@ private:
     QVariantMap m_currentGroup;
     QVariantList m_members;
     QVariantList m_invites;
+    bool m_membersLoading = false;
+    bool m_invitesLoading = false;
 
     SharedBoardsModel m_sharedBoards;
     QString m_boardSort = QStringLiteral("updated");
     QString m_boardSearch;
+    bool m_boardsLoading = false;
+    int m_boardsRequest = 0;                       // the newest one
     QVariantList m_likers;
     bool m_likersLoading = false;
 
     bool m_busy = false;
     bool m_transferActive = false;
-    bool m_transferCancelled = false;
     double m_transferProgress = 0.0;
     QString m_transferLabel;
+    QString m_transferKind;
+    QString m_transferBoardId;
+    int m_transferRun = 0;                         // changes with every transfer and when one is cancelled
     QString m_lastError;
     int m_linksRevision = 0;
 };

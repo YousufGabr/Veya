@@ -130,7 +130,7 @@ void BoardController::refreshShareLinks() {
         const QUuid bid = m_session->boardId();
         const qint64 modified = m_session->snapshot().modified;
         for (const BoardShareLink& l : m_services.cloud->linksForBoard(bid)) {
-            const bool dirty = (modified > l.uploadedModified) || m_dirtySinceLink;
+            const bool dirty = l.isOutdated(modified, m_session->title()) || m_dirtySinceLink;
             unpushed |= dirty;
             links.append(QVariantMap{
                 {QStringLiteral("groupId"), l.groupId},
@@ -169,6 +169,19 @@ void BoardController::takeThumbnail(std::function<void()> done) {
         finish();
     });
 }
+
+void BoardController::drawThumbnail(std::function<void(QImage)> done) {
+    auto once = std::make_shared<std::function<void(QImage)>>(std::move(done));
+    const auto finish = [once](const QImage& i) { if (*once) { const auto f = std::exchange(*once, nullptr); f(i); } };
+    const bool possible = m_session && m_canvas;
+    QTimer::singleShot(possible ? 10000 : 0, this, [finish] { finish({}); });
+    if (!possible) return;
+    // The canvas does not answer for a board that has been closed.
+    connect(this, &BoardController::openChanged, this, [finish] { finish({}); }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    m_canvas->requestThumbnail({480, 300}, finish);
+}
+
+void BoardController::finishText() { if (m_session) m_services.textEditing->commit(); }
 
 void BoardController::end() {
     if (!m_session) return;
@@ -299,8 +312,11 @@ QVariantMap BoardController::style() const {
     return {{QStringLiteral("background"), QColor(s.background)}, {QStringLiteral("pattern"), int(s.pattern)}, {QStringLiteral("spacing"), s.spacing}};
 }
 void BoardController::setStyle(const QVariantMap& v) {
+    if (m_session) setStyle(SettingsController::withStyle(m_session->document().style(), v));
+}
+void BoardController::setStyle(const BoardStyle& after) {
     if (!m_session || readOnly()) return;
-    const BoardStyle before = m_session->document().style(), after = SettingsController::withStyle(before, v);
+    const BoardStyle before = m_session->document().style();
     if (before != after) m_session->document().apply({tr("Background"), {}, std::pair(before, after), {}});
 }
 void BoardController::recolor(const QColor& c) {

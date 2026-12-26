@@ -135,10 +135,15 @@ struct Viewport {
     QPointF center;
     double zoom = 1;           // MinZoom to MaxZoom
 };
-struct Preset {
+// What a new board starts with. Background and pens are chosen independently of each other.
+struct BackgroundPreset {
     QUuid id;
     QString name;
     BoardStyle style;
+};
+struct PenPreset {
+    QUuid id;
+    QString name;
     QVector<PenProfile> pens;  // 1 to MaxPens
 };
 struct BoardSnapshot {

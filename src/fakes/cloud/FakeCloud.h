@@ -25,6 +25,12 @@ public:
     void corruptStoredBoardAsset(const QString& gid, const QString& bid, const AssetHash& hash,
                                  const QByteArray& bytes);
 
+    // Uploads and downloads wait until released, as with a slow connection.
+    void holdTransfers() { m_holdTransfers = true; }
+    int heldTransfers() const { return int(m_heldTransfers.size()); }
+    void releaseTransfers();
+    QByteArray storedThumbnail(const QString& sharedBoardId) const { return m_boards.value(sharedBoardId).thumbnailPng; }
+
     void setMaxMembersPerGroup(int maxMembers) { m_maxMembersPerGroup = maxMembers; }
     void setMaxGroupsPerUser(int maxGroups) { m_maxGroupsPerUser = maxGroups; }
     void setMaxBoardsPerGroup(int maxBoards) { m_maxBoardsPerGroup = maxBoards; }
@@ -122,6 +128,13 @@ private:
     CloudError encodeAndCheckQuota(const BoardSnapshot& snap, const AssetMap& assets,
                                    qint64 previousBoardBytes, QByteArray& outBundle,
                                    qint64& outTotalBytes) const;
+
+    struct HeldTransfer {
+        std::function<void()> run;
+        std::function<void(CloudError)> cancel;
+    };
+    bool m_holdTransfers = false;
+    QVector<HeldTransfer> m_heldTransfers;
 
     bool m_configured = true;
     bool m_offline = false;

@@ -54,7 +54,7 @@ private slots:
         wbtest::Modules m;
         auto& lib = *m.services.library;
         QSignalSpy changed(&lib, &IBoardLibrary::changed);
-        const auto id = lib.create(QStringLiteral("First"), m.services.settings->presets().first());
+        const auto id = lib.create(QStringLiteral("First"), m.services.settings->backgroundPresets().first().style, m.services.settings->penPresets().first().pens);
         QVERIFY(id && !changed.isEmpty());
         QCOMPARE(lib.boards().size(), 1);
         auto r = lib.open(*id.value);
@@ -79,9 +79,11 @@ private slots:
         QVERIFY(s.scribbleToErase() && !s.exportPattern());
         QCOMPARE(s.thicknessPolicy(), ThicknessPolicy::HandwritingOnly);
         QCOMPARE(s.penButton1(), PenAction::Select);
-        QCOMPARE(s.presets().size(), 1);
-        QCOMPARE(s.presets().first().pens.size(), 3);
-        QCOMPARE(s.defaultPreset(), s.presets().first().id);
+        QCOMPARE(s.backgroundPresets().size(), 1);
+        QCOMPARE(s.defaultBackgroundPreset(), s.backgroundPresets().first().id);
+        QCOMPARE(s.penPresets().size(), 1);
+        QCOMPARE(s.penPresets().first().pens.size(), 3);
+        QCOMPARE(s.defaultPenPreset(), s.penPresets().first().id);
         QSignalSpy spy(&s, &ISettings::changed);
         s.setScribbleToErase(false);
         QCOMPARE(spy.count(), 1);
@@ -90,14 +92,31 @@ private slots:
         QCOMPARE(s.eraserSizePx(), 200.f);
         s.setRecentColors(QVector<QRgb>(20, 0xff123456));
         QCOMPARE(s.recentColors().size(), 8);
-        s.setPresets({});
-        QCOMPARE(s.presets().size(), 1);
-        auto p = s.presets();
+        s.setBackgroundPresets({});
+        QCOMPARE(s.backgroundPresets().size(), 1);
+        s.setPenPresets({});
+        QCOMPARE(s.penPresets().size(), 1);
+        auto p = s.penPresets();
         p[0].pens.clear();
-        s.setPresets(p);
-        QCOMPARE(s.presets().first().pens.size(), 3);
-        s.setDefaultPreset(newId());
-        QCOMPARE(s.defaultPreset(), s.presets().first().id);
+        s.setPenPresets(p);
+        QCOMPARE(s.penPresets().first().pens.size(), 3);
+        s.setDefaultPenPreset(newId());
+        QCOMPARE(s.defaultPenPreset(), s.penPresets().first().id);
+        s.setDefaultBackgroundPreset(newId());
+        QCOMPARE(s.defaultBackgroundPreset(), s.backgroundPresets().first().id);
+
+        // Each kind has its own list and its own default.
+        spy.clear();
+        const auto pens = s.penPresets().first().id;
+        const BackgroundPreset night{newId(), QStringLiteral("Night"), {0xff101010, Pattern::Dots, 40}};
+        s.setBackgroundPresets(s.backgroundPresets() << night);
+        s.setDefaultBackgroundPreset(night.id);
+        QCOMPARE(s.defaultBackgroundPreset(), night.id);
+        QCOMPARE(s.defaultPenPreset(), pens);
+        QCOMPARE(s.penPresets().size(), 1);
+        QCOMPARE(spy.count(), 2);
+        QCOMPARE(spy.at(0).first().toString(), QStringLiteral("backgroundPresets"));
+        QCOMPARE(spy.at(1).first().toString(), QStringLiteral("defaultBackgroundPreset"));
     }
 };
 WB_TEST_MAIN(T)

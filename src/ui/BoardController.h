@@ -50,6 +50,9 @@ public:
     void refreshShareLinks();
     bool finishAndFlush();                 // ends text and gestures, then writes everything
     void takeThumbnail(std::function<void()> done);  // only if the board changed
+    // Draws the board as it is now and leaves the stored picture alone. Always answers, but with a null image if the
+    // board is closed first or drawing takes too long.
+    void drawThumbnail(std::function<void(QImage)> done);
     void end();
     IBoardSession* session() const { return m_session.get(); }
 
@@ -93,7 +96,9 @@ public:
     Q_INVOKABLE void resetZoom();
     Q_INVOKABLE void fit();
     Q_INVOKABLE void rename(const QString&);
+    Q_INVOKABLE void finishText();                     // what is being typed becomes part of the board
     Q_INVOKABLE void setStyle(const QVariantMap&);
+    void setStyle(const BoardStyle&);
     Q_INVOKABLE void recolor(const QColor&);
     Q_INVOKABLE void setNoteFill(const QColor&);
     Q_INVOKABLE void applyFormat(const QVariantMap&);

@@ -65,9 +65,11 @@ WDialog {
 
     Rectangle { width: parent.width; height: 1; color: Theme.line }
 
+    LoadingRow { visible: Cloud.invitesLoading && Cloud.invites.length === 0 }
+
     WLabel {
         objectName: "invitesEmpty"
-        visible: Cloud.invites.length === 0
+        visible: Cloud.invites.length === 0 && !Cloud.invitesLoading
         width: parent.width
         subtle: true
         text: qsTr("No active invites yet.")

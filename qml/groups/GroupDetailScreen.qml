@@ -130,6 +130,7 @@ FocusScope {
                 objectName: "groupShareBtn"
                 highlighted: true
                 iconName: "share"
+                enabled: !Cloud.transferActive
                 text: screen.narrow ? qsTr("Share") : qsTr("Share board")
                 onClicked: shareDialog.openForGroup(Cloud.currentGroup.id, Cloud.currentGroup.name)
             }
@@ -183,12 +184,13 @@ FocusScope {
         Row {
             anchors { fill: parent; leftMargin: 12; rightMargin: 8 }
             spacing: 12
+            Spinner { anchors.verticalCenter: parent.verticalCenter }
             WLabel {
                 text: Cloud.transferLabel || qsTr("Transferring…")
                 anchors.verticalCenter: parent.verticalCenter
             }
             Rectangle {
-                width: Math.max(80, transferBar.width - 280)
+                width: Math.max(80, transferBar.width - 310)
                 height: 6
                 radius: 3
                 color: Theme.line
@@ -278,10 +280,17 @@ FocusScope {
         }
     }
 
+    LoadingRow {
+        objectName: "groupBoardsLoading"
+        visible: Cloud.boardsLoading && Cloud.sharedBoards.count === 0
+        anchors.centerIn: grid
+        text: qsTr("Loading shared boards…")
+    }
+
     // Empty state
     Column {
         objectName: "groupBoardsEmpty"
-        visible: Cloud.sharedBoards.count === 0
+        visible: Cloud.sharedBoards.count === 0 && !Cloud.boardsLoading
         anchors.centerIn: grid
         width: Math.min(420, grid.width - 32)
         spacing: 14
@@ -311,6 +320,7 @@ FocusScope {
             anchors.horizontalCenter: parent.horizontalCenter
             highlighted: true
             iconName: "share"
+            enabled: !Cloud.transferActive
             text: qsTr("Share board")
             onClicked: shareDialog.openForGroup(Cloud.currentGroup.id, Cloud.currentGroup.name)
         }
@@ -335,12 +345,14 @@ FocusScope {
             WMenuRow {
                 objectName: "sharedMenuPreview"
                 iconName: "board"
+                enabled: !Cloud.transferActive
                 text: qsTr("Preview")
                 onClicked: { sharedCardMenu.close(); Cloud.openPreview(sharedCardMenu.groupId, sharedCardMenu.boardId) }
             }
             WMenuRow {
                 objectName: "sharedMenuCopy"
                 iconName: "copy"
+                enabled: !Cloud.transferActive
                 text: qsTr("Copy to My Boards")
                 onClicked: { sharedCardMenu.close(); Cloud.copySharedBoard(sharedCardMenu.groupId, sharedCardMenu.boardId) }
             }

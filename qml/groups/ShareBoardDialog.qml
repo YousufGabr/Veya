@@ -16,9 +16,15 @@ WDialog {
     property string targetGroupId: ""
     property string targetGroupName: ""
     property var selectedGroupIds: ({})  // groupId -> bool
-    property var existingLinkMap: ({})   // groupId -> version
+    property var existingLinkMap: ({})   // groupId -> { version, upToDate }
     property string pickedBoardId: ""
     property string errorText: ""
+    // The board picked for the group is there already, without anything new since.
+    readonly property bool pickedUpToDate: {
+        Cloud.linksRevision
+        if (!visible || mode !== "pickBoard" || !pickedBoardId) return false
+        return Cloud.linksForBoard(pickedBoardId).some(l => l.groupId === targetGroupId && !l.hasLocalChanges)
+    }
 
     function openForBoard(bid, btitle) {
         mode = "pickGroups"
@@ -30,7 +36,7 @@ WDialog {
         errorText = ""
         const links = Cloud.linksForBoard(bid)
         const lm = {}
-        for (let i = 0; i < links.length; ++i) lm[links[i].groupId] = links[i].version
+        for (let i = 0; i < links.length; ++i) lm[links[i].groupId] = { version: links[i].version, upToDate: !links[i].hasLocalChanges }
         existingLinkMap = lm
         if (Cloud.signedIn) Cloud.refreshGroups()
         open()
@@ -101,7 +107,9 @@ WDialog {
                 required property string name
                 required property int memberCount
                 readonly property bool isChecked: Boolean(d.selectedGroupIds[groupId])
-                readonly property int linkedVersion: d.existingLinkMap[groupId] ?? 0
+                readonly property int linkedVersion: d.existingLinkMap[groupId]?.version ?? 0
+                readonly property bool upToDate: d.existingLinkMap[groupId]?.upToDate ?? false
+                enabled: !upToDate                 // nothing new to send
                 objectName: "shareGroupCheck-" + index
                 width: parent.width
                 height: 44
@@ -131,7 +139,7 @@ WDialog {
                     Text {
                         anchors { left: box.right; leftMargin: 10; right: tag.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
                         text: gRow.name
-                        color: Theme.text
+                        color: gRow.enabled ? Theme.text : Theme.disabled
                         font { pixelSize: Theme.fontSize; weight: Font.DemiBold }
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
@@ -139,10 +147,12 @@ WDialog {
                     Text {
                         id: tag
                         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                        text: gRow.linkedVersion > 0
+                        text: gRow.upToDate
+                              ? qsTr("Up to date · v%1").arg(gRow.linkedVersion)
+                              : gRow.linkedVersion > 0
                               ? qsTr("Shared · v%1").arg(gRow.linkedVersion)
                               : (gRow.memberCount === 1 ? qsTr("1 member") : qsTr("%1 members").arg(gRow.memberCount))
-                        color: gRow.linkedVersion > 0 ? Theme.accent : Theme.subtle
+                        color: gRow.linkedVersion > 0 && !gRow.upToDate ? Theme.accent : Theme.subtle
                         font.pixelSize: Theme.smallFont
                         textFormat: Text.PlainText
                     }
@@ -224,6 +234,14 @@ WDialog {
         }
     }
 
+    WLabel {
+        objectName: "sharePickedUpToDate"
+        visible: d.pickedUpToDate && !Cloud.transferActive
+        width: parent.width
+        subtle: true
+        text: qsTr("The group already has the current version of this board.")
+    }
+
     // Upload progress
     Column {
         visible: Cloud.transferActive
@@ -257,11 +275,11 @@ WDialog {
         },
         WButton {
             objectName: "shareConfirmBtn"
-            visible: !Cloud.transferActive
             highlighted: true
             iconName: "share"
-            text: qsTr("Share")
-            enabled: d.mode === "pickGroups" ? d.selectedList().length > 0 : d.pickedBoardId.length > 0
+            busy: Cloud.transferActive
+            text: busy ? qsTr("Sharing…") : qsTr("Share")
+            enabled: !Cloud.transferActive && (d.mode === "pickGroups" ? d.selectedList().length > 0 : d.pickedBoardId.length > 0 && !d.pickedUpToDate)
             onClicked: {
                 d.errorText = ""
                 if (d.mode === "pickGroups") Cloud.shareLocalBoard(d.boardId, d.selectedList())

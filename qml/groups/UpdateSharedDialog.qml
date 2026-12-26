@@ -13,14 +13,14 @@ WDialog {
 
     property string boardId: ""
     property var links: []
-    property var checkedMap: ({})
+    property var checkedMap: ({})       // copies with nothing new cannot be chosen
     property string errorText: ""
 
     function openForBoard(bid, boardLinks) {
         boardId = bid
         links = boardLinks || []
         const m = {}
-        for (let i = 0; i < links.length; ++i) m[links[i].groupId] = true
+        for (let i = 0; i < links.length; ++i) m[links[i].groupId] = links[i].hasLocalChanges
         checkedMap = m
         errorText = ""
         open()
@@ -68,6 +68,7 @@ WDialog {
                 required property int index
                 readonly property bool isChecked: Boolean(d.checkedMap[modelData.groupId])
                 objectName: "updateGroupCheck-" + index
+                enabled: modelData.hasLocalChanges
                 width: parent.width
                 height: 44
                 hoverEnabled: true
@@ -96,7 +97,7 @@ WDialog {
                     Text {
                         anchors { left: box.right; leftMargin: 10; right: ver.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
                         text: modelData.groupName
-                        color: Theme.text
+                        color: row.enabled ? Theme.text : Theme.disabled
                         font { pixelSize: Theme.fontSize; weight: Font.DemiBold }
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
@@ -104,7 +105,7 @@ WDialog {
                     Text {
                         id: ver
                         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                        text: modelData.hasLocalChanges ? qsTr("v%1 · updated locally").arg(modelData.version) : qsTr("v%1").arg(modelData.version)
+                        text: modelData.hasLocalChanges ? qsTr("v%1 · updated locally").arg(modelData.version) : qsTr("v%1 · up to date").arg(modelData.version)
                         color: modelData.hasLocalChanges ? Theme.accent : Theme.subtle
                         font.pixelSize: Theme.smallFont
                         textFormat: Text.PlainText
@@ -146,11 +147,11 @@ WDialog {
         },
         WButton {
             objectName: "confirmUpdateShared"
-            visible: !Cloud.transferActive
             highlighted: true
             iconName: "upload"
-            text: qsTr("Update selected")
-            enabled: d.selectedGroupIds().length > 0
+            busy: Cloud.transferActive
+            text: busy ? qsTr("Updating…") : qsTr("Update selected")
+            enabled: !Cloud.transferActive && d.selectedGroupIds().length > 0
             onClicked: {
                 d.errorText = ""
                 Cloud.updateSharedBoards(d.boardId, d.selectedGroupIds())

@@ -16,6 +16,9 @@ Panel {
     readonly property bool preview: Board.isCloudPreview
     readonly property bool hasLinks: !preview && Cloud.signedIn && Board.shareLinks.length > 0
     readonly property bool showLocalShare: !preview && Cloud.signedIn
+    // There is one transfer at a time. "busy" is shown only by the button that belongs to it.
+    readonly property bool updating: Cloud.transferKind === "update" && Cloud.transferBoardId === Board.boardId
+    readonly property bool sharing: Cloud.transferKind === "share" && Cloud.transferBoardId === Board.boardId
 
     width: Math.min(bar.available, row.width + 12); height: 48
     function edit() { if (Board.readOnly) return; editing = true; field.text = Board.title; field.forceActiveFocus(); field.selectAll() }
@@ -110,13 +113,16 @@ Panel {
                     height: 34
                     leftPadding: 10; rightPadding: 12
                     iconName: "upload"
-                    text: bar.available < 480 ? qsTr("Update") : qsTr("Update shared")
-                    hint: Board.hasUnpushedChanges ? qsTr("Local changes ready to push") : qsTr("Update shared version")
+                    busy: bar.updating
+                    // Text still being typed counts as something new.
+                    enabled: !Cloud.transferActive && (Board.hasUnpushedChanges || Board.textActive)
+                    text: bar.updating ? qsTr("Updating…") : bar.available < 480 ? qsTr("Update") : qsTr("Update shared")
+                    hint: bar.updating ? "" : enabled ? qsTr("Local changes ready to push") : qsTr("The shared version is up to date")
                     onClicked: bar.updateSharedRequested()
                 }
                 Rectangle {
                     objectName: "unpushedDot"
-                    visible: Board.hasUnpushedChanges
+                    visible: Board.hasUnpushedChanges && !bar.updating
                     width: 8; height: 8; radius: 4
                     color: Theme.accent
                     anchors { right: updateBtn.right; top: updateBtn.top; margins: -2 }
@@ -130,7 +136,9 @@ Panel {
                 height: 34
                 leftPadding: 10; rightPadding: 12
                 iconName: "share"
-                text: qsTr("Share")
+                busy: bar.sharing
+                enabled: !Cloud.transferActive
+                text: bar.sharing ? qsTr("Sharing…") : qsTr("Share")
                 hint: qsTr("Share to a group")
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: bar.shareRequested()
@@ -140,6 +148,8 @@ Panel {
                 visible: bar.hasLinks || bar.available < 440
                 width: 34; height: 34
                 iconName: "share"
+                busy: bar.sharing
+                enabled: !Cloud.transferActive
                 hint: bar.hasLinks ? qsTr("Share to another group") : qsTr("Share to a group")
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: bar.shareRequested()
@@ -256,7 +266,9 @@ Panel {
                 height: 34
                 leftPadding: 10; rightPadding: 12
                 iconName: "copy"
-                text: bar.available < 520 ? qsTr("Copy") : qsTr("Copy to My Boards")
+                busy: Cloud.transferKind === "copy"
+                enabled: !Cloud.transferActive
+                text: busy ? qsTr("Copying…") : bar.available < 520 ? qsTr("Copy") : qsTr("Copy to My Boards")
                 hint: qsTr("Save an editable copy to My Boards")
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: Cloud.copyPreviewToLocal()

@@ -30,6 +30,10 @@ AppController::AppController(Services& s, WindowEvents& e, BoardController& b)
         m_folderProgress = done < total ? double(done) / total : -1;
         emit folderChanged();
     });
+    connect(s.settings, &ISettings::changed, this, [this](const QString& key) { if (key.endsWith(u"Presets") || key.endsWith(u"Preset")) emit boardPresetsChanged(); });
+    connect(&b, &BoardController::openChanged, this, &AppController::boardPresetsChanged);
+    connect(&b, &BoardController::styleChanged, this, &AppController::boardPresetsChanged);
+    connect(b.pens(), &PenList::edited, this, &AppController::boardPresetsChanged);
 }
 AppController::~AppController() = default;
 
@@ -113,14 +117,70 @@ void AppController::setLoading(bool l) {
 
 // ---- opening
 
-void AppController::createBoard(int preset) {
+template <class P> static P chosen(const QVector<P>& all, int index, QUuid standard) {
+    if (index < 0) for (const P& p : all) if (p.id == standard) return p;
+    return all.value(index, all.value(0));
+}
+void AppController::createBoard(int background, int pens) {
     if (m_loading || m_board.isOpen()) return;
-    const auto all = m_services.settings->presets();
-    Preset p = all.value(preset, all.value(0));
-    if (preset < 0) for (const auto& q : all) if (q.id == m_services.settings->defaultPreset()) p = q;
-    const auto r = m_services.library->create(tr("Untitled board"), p);
+    const ISettings& s = *m_services.settings;
+    const auto r = m_services.library->create(tr("Untitled board"), chosen(s.backgroundPresets(), background, s.defaultBackgroundPreset()).style,
+                                              chosen(s.penPresets(), pens, s.defaultPenPreset()).pens);
     if (!r) { emit problem(QStringLiteral("failed"), r.error, {}, {}); return; }
     openBoard(r.value->toString());
+}
+
+// ---- presets of the open board
+
+// The first one that matches; the one used last, then the default one, are preferred.
+template <class P, class F> static int matching(const QVector<P>& all, QUuid used, QUuid standard, F matches) {
+    int found = -1;
+    for (int i = 0; i < all.size(); ++i) {
+        if (!matches(all[i])) continue;
+        if (all[i].id == used) return i;
+        if (found < 0 || all[i].id == standard) found = i;
+    }
+    return found;
+}
+int AppController::boardBackground() const {
+    if (!m_board.isOpen()) return -1;
+    const BoardStyle now = m_board.session()->document().style();
+    const ISettings& s = *m_services.settings;
+    return matching(s.backgroundPresets(), m_usedBackground, s.defaultBackgroundPreset(), [&](const BackgroundPreset& p) {
+        // Without a pattern the spacing cannot be seen.
+        return p.style.background == now.background && p.style.pattern == now.pattern && (now.pattern == Pattern::None || p.style.spacing == now.spacing);
+    });
+}
+int AppController::boardPens() const {
+    if (!m_board.isOpen()) return -1;
+    const auto& now = m_board.pens()->pens();
+    const ISettings& s = *m_services.settings;
+    return matching(s.penPresets(), m_usedPens, s.defaultPenPreset(), [&](const PenPreset& p) {
+        return std::equal(p.pens.begin(), p.pens.end(), now.begin(), now.end(), [](const PenProfile& a, const PenProfile& b) {
+            return a.name == b.name && a.texture == b.texture && a.thickness == b.thickness && a.color == b.color;   // not the ids
+        });
+    });
+}
+void AppController::useBackgroundPreset(int i) {
+    const auto all = m_services.settings->backgroundPresets();
+    if (!m_board.isOpen() || m_board.readOnly() || i < 0 || i >= all.size()) return;
+    m_usedBackground = all[i].id;
+    m_board.setStyle(all[i].style);
+    emit boardPresetsChanged();
+}
+void AppController::usePenPreset(int i) {
+    const auto all = m_services.settings->penPresets();
+    if (!m_board.isOpen() || m_board.readOnly() || i < 0 || i >= all.size()) return;
+    const auto session = m_board.session();
+    const auto before = session->pens();
+    const bool lost = boardPens() < 0;             // changed on this board only, so nothing else has them
+    m_usedPens = all[i].id;
+    session->setPens(all[i].pens);
+    emit boardPresetsChanged();
+    if (!lost) return;
+    say(tr("The pens of this board were replaced."), tr("Undo"), [this, before, id = session->boardId()] {
+        if (m_board.isOpen() && !m_board.readOnly() && m_board.session()->boardId() == id) m_board.session()->setPens(before);
+    });
 }
 
 void AppController::openBoard(const QString& id) {

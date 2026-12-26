@@ -681,10 +681,13 @@ void CloudService::listBoards(const QString& gid, BoardSort sort, const QString&
     if (!q.isEmpty()) {
         query.addQueryItem(QStringLiteral("q"), q);
     }
+    // Copies that somebody else has deleted are missing in a full list. Their links must go, or the board
+    // could not be shared to the group again. One shared while the answer is on its way is not among these.
+    const QSet<QString> linked = q.isEmpty() ? m_links->sharedBoardsOfGroup(gid) : QSet<QString>();
     sendApiJson(QByteArrayLiteral("GET"),
                 QStringLiteral("/v1/groups/%1/boards").arg(encodeSegment(gid)),
                 query, std::nullopt,
-                [cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                [this, linked, cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
                     if (err) {
                         if (cb) cb({}, err);
                         return;
@@ -694,6 +697,13 @@ void CloudService::listBoards(const QString& gid, BoardSort sort, const QString&
                     out.reserve(arr.size());
                     for (const QJsonValue& v : arr) {
                         if (v.isObject()) out.append(parseSharedBoard(v.toObject()));
+                    }
+                    if (obj.value(QLatin1String("boards")).isArray()) {
+                        QSet<QString> gone = linked;
+                        for (const SharedBoard& b : out) gone.remove(b.id);
+                        for (const QString& bid : gone) {
+                            for (const QUuid& id : m_links->removeBySharedBoardId(bid)) emit linksChanged(id);
+                        }
                     }
                     if (cb) cb(std::move(out), {});
                 });
@@ -784,6 +794,7 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
         QString groupName;
         QUuid localBoardId;
         qint64 uploadedModified = 0;
+        QString uploadedTitle;
         QString sourceBoardId;
         QString title;
         QByteArray bundleBytes;
@@ -798,6 +809,7 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
         groupNameHint,
         localBoardId,
         snap.modified,
+        snap.title,
         sourceBoardId,
         trimmedTitle,
         std::move(bundleBytes),
@@ -918,6 +930,7 @@ void CloudService::uploadBoardImpl(const QString& gid, const QString& existingSh
                                     board.id,
                                     board.version,
                                     ctx->uploadedModified,
+                                    ctx->uploadedTitle,
                                 });
                                 emit linksChanged(ctx->localBoardId);
                             }
@@ -1065,6 +1078,7 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
                     }
                     // Clear boardId so IBoardLibrary::add assigns a fresh independent local UUIDv7.
                     snap.boardId = QUuid{};
+                    snap.pens.clear();                 // the library then takes the default pens of this user
                     const qint64 now = QDateTime::currentMSecsSinceEpoch();
                     snap.created = now;
                     snap.modified = now;

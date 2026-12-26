@@ -23,7 +23,7 @@ private slots:
         t.settle();
         QCOMPARE(t.named(t.window->contentItem()), QString());
         QCOMPARE(t.unreached(t.window->contentItem()), QString());
-        const QList<std::pair<const char*, const char*>> popups{{"pen-0", "penPopup"}, {"background", "backgroundPopup"}, {"tool-shapes", "shapesPopup"},
+        const QList<std::pair<const char*, const char*>> popups{{"pen-0", "penPopup"}, {"background", "backgroundPopup"}, {"boardPresets", "boardPresetPopup"}, {"tool-shapes", "shapesPopup"},
                                                                 {"tool-note", "notePopup"}, {"tool-insert", "insertPopup"}, {"export", "exportDialog"}};
         for (const auto& [opener, popup] : popups) {
             QVERIFY(t.click(opener));

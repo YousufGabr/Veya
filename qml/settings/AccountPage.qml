@@ -41,6 +41,7 @@ Column {
             objectName: "accountSignIn"
             highlighted: true
             iconName: "user"
+            busy: Cloud.signingIn
             text: Cloud.signingIn ? qsTr("Cancel sign in") : qsTr("Sign in")
             onClicked: Cloud.signingIn ? Cloud.cancelSignIn() : Cloud.signIn()
         }
@@ -112,6 +113,7 @@ Column {
             }
             WButton {
                 objectName: "accountSaveName"
+                busy: Cloud.busy
                 text: qsTr("Save")
                 enabled: nameField.text.trim().length > 0 && nameField.text.trim() !== (Cloud.user.displayName || "") && !Cloud.busy
                 onClicked: Cloud.updateDisplayName(nameField.text)

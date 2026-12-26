@@ -253,7 +253,7 @@ private slots:
         BoardSnapshot snap = wbtest::oneOfEach(assets);
         snap.boardId = newId();
         snap.title = QStringLiteral("Shared Lecture");
-        snap.pens = m.services.settings->presets().first().pens;
+        snap.pens = m.services.settings->penPresets().first().pens;
         snap.modified = 1000;
 
         QImage thumb(16, 16, QImage::Format_ARGB32);
@@ -302,6 +302,10 @@ private slots:
         QCOMPARE(meta.version, 2);
 
         // Bob copies the preview to his local library
+        const QVector<PenProfile> mine{{newId(), QStringLiteral("My own pen"), Texture::Ink, 7, 0xff107c41}};
+        m.services.settings->setPenPresets(m.services.settings->penPresets() << PenPreset{newId(), QStringLiteral("Mine"), mine});
+        m.services.settings->setDefaultPenPreset(m.services.settings->penPresets().last().id);
+        QVERIFY(snap.pens != mine);
         QUuid copiedId;
         fc->copyToLocal(g1.id, sb1.id, *m.services.library, nullptr,
                         [&](QUuid id, CloudError e) { copiedId = id; err = e; });
@@ -312,6 +316,8 @@ private slots:
         QVERIFY(opened.session != nullptr);
         QCOMPARE(opened.session->title(), QStringLiteral("Shared Lecture v2"));
         QCOMPARE(opened.session->document().count(), snap.objects.size());
+        QCOMPARE(opened.session->document().style(), snap.style);        // of the original
+        QCOMPARE(opened.session->pens(), mine);                          // of this user
 #endif
     }
 
@@ -345,7 +351,7 @@ private slots:
             BoardSnapshot s;
             s.boardId = newId();
             s.title = title;
-            s.pens = m.services.settings->presets().first().pens;
+            s.pens = m.services.settings->penPresets().first().pens;
             return s;
         };
         SharedBoard sAlpha, sBeta, sGamma;
@@ -432,7 +438,7 @@ private slots:
         BoardSnapshot snap = wbtest::oneOfEach(assets);
         snap.boardId = newId();
         snap.title = QStringLiteral("With Assets");
-        snap.pens = m.services.settings->presets().first().pens;
+        snap.pens = m.services.settings->penPresets().first().pens;
         SharedBoard sb;
         fc->shareBoard(g.id, snap, assets, {}, nullptr, [&](SharedBoard b, CloudError e) { sb = b; err = e; });
         QVERIFY(!err);
@@ -468,7 +474,7 @@ private slots:
         BoardSnapshot snap;
         snap.boardId = newId();
         snap.title = QStringLiteral("Will Vanish");
-        snap.pens = m.services.settings->presets().first().pens;
+        snap.pens = m.services.settings->penPresets().first().pens;
         fc->shareBoard(g.id, snap, {}, {}, nullptr, [&](SharedBoard, CloudError e) { err = e; });
         QVERIFY(!err);
         QCOMPARE(fc->linksForBoard(snap.boardId).size(), 1);

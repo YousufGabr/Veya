@@ -44,6 +44,7 @@ void installUi(Services& s) {
         qmlRegisterSingletonType<CloudController>(uri, 1, 0, "Cloud", single<&Ui::cloud>);
         qmlRegisterType<PenPreview>(uri, 1, 0, "PenPreview");
         qmlRegisterAnonymousType<PenList>(uri, 1);
+        qmlRegisterAnonymousType<PresetList>(uri, 1);
         qmlRegisterAnonymousType<BoardsModel>(uri, 1);
         qmlRegisterAnonymousType<GroupsModel>(uri, 1);
         qmlRegisterAnonymousType<SharedBoardsModel>(uri, 1);

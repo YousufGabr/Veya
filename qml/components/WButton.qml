@@ -2,16 +2,18 @@ import QtQuick
 import QtQuick.Templates as T
 import ".."
 
-// A button with text, and an icon if wanted.
+// A button with text, and an icon if wanted. "busy" shows a turning circle in place of the icon; whether it can
+// be pressed meanwhile is up to "enabled".
 T.Button {
     id: b
     property string iconName
     property bool danger
+    property bool busy
     property string hint
     readonly property color ink: !enabled ? Theme.disabled : danger ? Theme.dangerText : highlighted ? Theme.accentText : Theme.text
     implicitWidth: row.implicitWidth + leftPadding + rightPadding
     implicitHeight: Theme.field
-    leftPadding: iconName ? 12 : 16; rightPadding: 16
+    leftPadding: iconName || busy ? 12 : 16; rightPadding: 16
     font.pixelSize: Theme.fontSize
     focusPolicy: Qt.TabFocus
     hoverEnabled: true
@@ -23,7 +25,8 @@ T.Button {
             id: row
             anchors.centerIn: parent
             spacing: 8
-            Icon { visible: b.iconName; name: b.iconName; size: 18; color: b.ink; anchors.verticalCenter: parent.verticalCenter }
+            Spinner { visible: b.busy; color: b.enabled ? b.ink : Theme.accent; anchors.verticalCenter: parent.verticalCenter }
+            Icon { visible: b.iconName && !b.busy; name: b.iconName; size: 18; color: b.ink; anchors.verticalCenter: parent.verticalCenter }
             Text { text: b.text; font: b.font; color: b.ink; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText }
         }
     }

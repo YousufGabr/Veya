@@ -1,4 +1,4 @@
-// The pens of a board or a preset, as a list for QML. Keeps the count between 1 and MaxPens.
+// The pens of a board or a pen preset, as a list for QML. Keeps the count between 1 and MaxPens.
 #pragma once
 #include "Model.h"
 #include <QAbstractListModel>

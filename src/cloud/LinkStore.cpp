@@ -50,6 +50,14 @@ void LinkStore::upsert(const BoardShareLink& link) {
     save();
 }
 
+QSet<QString> LinkStore::sharedBoardsOfGroup(const QString& groupId) const {
+    QSet<QString> out;
+    for (const auto& list : m_links) {
+        for (const BoardShareLink& l : list) if (l.groupId == groupId) out.insert(l.sharedBoardId);
+    }
+    return out;
+}
+
 QVector<QUuid> LinkStore::removeBySharedBoardId(const QString& sharedBoardId) {
     QVector<QUuid> changed;
     for (auto it = m_links.begin(); it != m_links.end();) {
@@ -135,6 +143,7 @@ void LinkStore::load() {
             link.sharedBoardId = obj.value(QStringLiteral("sharedBoardId")).toString();
             link.version = obj.value(QStringLiteral("version")).toInt(1);
             link.uploadedModified = static_cast<qint64>(obj.value(QStringLiteral("uploadedModified")).toDouble(0));
+            link.uploadedTitle = obj.value(QStringLiteral("uploadedTitle")).toString();
             if (!link.groupId.isEmpty() && !link.sharedBoardId.isEmpty()) {
                 list.append(link);
             }
@@ -161,6 +170,7 @@ bool LinkStore::save() const {
             obj.insert(QStringLiteral("sharedBoardId"), link.sharedBoardId);
             obj.insert(QStringLiteral("version"), link.version);
             obj.insert(QStringLiteral("uploadedModified"), static_cast<double>(link.uploadedModified));
+            obj.insert(QStringLiteral("uploadedTitle"), link.uploadedTitle);
             arr.append(obj);
         }
         boards.insert(it.key().toString(QUuid::WithoutBraces), arr);

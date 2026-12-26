@@ -38,7 +38,7 @@ public:
     explicit Session(std::shared_ptr<Board> b) : m_board(std::move(b)) {
         m_document.load(m_board->snapshot);
         for (auto it = m_board->assets.cbegin(); it != m_board->assets.cend(); ++it) m_assets.put(it->first, it->second);
-        connect(&m_document, &Document::changed, this, [this] { store(); });
+        connect(&m_document, &Document::changed, this, [this] { m_board->snapshot.modified = QDateTime::currentMSecsSinceEpoch(); store(); });
     }
     ~Session() override { store(); }
     QUuid boardId() const override { return m_board->snapshot.boardId; }
@@ -57,7 +57,7 @@ public:
     void setThumbnail(const QImage& i) override { QBuffer b(&m_board->thumbnail); b.open(QIODevice::WriteOnly); i.save(&b, "PNG"); }
     BoardSnapshot snapshot() const override {
         BoardSnapshot s = m_document.snapshot();
-        s.title = title(); s.pens = pens(); s.view = viewport();
+        s.title = title(); s.pens = pens(); s.view = viewport(); s.modified = m_board->snapshot.modified;
         return s;
     }
     SaveState saveState() const override { return SaveState::Saved; }
@@ -66,9 +66,7 @@ public:
     bool flush(int) override { store(); return true; }
 private:
     void store() {
-        BoardSnapshot s = snapshot();
-        s.modified = QDateTime::currentMSecsSinceEpoch();
-        m_board->snapshot = s;
+        m_board->snapshot = snapshot();
         m_board->assets = m_assets.all();
     }
     std::shared_ptr<Board> m_board;
@@ -87,9 +85,9 @@ public:
         std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.modified > b.modified; });
         return out;
     }
-    Result<QUuid> create(const QString& title, const Preset& p) override {
+    Result<QUuid> create(const QString& title, const BoardStyle& style, const QVector<PenProfile>& pens) override {
         BoardSnapshot s;
-        s.boardId = newId(); s.title = title; s.style = p.style; s.pens = p.pens;
+        s.boardId = newId(); s.title = title; s.style = style; s.pens = pens;
         s.created = s.modified = QDateTime::currentMSecsSinceEpoch();
         return insert(s, {});
     }
@@ -97,7 +95,7 @@ public:
         BoardSnapshot s = in;
         if (s.boardId.isNull() || m_boards.contains(s.boardId)) s.boardId = newId();
         if (s.pens.isEmpty())
-            for (const Preset& p : m_settings.presets()) if (p.id == m_settings.defaultPreset()) s.pens = p.pens;
+            for (const PenPreset& p : m_settings.penPresets()) if (p.id == m_settings.defaultPenPreset()) s.pens = p.pens;
         return insert(s, assets);
     }
     OpenResult open(QUuid id) override {
@@ -139,12 +137,12 @@ private:
 class Settings final : public ISettings {
 public:
     Settings() {
-        Preset p{newId(), tr("Default"), {}, {}};
-        p.pens = {{newId(), tr("Pen"), Texture::Pen, 3, 0xff1f1f1f},
-                  {newId(), tr("Pencil"), Texture::Pencil, 4, 0xff6b6b6b},
-                  {newId(), tr("Highlighter"), Texture::Highlighter, 20, 0xffffe600}};
-        m_presets = {p};
-        m_defaultPreset = p.id;
+        m_backgrounds = {{newId(), tr("Default"), {}}};
+        m_penPresets = {{newId(), tr("Default"), {{newId(), tr("Pen"), Texture::Pen, 3, 0xff1f1f1f},
+                                                  {newId(), tr("Pencil"), Texture::Pencil, 4, 0xff6b6b6b},
+                                                  {newId(), tr("Highlighter"), Texture::Highlighter, 20, 0xffffe600}}}};
+        m_defaultBackground = m_backgrounds.first().id;
+        m_defaultPenPreset = m_penPresets.first().id;
     }
 #define WB_VALUE(Type, name, Name, initial) \
     Type name() const override { return m_##name; } \
@@ -174,26 +172,42 @@ public:
     void setRecentColors(QVector<QRgb> v) override { m_colors = v.first(std::min<qsizetype>(8, v.size())); emit changed(QStringLiteral("recentColors")); }
     QStringList recentEmoji() const override { return m_emoji; }
     void setRecentEmoji(QStringList v) override { m_emoji = v.first(std::min<qsizetype>(24, v.size())); emit changed(QStringLiteral("recentEmoji")); }
-    QVector<Preset> presets() const override { return m_presets; }
-    void setPresets(QVector<Preset> v) override {
-        if (v.isEmpty()) return;
-        for (const auto& p : v) if (p.pens.isEmpty() || p.pens.size() > MaxPens) return;
-        m_presets = v;
-        emit changed(QStringLiteral("presets"));
-        if (std::none_of(v.begin(), v.end(), [&](const Preset& p) { return p.id == m_defaultPreset; })) setDefaultPreset(v.first().id);
+    // As the real settings: a list without the default preset is ignored.
+    QVector<BackgroundPreset> backgroundPresets() const override { return m_backgrounds; }
+    void setBackgroundPresets(QVector<BackgroundPreset> v) override {
+        if (!contains(v, m_defaultBackground)) return;
+        m_backgrounds = v;
+        emit changed(QStringLiteral("backgroundPresets"));
     }
-    QUuid defaultPreset() const override { return m_defaultPreset; }
-    void setDefaultPreset(QUuid id) override {
-        if (id == m_defaultPreset || std::none_of(m_presets.begin(), m_presets.end(), [&](const Preset& p) { return p.id == id; })) return;
-        m_defaultPreset = id;
-        emit changed(QStringLiteral("defaultPreset"));
+    QUuid defaultBackgroundPreset() const override { return m_defaultBackground; }
+    void setDefaultBackgroundPreset(QUuid id) override {
+        if (id == m_defaultBackground || !contains(m_backgrounds, id)) return;
+        m_defaultBackground = id;
+        emit changed(QStringLiteral("defaultBackgroundPreset"));
+    }
+    QVector<PenPreset> penPresets() const override { return m_penPresets; }
+    void setPenPresets(QVector<PenPreset> v) override {
+        if (!contains(v, m_defaultPenPreset)) return;
+        for (const auto& p : v) if (p.pens.isEmpty() || p.pens.size() > MaxPens) return;
+        m_penPresets = v;
+        emit changed(QStringLiteral("penPresets"));
+    }
+    QUuid defaultPenPreset() const override { return m_defaultPenPreset; }
+    void setDefaultPenPreset(QUuid id) override {
+        if (id == m_defaultPenPreset || !contains(m_penPresets, id)) return;
+        m_defaultPenPreset = id;
+        emit changed(QStringLiteral("defaultPenPreset"));
     }
 private:
+    template <class P> static bool contains(const QVector<P>& v, QUuid id) {
+        return std::any_of(v.begin(), v.end(), [&](const P& p) { return p.id == id; });
+    }
     float m_eraser = 24;
     QVector<QRgb> m_colors;
     QStringList m_emoji;
-    QVector<Preset> m_presets;
-    QUuid m_defaultPreset;
+    QVector<BackgroundPreset> m_backgrounds;
+    QVector<PenPreset> m_penPresets;
+    QUuid m_defaultBackground, m_defaultPenPreset;
 };
 
 }  // namespace

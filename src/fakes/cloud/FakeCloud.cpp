@@ -5,6 +5,7 @@
 #include <QBuffer>
 #include <QRandomGenerator>
 #include <algorithm>
+#include <utility>
 
 namespace wb {
 namespace {
@@ -593,6 +594,10 @@ void FakeCloudService::listBoards(const QString& gid, BoardSort sort, const QStr
 void FakeCloudService::shareBoard(const QString& gid, const BoardSnapshot& snap, const AssetMap& assets,
                                   const QImage& thumb, std::function<void(double)> progress,
                                   std::function<void(SharedBoard, CloudError)> cb) {
+    if (m_holdTransfers) {
+        m_heldTransfers.append({[=, this] { shareBoard(gid, snap, assets, thumb, progress, cb); }, [cb](CloudError e) { if (cb) cb({}, e); }});
+        return;
+    }
     GroupEntry* g = nullptr;
     if (const auto err = checkMembership(gid, GroupRole::Member, &g)) { if (cb) cb({}, err); return; }
     if (int(g->boardIds.size()) >= m_maxBoardsPerGroup) {
@@ -630,7 +635,7 @@ void FakeCloudService::shareBoard(const QString& gid, const BoardSnapshot& snap,
     recalcUserStorage(m_currentUserId);
 
     if (!snap.boardId.isNull()) {
-        upsertLink(BoardShareLink{snap.boardId, gid, g->info.name, bid, 1, snap.modified});
+        upsertLink(BoardShareLink{snap.boardId, gid, g->info.name, bid, 1, snap.modified, snap.title});
     }
     if (progress) progress(1.0);
     if (cb) cb(buildBoardView(m_boards.value(bid), m_currentUserId), {});
@@ -640,6 +645,10 @@ void FakeCloudService::updateSharedBoard(const BoardShareLink& link, const Board
                                          const AssetMap& assets, const QImage& thumb,
                                          std::function<void(double)> progress,
                                          std::function<void(SharedBoard, CloudError)> cb) {
+    if (m_holdTransfers) {
+        m_heldTransfers.append({[=, this] { updateSharedBoard(link, snap, assets, thumb, progress, cb); }, [cb](CloudError e) { if (cb) cb({}, e); }});
+        return;
+    }
     GroupEntry* g = nullptr;
     if (const auto err = checkMembership(link.groupId, GroupRole::Member, &g)) { if (cb) cb({}, err); return; }
     auto bIt = m_boards.find(link.sharedBoardId);
@@ -675,17 +684,28 @@ void FakeCloudService::updateSharedBoard(const BoardShareLink& link, const Board
     const QUuid localId = link.localBoardId.isNull() ? snap.boardId : link.localBoardId;
     if (!localId.isNull()) {
         upsertLink(BoardShareLink{localId, link.groupId, g->info.name, link.sharedBoardId,
-                                  bIt->meta.version, snap.modified});
+                                  bIt->meta.version, snap.modified, snap.title});
     }
     if (progress) progress(1.0);
     if (cb) cb(buildBoardView(*bIt, m_currentUserId), {});
 }
 
-void FakeCloudService::cancelTransfer() {}
+void FakeCloudService::releaseTransfers() {
+    m_holdTransfers = false;
+    for (const auto& t : std::exchange(m_heldTransfers, {})) t.run();
+}
+
+void FakeCloudService::cancelTransfer() {
+    for (const auto& t : std::exchange(m_heldTransfers, {})) t.cancel(makeErr(CloudErrorCode::Cancelled, QStringLiteral("Transfer cancelled.")));
+}
 
 void FakeCloudService::openPreview(const QString& gid, const QString& bid,
                                    std::function<void(double)> progress,
                                    std::function<void(std::shared_ptr<IBoardSession>, SharedBoard, CloudError)> cb) {
+    if (m_holdTransfers) {
+        m_heldTransfers.append({[=, this] { openPreview(gid, bid, progress, cb); }, [cb](CloudError e) { if (cb) cb(nullptr, {}, e); }});
+        return;
+    }
     if (const auto err = checkMembership(gid, GroupRole::Member)) { if (cb) cb(nullptr, {}, err); return; }
     const auto bIt = m_boards.constFind(bid);
     if (bIt == m_boards.constEnd() || bIt->meta.groupId != gid) {
@@ -708,6 +728,10 @@ void FakeCloudService::openPreview(const QString& gid, const QString& bid,
 void FakeCloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLibrary& library,
                                    std::function<void(double)> progress,
                                    std::function<void(QUuid, CloudError)> cb) {
+    if (m_holdTransfers) {
+        m_heldTransfers.append({[=, this, &library] { copyToLocal(gid, bid, library, progress, cb); }, [cb](CloudError e) { if (cb) cb({}, e); }});
+        return;
+    }
     if (const auto err = checkMembership(gid, GroupRole::Member)) { if (cb) cb({}, err); return; }
     const auto bIt = m_boards.constFind(bid);
     if (bIt == m_boards.constEnd() || bIt->meta.groupId != gid) {
@@ -722,6 +746,7 @@ void FakeCloudService::copyToLocal(const QString& gid, const QString& bid, IBoar
     }
     BoardSnapshot snap = decoded.value->first;
     snap.boardId = newId();
+    snap.pens.clear();                                           // the library then takes the default pens of this user
     snap.created = snap.modified = nextTimestamp();
     const auto added = library.add(snap, decoded.value->second);
     if (!added) {

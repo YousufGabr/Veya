@@ -22,6 +22,7 @@ T.AbstractButton {
     signal menuRequested(Item from)
     signal likersRequested(Item from)
     signal copyRequested()
+    readonly property string transfer: Cloud.transferBoardId === boardId ? Cloud.transferKind : ""   // of this board
 
     objectName: "sharedBoardCard"
     hoverEnabled: true
@@ -47,7 +48,7 @@ T.AbstractButton {
             Rectangle { anchors.fill: parent; radius: Theme.smallRadius; color: Theme.page }
             Icon {
                 anchors.centerIn: parent
-                visible: image.status !== Image.Ready
+                visible: image.status !== Image.Ready && image.status !== Image.Loading
                 name: "board"
                 size: 40
                 color: Theme.faint
@@ -60,6 +61,24 @@ T.AbstractButton {
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true
+            }
+            Spinner {
+                anchors.centerIn: parent
+                size: 28
+                visible: image.status === Image.Loading && card.transfer !== "preview"
+            }
+            Rectangle {
+                objectName: "previewLoading"
+                anchors.fill: parent
+                radius: Theme.smallRadius
+                visible: card.transfer === "preview"
+                color: Theme.shade
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 44; height: 44; radius: 22
+                    color: Theme.surface
+                    Spinner { anchors.centerIn: parent; size: 24 }
+                }
             }
             Rectangle {
                 anchors { right: parent.right; top: parent.top; margins: 6 }
@@ -176,7 +195,9 @@ T.AbstractButton {
                 height: 30
                 leftPadding: 8; rightPadding: 10
                 iconName: "copy"
-                text: qsTr("Copy")
+                busy: card.transfer === "copy"
+                enabled: !Cloud.transferActive
+                text: busy ? qsTr("Copying…") : qsTr("Copy")
                 hint: qsTr("Copy to My Boards")
                 focusPolicy: Qt.NoFocus
                 onClicked: card.copyRequested()

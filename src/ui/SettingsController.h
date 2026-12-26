@@ -1,7 +1,7 @@
 // "Prefs" in QML: every setting as a property, recent colors, and editing of presets.
 #pragma once
 #include "PenList.h"
-#include "Storage.h"
+#include "PresetList.h"
 
 namespace wb {
 class SettingsController final : public QObject {
@@ -18,10 +18,9 @@ class SettingsController final : public QObject {
     Q_PROPERTY(int penButton1 READ penButton1 WRITE setPenButton1 NOTIFY changed)
     Q_PROPERTY(int penButton2 READ penButton2 WRITE setPenButton2 NOTIFY changed)
     Q_PROPERTY(QVariantList recentColors READ recentColors NOTIFY recentColorsChanged)
-    Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
-    Q_PROPERTY(int presetIndex READ presetIndex WRITE setPresetIndex NOTIFY presetsChanged)
-    Q_PROPERTY(QVariantMap preset READ preset NOTIFY presetsChanged)       // the one being edited
-    Q_PROPERTY(wb::PenList* presetPens READ presetPens CONSTANT)
+    Q_PROPERTY(wb::PresetList* backgroundPresets READ backgroundPresets CONSTANT)  // background, pattern, spacing
+    Q_PROPERTY(wb::PresetList* penPresets READ penPresets CONSTANT)                // pens: color, texture
+    Q_PROPERTY(wb::PenList* presetPens READ presetPens CONSTANT)                   // of the pen preset being edited
 public:
     explicit SettingsController(ISettings&);
     QString mouseTool() const;
@@ -54,27 +53,19 @@ public:
     Q_INVOKABLE static QVariantList backgroundColors();
     Q_INVOKABLE static QColor parseColor(const QString& hex);  // "#abc", "aabbcc"; invalid otherwise
 
-    QVariantList presets() const;                  // id, name, isDefault, background, pattern, spacing, pens
-    int presetIndex() const;
-    void setPresetIndex(int);
-    QVariantMap preset() const { return presets().value(presetIndex()).toMap(); }
+    PresetList* backgroundPresets() { return &m_backgrounds; }
+    PresetList* penPresets() { return &m_penPresets; }
     PenList* presetPens() { return &m_pens; }
-    Q_INVOKABLE void addPreset();
-    Q_INVOKABLE void duplicatePreset();
-    Q_INVOKABLE bool removePreset();               // not the default one
-    Q_INVOKABLE void makeDefault();
-    Q_INVOKABLE void setPreset(const QVariantMap&);  // name, background, pattern, spacing
+    Q_INVOKABLE void setBackground(const QVariantMap&);  // of the preset being edited: background, pattern, spacing
     static BoardStyle withStyle(BoardStyle, const QVariantMap&);
 signals:
     void changed();
     void recentColorsChanged();
-    void presetsChanged();
 private:
-    void insertPreset(Preset);
-    template <class F> void edit(F);
     ISettings& m_s;
+    PresetsOf<BackgroundPreset> m_backgrounds;
+    PresetsOf<PenPreset> m_penPresets;
     PenList m_pens;
-    QUuid m_current;
 };
 QString toolName(ToolId);
 ToolId toolId(const QString&);

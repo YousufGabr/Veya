@@ -41,6 +41,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             highlighted: true
             iconName: "user"
+            busy: Cloud.signingIn
             text: Cloud.signingIn ? qsTr("Cancel sign in") : qsTr("Sign in")
             enabled: Cloud.configured
             onClicked: Cloud.signingIn ? Cloud.cancelSignIn() : Cloud.signIn()
@@ -204,9 +205,16 @@ Item {
             }
         }
 
+        LoadingRow {
+            objectName: "groupsLoading"
+            visible: Cloud.groups.count === 0 && Cloud.busy
+            anchors.centerIn: grid
+            text: qsTr("Loading groups…")
+        }
+
         Column {
             objectName: "groupsEmpty"
-            visible: Cloud.groups.count === 0
+            visible: Cloud.groups.count === 0 && !Cloud.busy
             anchors.centerIn: grid
             width: Math.min(420, grid.width - 32)
             spacing: 14

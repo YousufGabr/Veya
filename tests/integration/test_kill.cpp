@@ -21,7 +21,7 @@ private slots:
             {
                 Modules m;
                 m.services.library->setFolder(folder, false);
-                const auto r = m.services.library->create(QStringLiteral("Board"), m.services.settings->presets().first());
+                const auto r = m.services.library->create(QStringLiteral("Board"), m.services.settings->backgroundPresets().first().style, m.services.settings->penPresets().first().pens);
                 QVERIFY(r);
                 id = *r.value;
             }
