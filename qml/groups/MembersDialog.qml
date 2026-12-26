@@ -28,7 +28,7 @@ WDialog {
             objectName: "openInvitesBtn"
             highlighted: true
             iconName: "link"
-            text: qsTr("Invite links…")
+            text: qsTr("Invite codes…")
             onClicked: { d.close(); d.openInvitesRequested() }
         }
     }

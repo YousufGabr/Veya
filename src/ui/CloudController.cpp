@@ -27,15 +27,7 @@ AssetMap collectAssets(const QVector<ObjectPtr>& objects, const IAssetStore& sto
 }
 
 QString extractInviteCode(const QString& raw) {
-    QString s = raw.trimmed();
-    static const QString prefix = QStringLiteral("whiteboard://join/");
-    if (s.startsWith(prefix, Qt::CaseInsensitive)) {
-        s = s.mid(prefix.size());
-    }
-    const qsizetype q = s.indexOf(u'?');
-    if (q >= 0) s = s.left(q);
-    while (s.endsWith(u'/')) s.chop(1);
-    return s.trimmed();
+    return raw.trimmed();
 }
 
 }  // namespace
@@ -435,7 +427,6 @@ void CloudController::loadInvites(const QString& gid) {
             out.append(QVariantMap{
                 {QStringLiteral("code"), inv.code},
                 {QStringLiteral("groupId"), inv.groupId},
-                {QStringLiteral("joinUrl"), inv.joinUrl},
                 {QStringLiteral("expiresAt"), inv.expiresAt},
                 {QStringLiteral("expiresText"), formatDate(inv.expiresAt)},
                 {QStringLiteral("maxUses"), inv.maxUses},
@@ -454,7 +445,7 @@ void CloudController::createInvite(const QString& gid, int expiresHours, int max
         if (!self) return;
         if (err) { self->reportError(err); return; }
         self->loadInvites(gid);
-        emit self->inviteCreated(inv.code, inv.joinUrl);
+        emit self->inviteCreated(inv.code);
         self->m_app.say(tr("Invite created: %1").arg(inv.code));
     });
 }
@@ -484,16 +475,6 @@ void CloudController::joinByInvite(const QString& rawCode) {
         self->m_app.say(tr("Joined “%1”.").arg(group.name));
         emit self->groupJoined(group.id);
     });
-}
-
-void CloudController::handleDeepLink(const QString& url) {
-    const QString code = extractInviteCode(url);
-    if (code.isEmpty()) return;
-    if (!signedIn()) {
-        m_app.say(tr("Sign in to join a group with an invite link."));
-        return;
-    }
-    joinByInvite(code);
 }
 
 // ---- Shared boards & likes
