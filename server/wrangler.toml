@@ -1,0 +1,29 @@
+name = "whiteboard-api"
+main = "src/index.ts"
+compatibility_date = "2026-08-04"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Clerk JWT issuer URL, e.g. "https://<your-app>.clerk.accounts.dev"
+CLERK_ISSUER = ""
+# Backblaze B2 (or R2/AWS S3) S3-compatible endpoint, e.g. "https://s3.us-west-004.backblazeb2.com"
+S3_ENDPOINT = ""
+# Bucket region, e.g. "us-west-004" (use "auto" for Cloudflare R2)
+S3_REGION = ""
+# Private bucket name
+S3_BUCKET = ""
+# MongoDB database name
+MONGODB_DB = "whiteboard"
+# Configurable free-tier limits (bytes / counts / seconds)
+MAX_BOARD_BYTES = "26214400"
+MAX_ASSET_BYTES = "15728640"
+MAX_USER_STORAGE_BYTES = "524288000"
+MAX_MEMBERS_PER_GROUP = "100"
+MAX_GROUPS_PER_USER = "50"
+MAX_BOARDS_PER_GROUP = "200"
+PRESIGN_TTL_SECONDS = "600"
+
+# Required secrets (set via `npx wrangler secret put <NAME>` or in `.dev.vars` for local dev):
+#   MONGODB_URI
+#   S3_ACCESS_KEY_ID
+#   S3_SECRET_ACCESS_KEY
