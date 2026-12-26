@@ -178,6 +178,7 @@ public:
 
 signals:
     void authChanged();
+    void signInFailed(wb::CloudError error);
     void linksChanged(QUuid localBoardId);
 };
 

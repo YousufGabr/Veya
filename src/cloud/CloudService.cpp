@@ -178,6 +178,12 @@ CloudService::CloudService(CloudConfig config, QObject* parent)
     connect(m_auth.get(), &ClerkAuth::signInSucceeded, this, [this]() {
         refreshProfile(nullptr);
     });
+    connect(m_auth.get(), &ClerkAuth::signInFailed, this, [this](CloudError err) {
+        emit signInFailed(std::move(err));
+    });
+    connect(m_auth.get(), &ClerkAuth::signInCancelled, this, [this]() {
+        emit signInFailed({CloudErrorCode::Cancelled, QStringLiteral("Sign-in cancelled.")});
+    });
 }
 
 CloudService::~CloudService() {

@@ -1045,8 +1045,9 @@ private slots:
             return true;
         });
 
-        // 1. Cancel sign-in cleanly closes loopback server
+        // 1. Cancel sign-in cleanly closes loopback server and forwards to ICloudService::signInFailed
         QSignalSpy cancelledSpy(svc.auth(), &ClerkAuth::signInCancelled);
+        QSignalSpy svcFailedSpy(&svc, &ICloudService::signInFailed);
         svc.signIn();
         QVERIFY(svc.auth()->isSigningIn());
         QVERIFY(capturedUrl.isValid());
@@ -1060,11 +1061,13 @@ private slots:
 
         svc.cancelSignIn();
         QCOMPARE(cancelledSpy.count(), 1);
+        QCOMPARE(svcFailedSpy.count(), 1);
         QVERIFY(!svc.auth()->isSigningIn());
         QVERIFY(!svc.signedIn());
 
         // 2. State mismatch is rejected with 400 and signInFailed(Unauthorized)
         QSignalSpy failedSpy(svc.auth(), &ClerkAuth::signInFailed);
+        svcFailedSpy.clear();
         capturedUrl = {};
         svc.signIn();
         QVERIFY(capturedUrl.isValid());
@@ -1080,7 +1083,7 @@ private slots:
             static_cast<quint16>(redir2.port()),
             QStringLiteral("/callback?code=code_ok_123&state=WRONG_STATE"));
         QVERIFY(badResp.startsWith("HTTP/1.1 400"));
-        QVERIFY(waitUntil([&]() { return failedSpy.count() == 1; }));
+        QVERIFY(waitUntil([&]() { return failedSpy.count() == 1 && svcFailedSpy.count() == 1; }));
         QVERIFY(!svc.signedIn());
 
         // 3. Valid loopback callback completes PKCE exchange and loads user profile

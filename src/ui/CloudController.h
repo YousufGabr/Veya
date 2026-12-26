@@ -170,6 +170,7 @@ private:
     BoardController& m_board;
 
     bool m_signingIn = false;
+    bool m_wasSignedIn = false;
     QVariantMap m_user;
 
     GroupsModel m_groups;

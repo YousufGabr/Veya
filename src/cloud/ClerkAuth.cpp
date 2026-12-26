@@ -505,7 +505,10 @@ CloudError ClerkAuth::mapTokenError(QNetworkReply* reply, int httpStatus, const 
         return {CloudErrorCode::Cancelled, QStringLiteral("Authentication cancelled.")};
     }
     if (httpStatus == 0) {
-        return {CloudErrorCode::Offline, QStringLiteral("Unable to reach authentication server.")};
+        const QString errStr = reply->errorString().trimmed();
+        return {CloudErrorCode::Offline,
+                errStr.isEmpty() ? QStringLiteral("Unable to reach authentication server.")
+                                 : QStringLiteral("Unable to reach authentication server: %1").arg(errStr)};
     }
     QString msg;
     const QJsonObject obj = QJsonDocument::fromJson(body).object();

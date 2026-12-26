@@ -43,8 +43,16 @@ QString extractInviteCode(const QString& raw) {
 CloudController::CloudController(Services& services, AppController& app, BoardController& board, QObject* parent)
     : QObject(parent), m_services(services), m_cloud(services.cloud), m_app(app), m_board(board) {
     syncUser();
+    m_wasSignedIn = signedIn();
     if (m_cloud) {
         connect(m_cloud, &ICloudService::authChanged, this, &CloudController::onAuthChanged);
+        connect(m_cloud, &ICloudService::signInFailed, this, [this](CloudError err) {
+            if (m_signingIn) {
+                m_signingIn = false;
+                emit authChanged();
+            }
+            reportError(err);
+        });
         connect(m_cloud, &ICloudService::linksChanged, this, [this](QUuid) {
             ++m_linksRevision;
             emit linksChanged();
@@ -77,9 +85,12 @@ void CloudController::syncUser() {
 }
 
 void CloudController::onAuthChanged() {
+    const bool nowSignedIn = signedIn();
+    const bool becameSignedIn = !m_wasSignedIn && nowSignedIn;
+    m_wasSignedIn = nowSignedIn;
     m_signingIn = false;
     syncUser();
-    if (!signedIn()) {
+    if (!nowSignedIn) {
         m_groups.clear();
         m_currentGroupId.clear();
         m_currentGroup.clear();
@@ -96,6 +107,9 @@ void CloudController::onAuthChanged() {
     emit authChanged();
     ++m_linksRevision;
     emit linksChanged();
+    if (becameSignedIn) {
+        refreshGroups();
+    }
 }
 
 void CloudController::setBusy(bool b) {
