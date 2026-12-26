@@ -139,7 +139,7 @@ private slots:
         t.settle();
         QVERIFY(t.find(QStringLiteral("groupDetail")));
 
-        // Open Members & Invites -> Invite links -> Create invite
+        // Open Members & Invites -> Invite codes -> Create invite
         QVERIFY(t.click(QStringLiteral("groupMembersBtn")));
         QVERIFY(t.opened(QStringLiteral("membersDialog")));
         QVERIFY(t.click(QStringLiteral("openInvitesBtn")));
@@ -149,18 +149,16 @@ private slots:
         const QVariantList invites = cloud->property("invites").toList();
         QCOMPARE(invites.size(), 1);
         const QString inviteCode = invites[0].toMap().value(QStringLiteral("code")).toString();
-        const QString joinUrl = invites[0].toMap().value(QStringLiteral("joinUrl")).toString();
         QVERIFY(!inviteCode.isEmpty());
-        QVERIFY(joinUrl.startsWith(QStringLiteral("whiteboard://join/")));
         maybeShot(t, QStringLiteral("cloud-invites"));
 
-        // Copy invite link to clipboard
-        QVERIFY(t.click(QStringLiteral("copyInviteLink-0")));
-        QCOMPARE(QGuiApplication::clipboard()->text(), joinUrl);
+        // Copy invite code to clipboard
+        QVERIFY(t.click(QStringLiteral("copyInviteCode-0")));
+        QCOMPARE(QGuiApplication::clipboard()->text(), inviteCode);
         QVERIFY(t.click(QStringLiteral("inviteCloseBtn")));
         t.settle();
 
-        // Bob joins via the deep-link URL in Join dialog
+        // Bob joins via the invite code in Join dialog
         t.cloud->signInAs(QStringLiteral("usr_bob"));
         t.settle();
         QVERIFY(QMetaObject::invokeMethod(cloud, "refreshGroups"));
@@ -168,7 +166,7 @@ private slots:
         QVERIFY(t.click(QStringLiteral("joinGroupBtn")));
         QVERIFY(t.opened(QStringLiteral("createJoinGroupDialog")));
         QVERIFY(t.click(QStringLiteral("inviteCodeField")));
-        t.type(joinUrl);
+        t.type(inviteCode);
         QVERIFY(t.click(QStringLiteral("confirmJoinGroup")));
         t.settle();
         QCOMPARE(groupsModel->property("count").toInt(), 1);

@@ -4,12 +4,12 @@ import Whiteboard.Ui
 import ".."
 import "../components"
 
-// Dialog to create, copy, and revoke invite links for the current group (Owner/Admin).
+// Dialog to create, copy, and revoke invite codes for the current group (Owner/Admin).
 WDialog {
     id: d
     objectName: "inviteDialog"
     width: Math.min(520, parent ? parent.width - 32 : 520)
-    title: qsTr("Invite links")
+    title: qsTr("Invite codes")
 
     property int expiresHours: 168  // 7 days
     property int maxUses: 0         // unlimited
@@ -130,13 +130,6 @@ WDialog {
                             iconName: "copy"
                             hint: qsTr("Copy code")
                             onClicked: Cloud.copyToClipboard(modelData.code)
-                        }
-                        WIconButton {
-                            objectName: "copyInviteLink-" + index
-                            width: 34; height: 34
-                            iconName: "link"
-                            hint: qsTr("Copy invite link")
-                            onClicked: Cloud.copyToClipboard(modelData.joinUrl)
                         }
                         WIconButton {
                             objectName: "revokeInvite-" + index

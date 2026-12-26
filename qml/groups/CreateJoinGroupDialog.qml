@@ -69,14 +69,14 @@ WDialog {
         visible: d.mode === "join"
         width: parent.width
         spacing: 8
-        WLabel { width: parent.width; subtle: true; text: qsTr("Enter an invite code or paste a whiteboard://join/ link.") }
+        WLabel { width: parent.width; subtle: true; text: qsTr("Enter an invite code to join the group.") }
         WTextField {
             id: codeField
             objectName: "inviteCodeField"
             width: parent.width
             iconName: "link"
             placeholderText: qsTr("e.g. K9P4-M7QX")
-            maximumLength: 160
+            maximumLength: 32
             Keys.onReturnPressed: if (text.trim().length > 0 && !Cloud.busy) Cloud.joinByInvite(text)
             Keys.onEnterPressed: if (text.trim().length > 0 && !Cloud.busy) Cloud.joinByInvite(text)
         }
