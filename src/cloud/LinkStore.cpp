@@ -1,0 +1,185 @@
+#include "LinkStore.h"
+#include "CredentialStore.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <algorithm>
+
+namespace wb {
+
+QString LinkStore::defaultFilePath() {
+    if (CredentialStore::detectPortableMode()) {
+        const QString appDir = QCoreApplication::applicationDirPath();
+        return QDir::cleanPath(appDir + QStringLiteral("/Data/cloud-links.json"));
+    }
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    return QDir::cleanPath(dataDir + QStringLiteral("/cloud-links.json"));
+}
+
+LinkStore::LinkStore(QString filePath)
+    : m_filePath(filePath.isEmpty() ? defaultFilePath() : std::move(filePath)) {
+    load();
+}
+
+QVector<BoardShareLink> LinkStore::linksForBoard(QUuid localBoardId) const {
+    return m_links.value(localBoardId);
+}
+
+void LinkStore::upsert(const BoardShareLink& link) {
+    if (link.localBoardId.isNull() || link.groupId.isEmpty() || link.sharedBoardId.isEmpty()) {
+        return;
+    }
+    auto& list = m_links[link.localBoardId];
+    bool updated = false;
+    for (auto& existing : list) {
+        if (existing.groupId == link.groupId && existing.sharedBoardId == link.sharedBoardId) {
+            existing = link;
+            updated = true;
+            break;
+        }
+    }
+    if (!updated) {
+        list.append(link);
+    }
+    save();
+}
+
+QVector<QUuid> LinkStore::removeBySharedBoardId(const QString& sharedBoardId) {
+    QVector<QUuid> changed;
+    for (auto it = m_links.begin(); it != m_links.end();) {
+        auto& list = it.value();
+        const auto oldSize = list.size();
+        list.erase(std::remove_if(list.begin(), list.end(),
+                                  [&](const BoardShareLink& l) { return l.sharedBoardId == sharedBoardId; }),
+                   list.end());
+        if (list.size() != oldSize) {
+            changed.append(it.key());
+        }
+        if (list.isEmpty()) {
+            it = m_links.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (!changed.isEmpty()) {
+        save();
+    }
+    return changed;
+}
+
+QVector<QUuid> LinkStore::removeByGroupId(const QString& groupId) {
+    QVector<QUuid> changed;
+    for (auto it = m_links.begin(); it != m_links.end();) {
+        auto& list = it.value();
+        const auto oldSize = list.size();
+        list.erase(std::remove_if(list.begin(), list.end(),
+                                  [&](const BoardShareLink& l) { return l.groupId == groupId; }),
+                   list.end());
+        if (list.size() != oldSize) {
+            changed.append(it.key());
+        }
+        if (list.isEmpty()) {
+            it = m_links.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (!changed.isEmpty()) {
+        save();
+    }
+    return changed;
+}
+
+QVector<QUuid> LinkStore::clear() {
+    QVector<QUuid> changed = m_links.keys();
+    m_links.clear();
+    if (!changed.isEmpty() || QFileInfo::exists(m_filePath)) {
+        save();
+    }
+    return changed;
+}
+
+void LinkStore::load() {
+    m_links.clear();
+    QFile f(m_filePath);
+    if (!f.exists() || !f.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        return;
+    }
+    const QJsonObject root = doc.object();
+    const QJsonObject boards = root.value(QStringLiteral("boards")).toObject();
+    for (auto it = boards.constBegin(); it != boards.constEnd(); ++it) {
+        const QUuid localId = QUuid::fromString(it.key());
+        if (localId.isNull() || !it.value().isArray()) {
+            continue;
+        }
+        QVector<BoardShareLink> list;
+        const QJsonArray arr = it.value().toArray();
+        for (const QJsonValue& val : arr) {
+            if (!val.isObject()) continue;
+            const QJsonObject obj = val.toObject();
+            BoardShareLink link;
+            link.localBoardId = localId;
+            link.groupId = obj.value(QStringLiteral("groupId")).toString();
+            link.groupName = obj.value(QStringLiteral("groupName")).toString();
+            link.sharedBoardId = obj.value(QStringLiteral("sharedBoardId")).toString();
+            link.version = obj.value(QStringLiteral("version")).toInt(1);
+            link.uploadedModified = static_cast<qint64>(obj.value(QStringLiteral("uploadedModified")).toDouble(0));
+            if (!link.groupId.isEmpty() && !link.sharedBoardId.isEmpty()) {
+                list.append(link);
+            }
+        }
+        if (!list.isEmpty()) {
+            m_links.insert(localId, std::move(list));
+        }
+    }
+}
+
+bool LinkStore::save() const {
+    const QFileInfo fi(m_filePath);
+    if (!QDir().mkpath(fi.absolutePath())) {
+        return false;
+    }
+
+    QJsonObject boards;
+    for (auto it = m_links.constBegin(); it != m_links.constEnd(); ++it) {
+        QJsonArray arr;
+        for (const BoardShareLink& link : it.value()) {
+            QJsonObject obj;
+            obj.insert(QStringLiteral("groupId"), link.groupId);
+            obj.insert(QStringLiteral("groupName"), link.groupName);
+            obj.insert(QStringLiteral("sharedBoardId"), link.sharedBoardId);
+            obj.insert(QStringLiteral("version"), link.version);
+            obj.insert(QStringLiteral("uploadedModified"), static_cast<double>(link.uploadedModified));
+            arr.append(obj);
+        }
+        boards.insert(it.key().toString(QUuid::WithoutBraces), arr);
+    }
+
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("boards"), boards);
+
+    QSaveFile out(m_filePath);
+    if (!out.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (out.write(payload) != payload.size()) {
+        out.cancelWriting();
+        return false;
+    }
+    return out.commit();
+}
+
+}  // namespace wb
