@@ -27,6 +27,7 @@ class CloudUiTest : public QObject {
         QVERIFY(img.save(QStringLiteral("%1/%2%3-%4.png").arg(m_shotsDir, prefix, name).arg(m_scale)));
     }
 
+#ifndef WB_REAL_CLOUD
     static BoardSnapshot sampleBoard(const Services& s, const QString& title) {
         BoardSnapshot b = emptyBoard(title);
         b.pens = s.settings->presets().first().pens;
@@ -38,6 +39,7 @@ class CloudUiTest : public QObject {
         };
         return b;
     }
+#endif
 
     static QObject* singleton(UiTest& t, const char* name) {
         return t.engine->singletonInstance<QObject*>("Whiteboard.Ui", name);
@@ -64,19 +66,29 @@ private slots:
         QTRY_VERIFY(t.find(QStringLiteral("home")));
         t.settle();
 
-        // Switch to Groups tab while signed out -> friendly empty state, no popups
-        QObject* tabs = t.find(QStringLiteral("homeTabs"));
-        QVERIFY(tabs != nullptr);
-        QVERIFY(QMetaObject::invokeMethod(tabs, "chosen", Q_ARG(QVariant, QStringLiteral("groups"))));
-        t.settle();
-        QVERIFY(t.find(QStringLiteral("groupsSignedOut")));
-        QCOMPARE(t.named(t.window->contentItem()), QString());
-        maybeShot(t, QStringLiteral("cloud-groups-signedout"));
+        const bool configured = cloud->property("configured").toBool();
+        if (configured) {
+            // Switch to Groups tab while signed out -> friendly empty state, no popups
+            QObject* tabs = t.find(QStringLiteral("homeTabs"));
+            QVERIFY(tabs != nullptr);
+            QVERIFY(QMetaObject::invokeMethod(tabs, "chosen", Q_ARG(QVariant, QStringLiteral("groups"))));
+            t.settle();
+            QVERIFY(t.find(QStringLiteral("groupsSignedOut")));
+            QCOMPARE(t.named(t.window->contentItem()), QString());
+            maybeShot(t, QStringLiteral("cloud-groups-signedout"));
+        } else {
+            QVERIFY(!t.find(QStringLiteral("homeTabs")));
+            QVERIFY(!t.find(QStringLiteral("signInBtn")));
+        }
 
         // Account settings page while signed out
         QVERIFY(t.click(QStringLiteral("settings")));
         QVERIFY(t.click(QStringLiteral("page-5")));
-        QVERIFY(t.find(QStringLiteral("accountSignIn")));
+        if (configured) {
+            QVERIFY(t.find(QStringLiteral("accountSignIn")));
+        } else {
+            QVERIFY(t.find(QStringLiteral("accountPage")));
+        }
         QCOMPARE(t.named(t.window->contentItem()), QString());
         const QString unreached = t.unreached(t.window->contentItem());
         QVERIFY2(unreached.isEmpty(), qPrintable(unreached));
