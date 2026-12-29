@@ -57,6 +57,7 @@ public:
     Q_INVOKABLE void openBoard(const QString& id);
     Q_INVOKABLE void openLocalBoard(const QString& id);  // also works when closing a cloud preview
     void openPreviewSession(std::shared_ptr<IBoardSession> session, const SharedBoard& meta);
+    void openLiveSession(std::shared_ptr<ILiveSession> session);
     void openFile(const QString& path);
     Q_INVOKABLE void renameBoard(const QString& id, const QString& title);
     Q_INVOKABLE void removeBoard(const QString& id);   // at once; the home screen asks first
@@ -104,6 +105,7 @@ private:
     QUuid m_usedBackground, m_usedPens;     // presets chosen last, to tell equal ones apart
     std::shared_ptr<IBoardSession> m_pendingPreview;
     SharedBoard m_pendingPreviewMeta;
+    std::shared_ptr<ILiveSession> m_pendingLive;
     QPointer<QQuickWindow> m_window;
     QTimer m_windowTimer;
     QRect m_place;                          // of the window when it is not maximized

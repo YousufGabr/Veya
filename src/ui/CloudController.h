@@ -47,6 +47,11 @@ class CloudController final : public QObject {
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(int linksRevision READ linksRevision NOTIFY linksChanged)
 
+    // Live rooms
+    Q_PROPERTY(QVariantList activeLiveRooms READ activeLiveRooms NOTIFY activeLiveRoomsChanged)
+    Q_PROPERTY(bool activeLiveRoomsLoading READ activeLiveRoomsLoading NOTIFY activeLiveRoomsChanged)
+    Q_PROPERTY(bool liveBusy READ liveBusy NOTIFY liveBusyChanged)
+
 public:
     CloudController(Services& services, AppController& app, BoardController& board, QObject* parent = nullptr);
     ~CloudController() override = default;
@@ -85,6 +90,9 @@ public:
     QString transferBoardId() const { return m_transferBoardId; }
     QString lastError() const { return m_lastError; }
     int linksRevision() const { return m_linksRevision; }
+    QVariantList activeLiveRooms() const { return m_activeLiveRooms; }
+    bool activeLiveRoomsLoading() const { return m_activeLiveRoomsLoading; }
+    bool liveBusy() const { return m_liveBusy; }
 
     // Account actions
     Q_INVOKABLE void signIn();
@@ -129,6 +137,13 @@ public:
     Q_INVOKABLE void copyPreviewToLocal();
     Q_INVOKABLE void copySharedBoard(const QString& gid, const QString& bid);
 
+    // Live rooms
+    Q_INVOKABLE void refreshActiveLiveRooms();
+    Q_INVOKABLE void createLiveRoom(const QString& localBoardIdOrEmpty, const QString& title,
+                                    bool readOnly = true, int backgroundPresetIndex = -1);
+    Q_INVOKABLE void joinLiveRoom(const QString& code);
+    Q_INVOKABLE void endActiveLiveRoom(const QString& code);
+
     // UI helpers
     Q_INVOKABLE void copyToClipboard(const QString& text) const;
     Q_INVOKABLE static QString formatBytes(qint64 bytes);
@@ -153,6 +168,9 @@ signals:
     void shareFinished(bool ok);
     void boardCopied(QString localBoardId);
     void accountDeleted();
+    void activeLiveRoomsChanged();
+    void liveBusyChanged();
+    void liveRoomOpened(QString code);
 
 private:
     struct ExtractedBoard {
@@ -211,6 +229,10 @@ private:
     int m_transferRun = 0;                         // changes with every transfer and when one is cancelled
     QString m_lastError;
     int m_linksRevision = 0;
+
+    QVariantList m_activeLiveRooms;
+    bool m_activeLiveRoomsLoading = false;
+    bool m_liveBusy = false;
 };
 
 }  // namespace wb

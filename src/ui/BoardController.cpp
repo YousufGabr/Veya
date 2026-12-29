@@ -58,17 +58,39 @@ void BoardController::beginPreview(std::shared_ptr<IBoardSession> s, const Share
     beginSession(std::move(s), true, meta);
 }
 
+void BoardController::beginLive(std::shared_ptr<ILiveSession> liveSession) {
+    if (!liveSession) return;
+    if (liveSession->pens().isEmpty() && m_services.settings) {
+        const auto presets = m_services.settings->penPresets();
+        const QUuid defId = m_services.settings->defaultPenPreset();
+        for (const auto& p : presets) {
+            if (p.id == defId && !p.pens.isEmpty()) {
+                liveSession->setPens(p.pens);
+                break;
+            }
+        }
+        if (liveSession->pens().isEmpty() && !presets.isEmpty()) {
+            liveSession->setPens(presets.first().pens);
+        }
+    }
+    beginSession(std::move(liveSession), false, {});
+}
+
 void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPreview, const SharedBoard& previewMeta) {
     end();
     if (!m_canvas || !s) return;
     m_session = std::move(s);
     m_isCloudPreview = isPreview;
     m_previewBoard = isPreview ? previewMeta : SharedBoard{};
+    m_live = dynamic_cast<ILiveSession*>(m_session.get());
+    m_liveCopying = false;
+    m_lastReadOnly = readOnly();
+    const bool isLocal = !m_isCloudPreview && !m_live;
     m_objectsXor.fill('\0', 32);
     m_contentHash.clear();
     m_cleanHash.clear();
     Document& doc = m_session->document();
-    if (!m_isCloudPreview) {
+    if (isLocal) {
         for (const auto& obj : doc.inOrder()) {
             if (obj) xorHash(m_objectsXor, objectContentHash(*obj));
         }
@@ -92,7 +114,7 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
     connect(&doc, &Document::historyChanged, this, &BoardController::historyChanged);
     connect(&doc, &Document::changed, this, [this](const Command& c) {
         m_thumbnailOld = true;
-        if (!m_isCloudPreview) {
+        if (!m_isCloudPreview && !m_live) {
             for (const Change& ch : c.changes) {
                 if (ch.before) xorHash(m_objectsXor, objectContentHash(*ch.before));
                 if (ch.after) xorHash(m_objectsXor, objectContentHash(*ch.after));
@@ -101,10 +123,11 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
             refreshShareLinks();
         }
         if (c.style) emit styleChanged();
+        if (m_live) emit liveOverlaysChanged();
         emit historyChanged();             // isEmpty
     });
     connect(m_session.get(), &IBoardSession::titleChanged, this, [this] {
-        if (!m_isCloudPreview) {
+        if (!m_isCloudPreview && !m_live) {
             recomputeContentHash();
             refreshShareLinks();
         }
@@ -112,7 +135,43 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
     });
     connect(m_session.get(), &IBoardSession::saveStateChanged, this, &BoardController::updateSave);
     connect(m_session.get(), &IBoardSession::pensChanged, this, [this] { m_pens.load(m_session->pens()); updatePens(); });
-    m_thumbnailOld = !m_isCloudPreview && doc.count() == 0;     // a new board has none yet
+    if (m_live) {
+        connect(m_live, &ILiveSession::roomInfoChanged, this, [this] {
+            const bool nowRo = readOnly();
+            if (nowRo != m_lastReadOnly) {
+                m_lastReadOnly = nowRo;
+                if (nowRo) {
+                    m_services.router->cancelGesture();
+                    if (m_services.textEditing->active()) m_services.textEditing->commit();
+                    m_selection.clear();
+                    for (const Device d : {Device::Mouse, Device::Pen}) m_services.router->setTool(d, ToolId::Pan);
+                } else {
+                    m_services.router->setTool(Device::Mouse, m_services.settings->mouseTool());
+                    m_services.router->setTool(Device::Pen, m_services.settings->tabletTool());
+                }
+                emit openChanged();
+                emit toolChanged();
+            }
+            emit liveChanged();
+            emit historyChanged();
+        });
+        connect(m_live, &ILiveSession::connectionStateChanged, this, &BoardController::liveChanged);
+        connect(m_live, &ILiveSession::peersChanged, this, [this] {
+            emit livePeersChanged();
+            emit liveOverlaysChanged();
+        });
+        connect(m_live, &ILiveSession::cursorsChanged, this, &BoardController::liveOverlaysChanged);
+        connect(m_live, &ILiveSession::locksChanged, this, &BoardController::liveOverlaysChanged);
+        connect(m_live, &ILiveSession::liveHistoryChanged, this, &BoardController::historyChanged);
+        connect(m_live, &ILiveSession::notice, this, &BoardController::liveNotice);
+        connect(m_live, &ILiveSession::kicked, this, [this](const QString& reason) {
+            emit liveExited(reason.isEmpty() ? tr("You were removed from the live room.") : reason);
+        });
+        connect(m_live, &ILiveSession::replacedByOtherDevice, this, [this] {
+            emit liveExited(tr("This live room was opened on another device."));
+        });
+    }
+    m_thumbnailOld = isLocal && doc.count() == 0;     // a new board has none yet
 
     m_canvas->setSession(m_session.get());
     m_services.edit->setContext(m_context.get());
@@ -128,7 +187,8 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
     updateSave();
     updateSelection();
     refreshShareLinks();
-    emit openChanged(); emit previewBoardChanged(); emit titleChanged(); emit historyChanged(); emit toolChanged(); emit styleChanged(); emit viewChanged();
+    emit openChanged(); emit previewBoardChanged(); emit liveChanged(); emit livePeersChanged(); emit liveOverlaysChanged();
+    emit titleChanged(); emit historyChanged(); emit toolChanged(); emit styleChanged(); emit viewChanged();
 }
 
 QVariantMap BoardController::previewBoard() const {
@@ -235,17 +295,22 @@ void BoardController::end() {
     if (m_services.exporter->busy()) m_services.exporter->cancel();
     m_services.content->release(m_session->assets());
     m_context.reset();
-    if (!m_isCloudPreview) {
+    if (!m_isCloudPreview && !m_live) {
         m_penOfBoard.insert(m_session->boardId(), m_penId);
     }
     disconnect(m_session.get(), nullptr, this, nullptr);
     disconnect(&m_session->document(), nullptr, this, nullptr);
-    if (!m_isCloudPreview) {
+    if (m_live) {
+        m_live->leaveRoom();
+    } else if (!m_isCloudPreview) {
         m_session->flush(m_session->saveState() == SaveState::Failing ? 0 : 10000);
     }
     m_session.reset();
     m_isCloudPreview = false;
     m_previewBoard = {};
+    m_live = nullptr;
+    m_liveCopying = false;
+    m_lastReadOnly = false;
     m_shareLinks.clear();
     m_hasUnpushedChanges = false;
     m_objectsXor.clear();
@@ -254,7 +319,8 @@ void BoardController::end() {
     m_savingDelay.stop();
     m_saveText = QStringLiteral("saved");
     m_penChord.invalidate();
-    emit openChanged(); emit previewBoardChanged(); emit shareLinksChanged(); emit titleChanged(); emit historyChanged(); emit saveStateChanged(); emit selectionChanged();
+    emit openChanged(); emit previewBoardChanged(); emit liveChanged(); emit livePeersChanged(); emit liveOverlaysChanged();
+    emit shareLinksChanged(); emit titleChanged(); emit historyChanged(); emit saveStateChanged(); emit selectionChanged();
 }
 
 void BoardController::updateSave() {
@@ -338,7 +404,10 @@ void BoardController::usePen(int i) {
 
 // ---- view
 
-void BoardController::onView() { emit viewChanged(); }
+void BoardController::onView() {
+    emit viewChanged();
+    if (m_live) emit liveOverlaysChanged();
+}
 void BoardController::zoomBy(double f) {
     if (m_canvas) m_canvas->zoomAt({m_canvas->item()->width() / 2, m_canvas->item()->height() / 2}, f);
 }
@@ -348,7 +417,9 @@ void BoardController::fit() { if (m_canvas) m_canvas->fitContent(true); }
 // ---- document
 
 void BoardController::rename(const QString& t) {
-    if (m_session && !readOnly() && !t.trimmed().isEmpty() && t.trimmed() != title()) m_services.library->rename(m_session->boardId(), t.trimmed());
+    if (!m_session || readOnly() || t.trimmed().isEmpty() || t.trimmed() == title()) return;
+    if (m_live) m_live->setRoomTitle(t.trimmed());
+    else m_services.library->rename(m_session->boardId(), t.trimmed());
 }
 QVariantMap BoardController::style() const {
     const BoardStyle s = m_session ? m_session->document().style() : BoardStyle();
@@ -494,7 +565,11 @@ void BoardController::run(const QByteArray& id, Device device, std::optional<QPo
     if (id == "undo" || id == "redo") {
         if (m_services.router->cancelGesture()) return;
         if (m_services.textEditing->active()) m_services.textEditing->commit();
-        if (id == "undo") m_session->document().undo(); else m_session->document().redo();
+        if (m_live) {
+            if (id == "undo") m_live->liveUndo(); else m_live->liveRedo();
+        } else {
+            if (id == "undo") m_session->document().undo(); else m_session->document().redo();
+        }
         return;
     }
     if (id == "bold" || id == "italic" || id == "underline") {
@@ -573,5 +648,144 @@ bool BoardController::plainKey(const QKeyEvent& e) {
         m_canvas->setView(v, false);
     }
     return true;
+}
+
+// ---- live collaboration
+
+QString BoardController::liveStatus() const {
+    if (!m_live) return QStringLiteral("disconnected");
+    switch (m_live->connectionState()) {
+    case LiveConnectionState::Connected: return QStringLiteral("connected");
+    case LiveConnectionState::Connecting: return QStringLiteral("connecting");
+    case LiveConnectionState::Reconnecting: return QStringLiteral("reconnecting");
+    case LiveConnectionState::Ended: return QStringLiteral("ended");
+    case LiveConnectionState::Disconnected: return QStringLiteral("disconnected");
+    }
+    return QStringLiteral("disconnected");
+}
+
+QVariantList BoardController::livePeers() const {
+    if (!m_live) return {};
+    const QString me = m_live->localUserId();
+    QVariantList out;
+    const auto peers = m_live->peers();
+    out.reserve(peers.size());
+    for (const auto& p : peers) {
+        out.append(QVariantMap{
+            {QStringLiteral("userId"), p.userId},
+            {QStringLiteral("displayName"), p.displayName},
+            {QStringLiteral("avatarUrl"), p.avatarUrl.toString()},
+            {QStringLiteral("color"), QColor::fromRgb(p.color)},
+            {QStringLiteral("isHost"), p.isHost},
+            {QStringLiteral("isMe"), p.userId == me}
+        });
+    }
+    return out;
+}
+
+QVariantList BoardController::liveCursors() const {
+    if (!m_live || !m_canvas) return {};
+    QHash<QString, LivePeer> peerMap;
+    for (const auto& p : m_live->peers()) peerMap.insert(p.userId, p);
+
+    QVariantList out;
+    const auto cursors = m_live->remoteCursors();
+    out.reserve(cursors.size());
+    for (const auto& c : cursors) {
+        const auto pIt = peerMap.constFind(c.userId);
+        if (pIt == peerMap.constEnd()) continue;
+        const QPointF scr = m_canvas->toScreen(c.boardPos);
+        out.append(QVariantMap{
+            {QStringLiteral("userId"), c.userId},
+            {QStringLiteral("displayName"), pIt->displayName},
+            {QStringLiteral("color"), QColor::fromRgb(pIt->color)},
+            {QStringLiteral("x"), scr.x()},
+            {QStringLiteral("y"), scr.y()},
+            {QStringLiteral("tool"), int(c.tool)}
+        });
+    }
+    return out;
+}
+
+QVariantList BoardController::liveLocks() const {
+    if (!m_live || !m_canvas) return {};
+    const QString me = m_live->localUserId();
+    QHash<QString, QRgb> colorMap;
+    for (const auto& p : m_live->peers()) colorMap.insert(p.userId, p.color);
+
+    QVariantList out;
+    for (const auto& l : m_live->locks()) {
+        if (l.ownerUserId.isEmpty() || l.ownerUserId == me) continue;
+        const auto obj = m_live->document().object(l.objectId);
+        if (!obj) continue;
+        const QRectF wbRect = worldBounds(*obj);
+        const QPointF tl = m_canvas->toScreen(wbRect.topLeft());
+        const QPointF br = m_canvas->toScreen(wbRect.bottomRight());
+        const QRectF scr(tl, br);
+        out.append(QVariantMap{
+            {QStringLiteral("objectId"), l.objectId.toString(QUuid::WithoutBraces)},
+            {QStringLiteral("ownerUserId"), l.ownerUserId},
+            {QStringLiteral("ownerName"), l.ownerName},
+            {QStringLiteral("color"), QColor::fromRgb(colorMap.value(l.ownerUserId, 0xff2563eb))},
+            {QStringLiteral("x"), scr.x()},
+            {QStringLiteral("y"), scr.y()},
+            {QStringLiteral("width"), scr.width()},
+            {QStringLiteral("height"), scr.height()}
+        });
+    }
+    return out;
+}
+
+void BoardController::setLiveReadOnly(bool ro) {
+    if (m_live) m_live->setReadOnly(ro);
+}
+
+void BoardController::setLiveLocked(bool locked) {
+    if (m_live) m_live->setLocked(locked);
+}
+
+void BoardController::kickLivePeer(const QString& userId) {
+    if (m_live) m_live->kickPeer(userId);
+}
+
+void BoardController::endLiveRoom() {
+    if (m_live) m_live->endRoom();
+}
+
+void BoardController::jumpToPeer(const QString& userId) {
+    if (!m_live || !m_canvas) return;
+    for (const auto& c : m_live->remoteCursors()) {
+        if (c.userId == userId) {
+            m_canvas->setView({c.boardPos, m_canvas->view().zoom}, true);
+            return;
+        }
+    }
+    emit liveNotice(tr("That participant hasn't moved their cursor yet."));
+}
+
+void BoardController::copyLiveRoomToLocal() {
+    if (!m_live || m_liveCopying || !m_services.library) return;
+    if (m_services.textEditing->active()) m_services.textEditing->commit();
+    m_liveCopying = true;
+    emit liveChanged();
+
+    const QPointer<BoardController> self(this);
+    const QPointer<ILiveSession> livePtr(m_live);
+    drawThumbnail([self, livePtr](QImage thumb) {
+        if (!self || !livePtr) {
+            if (self) { self->m_liveCopying = false; emit self->liveChanged(); }
+            return;
+        }
+        livePtr->copyToLocal(*self->m_services.library, thumb, [self](QUuid localId, CloudError err) {
+            if (!self) return;
+            self->m_liveCopying = false;
+            emit self->liveChanged();
+            if (err || localId.isNull()) {
+                emit self->liveNotice(err.message.isEmpty() ? tr("Could not save a local copy.") : err.message);
+                return;
+            }
+            emit self->liveCopiedToLocal(localId.toString(QUuid::WithoutBraces));
+        });
+    });
 }
 }  // namespace wb

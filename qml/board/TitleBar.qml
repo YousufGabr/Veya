@@ -12,10 +12,12 @@ Panel {
     property bool editing: false
     signal shareRequested()
     signal updateSharedRequested()
+    signal goLiveRequested()
 
     readonly property bool preview: Board.isCloudPreview
-    readonly property bool hasLinks: !preview && Cloud.signedIn && Board.shareLinks.length > 0
-    readonly property bool showLocalShare: !preview && Cloud.signedIn
+    readonly property bool live: Board.isLiveRoom
+    readonly property bool hasLinks: !preview && !live && Cloud.signedIn && Board.shareLinks.length > 0
+    readonly property bool showLocalShare: !preview && !live && Cloud.signedIn
     // There is one transfer at a time. "busy" is shown only by the button that belongs to it.
     readonly property bool updating: Cloud.transferKind === "update" && Cloud.transferBoardId === Board.boardId
     readonly property bool sharing: Cloud.transferKind === "share" && Cloud.transferBoardId === Board.boardId
@@ -38,15 +40,19 @@ Panel {
             onClicked: { bar.finish(true); App.showHome() }
         }
 
-        // Local board title (editable)
+        // Local or live board title (editable when not read-only)
         WMenuRow {
             id: title
             objectName: "title"
             visible: !bar.preview && !bar.editing
-            readonly property real reserved: backBtn.width + saveStateRow.width + localShareRow.width + 28
+            readonly property real reserved: backBtn.width
+                + (saveStateRow.visible ? saveStateRow.width : 0)
+                + (localShareRow.visible ? localShareRow.width : 0)
+                + (liveRow.visible ? liveRow.width : 0) + 32
             width: Math.max(72, Math.min(measure.implicitWidth + 24, bar.available - reserved))
             height: 36
             anchors.verticalCenter: parent.verticalCenter
+            enabled: !Board.readOnly
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Rename the board: %1").arg(Board.title)
             onClicked: bar.edit()
@@ -61,7 +67,7 @@ Panel {
             id: field
             objectName: "titleField"
             visible: !bar.preview && bar.editing
-            width: Math.max(100, Math.min(240, bar.available - backBtn.width - saveStateRow.width - localShareRow.width - 28))
+            width: Math.max(100, Math.min(240, bar.available - backBtn.width - (saveStateRow.visible ? saveStateRow.width : 0) - (localShareRow.visible ? localShareRow.width : 0) - (liveRow.visible ? liveRow.width : 0) - 32))
             anchors.verticalCenter: parent.verticalCenter
             name: qsTr("Title")
             maximumLength: 120
@@ -74,7 +80,7 @@ Panel {
         Row {
             id: saveStateRow
             objectName: "saveState"
-            visible: !bar.preview
+            visible: !bar.preview && !bar.live
             anchors.verticalCenter: parent.verticalCenter
             leftPadding: 4; rightPadding: 6
             spacing: 5
@@ -153,6 +159,45 @@ Panel {
                 hint: bar.hasLinks ? qsTr("Share to another group") : qsTr("Share to a group")
                 anchors.verticalCenter: parent.verticalCenter
                 onClicked: bar.shareRequested()
+            }
+
+            WIconButton {
+                objectName: "goLiveBtn"
+                visible: Cloud.configured && Cloud.signedIn
+                width: 34; height: 34
+                iconName: "users"
+                enabled: !Cloud.liveBusy
+                hint: qsTr("Go Live — start a real-time room from this board")
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: bar.goLiveRequested()
+            }
+        }
+
+        // Live room controls: Room Code pill, Peer Stack / Host Menu, Copy to My Boards
+        Row {
+            id: liveRow
+            visible: bar.live
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            Rectangle { width: 1; height: 22; color: Theme.line; anchors.verticalCenter: parent.verticalCenter }
+
+            CollabBar {
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            WButton {
+                objectName: "liveCopyToLocalBtn"
+                highlighted: Board.liveEnded
+                height: 32
+                leftPadding: 10; rightPadding: 12
+                iconName: "copy"
+                busy: Board.liveCopying
+                enabled: !Board.liveCopying
+                text: Board.liveCopying ? qsTr("Copying…") : bar.available < 620 ? qsTr("Copy") : qsTr("Copy to My Boards")
+                hint: qsTr("Save an independent copy to My Boards")
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: Board.copyLiveRoomToLocal()
             }
         }
 

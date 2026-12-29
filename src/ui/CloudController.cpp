@@ -905,6 +905,135 @@ void CloudController::copySharedBoard(const QString& gid, const QString& bid) {
         });
 }
 
+// ---- Live Collaboration Rooms
+
+void CloudController::refreshActiveLiveRooms() {
+    if (!m_cloud || !signedIn()) {
+        m_activeLiveRooms.clear();
+        m_activeLiveRoomsLoading = false;
+        emit activeLiveRoomsChanged();
+        return;
+    }
+    m_activeLiveRoomsLoading = true;
+    emit activeLiveRoomsChanged();
+    const QPointer<CloudController> self(this);
+    m_cloud->listActiveLiveRooms([self](QVector<LiveActiveRoom> rooms, CloudError err) {
+        if (!self) return;
+        self->m_activeLiveRoomsLoading = false;
+        if (err) {
+            self->reportError(err);
+        } else {
+            QVariantList list;
+            list.reserve(rooms.size());
+            for (const auto& r : rooms) {
+                list.append(QVariantMap{
+                    {QStringLiteral("code"), r.code},
+                    {QStringLiteral("title"), r.title},
+                    {QStringLiteral("readOnly"), r.readOnly},
+                    {QStringLiteral("createdAt"), r.createdAt},
+                    {QStringLiteral("expiresAt"), r.expiresAt}
+                });
+            }
+            self->m_activeLiveRooms = std::move(list);
+        }
+        emit self->activeLiveRoomsChanged();
+    });
+}
+
+void CloudController::createLiveRoom(const QString& localBoardIdOrEmpty, const QString& title,
+                                     bool readOnly, int backgroundPresetIndex) {
+    if (!m_cloud || !signedIn() || m_liveBusy) return;
+    clearError();
+
+    BoardStyle style;
+    const auto presets = m_services.settings->backgroundPresets();
+    if (backgroundPresetIndex >= 0 && backgroundPresetIndex < presets.size()) {
+        style = presets[backgroundPresetIndex].style;
+    } else {
+        const QUuid defId = m_services.settings->defaultBackgroundPreset();
+        for (const auto& p : presets) {
+            if (p.id == defId) { style = p.style; break; }
+        }
+    }
+
+    std::optional<BoardSnapshot> seedSnap;
+    AssetMap seedAssets;
+    QString finalTitle = title.trimmed();
+    if (!localBoardIdOrEmpty.trimmed().isEmpty()) {
+        const QUuid localId = QUuid::fromString(localBoardIdOrEmpty);
+        if (localId.isNull()) {
+            reportError({CloudErrorCode::InvalidData, tr("Invalid local board selected.")});
+            return;
+        }
+        ExtractedBoard ext = extractLocalBoard(localId);
+        if (!ext.error.isEmpty()) {
+            reportError({CloudErrorCode::ServerError, ext.error});
+            return;
+        }
+        if (finalTitle.isEmpty()) finalTitle = ext.snapshot.title;
+        style = ext.snapshot.style;
+        seedSnap = std::move(ext.snapshot);
+        seedAssets = std::move(ext.assets);
+    }
+    if (finalTitle.isEmpty()) finalTitle = tr("Live Room");
+
+    m_liveBusy = true;
+    emit liveBusyChanged();
+    const QPointer<CloudController> self(this);
+    m_cloud->createLiveRoom(
+        finalTitle, style, readOnly, std::move(seedSnap), std::move(seedAssets),
+        [self](std::shared_ptr<ILiveSession> session, CloudError err) {
+            if (!self) return;
+            self->m_liveBusy = false;
+            emit self->liveBusyChanged();
+            if (err || !session) {
+                self->reportError(err ? err : CloudError{CloudErrorCode::ServerError, tr("Could not create live room.")});
+                return;
+            }
+            const QString code = session->roomInfo().code;
+            self->m_app.openLiveSession(std::move(session));
+            emit self->liveRoomOpened(code);
+        });
+}
+
+void CloudController::joinLiveRoom(const QString& rawCode) {
+    if (!m_cloud || !signedIn() || m_liveBusy) return;
+    const QString code = rawCode.trimmed().toUpper();
+    if (code.isEmpty()) return;
+    clearError();
+
+    m_liveBusy = true;
+    emit liveBusyChanged();
+    const QPointer<CloudController> self(this);
+    m_cloud->joinLiveRoom(code, [self](std::shared_ptr<ILiveSession> session, CloudError err) {
+        if (!self) return;
+        self->m_liveBusy = false;
+        emit self->liveBusyChanged();
+        if (err || !session) {
+            self->reportError(err ? err : CloudError{CloudErrorCode::ServerError, tr("Could not join live room.")});
+            return;
+        }
+        const QString joinedCode = session->roomInfo().code;
+        self->m_app.openLiveSession(std::move(session));
+        emit self->liveRoomOpened(joinedCode);
+    });
+}
+
+void CloudController::endActiveLiveRoom(const QString& code) {
+    if (!m_cloud || !signedIn() || code.trimmed().isEmpty()) return;
+    clearError();
+    const QPointer<CloudController> self(this);
+    m_cloud->endLiveRoom(code, [self](CloudError err) {
+        if (!self) return;
+        if (err) {
+            self->reportError(err);
+            return;
+        }
+        self->m_app.say(tr("Live room ended."));
+        self->refreshActiveLiveRooms();
+    });
+}
+
 // ---- Helpers
 
 void CloudController::copyToClipboard(const QString& text) const {
