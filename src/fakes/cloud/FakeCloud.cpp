@@ -1,8 +1,12 @@
 #include "FakeCloud.h"
+#include "CollabCodec.h"
+#include "LiveSession.h"
 #include "PreviewSession.h"
 #include "Services.h"
 #include "ShareCodec.h"
 #include <QBuffer>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QRandomGenerator>
 #include <algorithm>
 #include <utility>
@@ -818,6 +822,351 @@ void FakeCloudService::listLikers(const QString& gid, const QString& bid,
         return a.likedAt > b.likedAt;
     });
     if (cb) cb(std::move(out), {});
+}
+
+// ---- In-memory Fake Live Rooms (for offline UI & integration tests) ----
+
+struct FakeCloudService::FakeLiveRoom {
+    LiveRoomInfo info;
+    BoardStyle style;
+    qint64 seq = 0;
+    QHash<ObjectId, ObjectPtr> objects;
+    AssetMap assets;
+    QHash<ObjectId, LiveLockState> locks;
+    QSet<QString> bannedUsers;
+
+    struct PeerConn {
+        LivePeer peer;
+        QPointer<ILiveTransport> transport;
+    };
+    QVector<PeerConn> conns;
+
+    void broadcast(const LiveServerMsg& msg, const ILiveTransport* exclude = nullptr) {
+        for (const auto& c : conns) {
+            if (c.transport && c.transport.data() != exclude) {
+                emit c.transport->serverMessageReceived(msg);
+            }
+        }
+    }
+
+    QVector<LivePeer> peerList() const {
+        QVector<LivePeer> out;
+        for (const auto& c : conns) {
+            if (c.transport) out.append(c.peer);
+        }
+        return out;
+    }
+
+    QVector<ShareAssetMeta> assetMetas() const {
+        QVector<ShareAssetMeta> out;
+        for (auto it = assets.constBegin(); it != assets.constEnd(); ++it) {
+            out.append({it.key(), it->second, qint64(it->first.size())});
+        }
+        return out;
+    }
+
+    void end(const QString& reason, qint64 graceUntil) {
+        if (info.ended) return;
+        info.ended = true;
+        info.readOnly = true;
+        info.assetGraceUntil = graceUntil;
+        locks.clear();
+        broadcast(LiveRoomEndedMsg{reason, graceUntil});
+        conns.clear();
+    }
+};
+
+namespace {
+
+class FakeLiveAssetStore final : public ILiveAssetStore {
+public:
+    explicit FakeLiveAssetStore(std::shared_ptr<FakeCloudService::FakeLiveRoom> room)
+        : m_room(std::move(room)) {}
+
+    AssetHash put(const QByteArray& data, const QString& mime) override {
+        const AssetHash hash = QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+        if (m_room && !m_room->assets.contains(hash)) {
+            m_room->assets.insert(hash, {data, mime});
+            m_newlyAdded.append({hash, mime, qint64(data.size())});
+        }
+        return hash;
+    }
+
+    QByteArray get(const AssetHash& hash) const override {
+        return m_room ? m_room->assets.value(hash).first : QByteArray();
+    }
+
+    QString mime(const AssetHash& hash) const override {
+        return m_room ? m_room->assets.value(hash).second : QString();
+    }
+
+    void registerRemoteAssets(const QVector<ShareAssetMeta>&) override {}
+    void fetchAllMissing(std::function<void(CloudError)> cb) override {
+        if (cb) cb({});
+    }
+    AssetMap allLoadedAssets() const override {
+        return m_room ? m_room->assets : AssetMap{};
+    }
+    QVector<ShareAssetMeta> takeNewlyAddedMetas() override {
+        return std::exchange(m_newlyAdded, {});
+    }
+
+private:
+    std::shared_ptr<FakeCloudService::FakeLiveRoom> m_room;
+    QVector<ShareAssetMeta> m_newlyAdded;
+};
+
+class FakeLiveTransport final : public ILiveTransport {
+public:
+    FakeLiveTransport(std::shared_ptr<FakeCloudService::FakeLiveRoom> room, LivePeer peer)
+        : m_room(std::move(room)), m_peer(std::move(peer)) {}
+
+    void sendOp(const LiveOp& op) override {
+        if (!m_room || m_room->info.ended) return;
+        if (m_room->info.readOnly && !m_peer.isHost) {
+            emit serverMessageReceived(LiveErrorMsg{QStringLiteral("forbidden"),
+                                                    QStringLiteral("Room is read-only"), op.clientOpId});
+            return;
+        }
+        for (const auto& ch : op.changes) {
+            const auto it = m_room->locks.constFind(ch.id);
+            if (it != m_room->locks.constEnd() && it->ownerUserId != m_peer.userId) {
+                emit serverMessageReceived(LiveErrorMsg{QStringLiteral("conflict"),
+                                                        QStringLiteral("%1 is editing this item").arg(it->ownerName),
+                                                        op.clientOpId});
+                return;
+            }
+        }
+        for (const auto& ch : op.changes) {
+            if (!ch.cbor.has_value()) {
+                m_room->objects.remove(ch.id);
+            } else if (const auto dec = decodeObject(*ch.cbor)) {
+                m_room->objects.insert(ch.id, *dec.value);
+            }
+        }
+        if (op.styleCbor.has_value()) {
+            if (const auto st = decodeStyle(*op.styleCbor)) m_room->style = *st.value;
+        }
+        if (op.title.has_value()) {
+            m_room->info.title = *op.title;
+        }
+        ++m_room->seq;
+        emit serverMessageReceived(LiveAckMsg{op.clientOpId, m_room->seq});
+
+        LiveOp out = op;
+        out.seq = m_room->seq;
+        out.userId = m_peer.userId;
+        m_room->broadcast(LiveOpMsg{out}, this);
+    }
+
+    void sendCursor(QPointF boardPos, ToolId tool) override {
+        if (!m_room || m_room->info.ended) return;
+        m_room->broadcast(LiveCursorMsg{LiveCursor{m_peer.userId, boardPos, tool}}, this);
+    }
+
+    void sendLockAcquire(ObjectId id) override {
+        if (!m_room || m_room->info.ended) return;
+        if (m_room->info.readOnly && !m_peer.isHost) {
+            emit serverMessageReceived(LiveLockStateMsg{LiveLockState{id, {}, {}, false, 0}});
+            return;
+        }
+        const auto it = m_room->locks.constFind(id);
+        if (it != m_room->locks.constEnd() && it->ownerUserId != m_peer.userId) {
+            LiveLockState denied = *it;
+            denied.granted = false;
+            emit serverMessageReceived(LiveLockStateMsg{denied});
+            return;
+        }
+        LiveLockState ls{id, m_peer.userId, m_peer.displayName, true,
+                         QDateTime::currentMSecsSinceEpoch() + 15'000};
+        m_room->locks.insert(id, ls);
+        m_room->broadcast(LiveLockStateMsg{ls});
+    }
+
+    void sendLockRelease(ObjectId id) override {
+        if (!m_room || m_room->info.ended) return;
+        const auto it = m_room->locks.constFind(id);
+        if (it != m_room->locks.constEnd() && it->ownerUserId == m_peer.userId) {
+            m_room->locks.erase(it);
+            m_room->broadcast(LiveLockStateMsg{LiveLockState{id, {}, {}, false, 0}});
+        }
+    }
+
+    void sendHostControl(LiveHostAction action, std::optional<bool> value, const QString& userId) override {
+        if (!m_room || m_room->info.ended || !m_peer.isHost) return;
+        if (action == LiveHostAction::SetReadOnly) {
+            m_room->info.readOnly = value.value_or(true);
+            m_room->broadcast(LiveRoomSettingsMsg{m_room->info.readOnly, m_room->info.locked, m_room->info.title});
+        } else if (action == LiveHostAction::SetLocked) {
+            m_room->info.locked = value.value_or(false);
+            m_room->broadcast(LiveRoomSettingsMsg{m_room->info.readOnly, m_room->info.locked, m_room->info.title});
+        } else if (action == LiveHostAction::KickUser) {
+            if (userId.isEmpty() || userId == m_peer.userId) return;
+            m_room->bannedUsers.insert(userId);
+            for (qsizetype i = m_room->conns.size() - 1; i >= 0; --i) {
+                if (m_room->conns[i].peer.userId == userId) {
+                    const auto kickedPeer = m_room->conns[i].peer;
+                    const auto t = m_room->conns[i].transport;
+                    m_room->conns.removeAt(i);
+                    if (t) emit t->closedWithError(LiveCloseForbidden, QStringLiteral("Removed by host"));
+                    m_room->broadcast(LivePresenceMsg{false, kickedPeer});
+                }
+            }
+        } else if (action == LiveHostAction::EndRoom) {
+            m_room->end(QStringLiteral("host_ended"), QDateTime::currentMSecsSinceEpoch() + 600'000);
+        }
+    }
+
+    void disconnectTransport() override {
+        if (!m_room) return;
+        for (qsizetype i = m_room->conns.size() - 1; i >= 0; --i) {
+            if (m_room->conns[i].transport.data() == this) {
+                m_room->conns.removeAt(i);
+                m_room->broadcast(LivePresenceMsg{false, m_peer}, this);
+            }
+        }
+    }
+
+private:
+    std::shared_ptr<FakeCloudService::FakeLiveRoom> m_room;
+    LivePeer m_peer;
+};
+
+}  // namespace
+
+void FakeCloudService::listActiveLiveRooms(std::function<void(QVector<LiveActiveRoom>, CloudError)> cb) {
+    if (const auto err = checkReady()) { if (cb) cb({}, err); return; }
+    QVector<LiveActiveRoom> out;
+    for (const auto& r : m_liveRooms) {
+        if (r && !r->info.ended && r->info.hostUserId == m_currentUserId) {
+            out.append({r->info.code, r->info.title, r->info.readOnly, r->info.createdAt, r->info.expiresAt});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const LiveActiveRoom& a, const LiveActiveRoom& b) {
+        return a.createdAt > b.createdAt;
+    });
+    if (cb) cb(std::move(out), {});
+}
+
+void FakeCloudService::createLiveRoom(const QString& title, const BoardStyle& style, bool readOnly,
+                                      std::optional<BoardSnapshot> seedBoard, AssetMap seedAssets,
+                                      std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) {
+    if (const auto err = checkReady()) { if (cb) cb(nullptr, err); return; }
+    int activeOwned = 0;
+    for (const auto& r : m_liveRooms) {
+        if (r && !r->info.ended && r->info.hostUserId == m_currentUserId) ++activeOwned;
+    }
+    if (activeOwned >= m_maxActiveLiveRoomsPerUser) {
+        if (cb) cb(nullptr, makeErr(CloudErrorCode::QuotaExceeded, QStringLiteral("Maximum active live rooms reached.")));
+        return;
+    }
+
+    auto room = std::make_shared<FakeLiveRoom>();
+    const qint64 now = nextTimestamp();
+    room->info.code = generateInviteCode();
+    room->info.hostUserId = m_currentUserId;
+    room->info.title = title.trimmed().isEmpty() ? QStringLiteral("Live Room") : title.trimmed().left(MaxLiveTitleChars);
+    room->info.readOnly = readOnly;
+    room->info.createdAt = now;
+    room->info.expiresAt = now + 24LL * 60 * 60 * 1000;
+    room->style = seedBoard ? seedBoard->style : style;
+    if (seedBoard) {
+        for (const auto& o : seedBoard->objects) {
+            if (o) room->objects.insert(o->id, o);
+        }
+        room->assets = std::move(seedAssets);
+    }
+    m_liveRooms.insert(room->info.code, room);
+    joinLiveRoom(room->info.code, std::move(cb));
+}
+
+void FakeCloudService::joinLiveRoom(const QString& rawCode,
+                                    std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) {
+    if (const auto err = checkReady()) { if (cb) cb(nullptr, err); return; }
+    QString code = rawCode.trimmed().toUpper();
+    QString compact = code;
+    compact.remove(u'-');
+    if (compact.size() == 8) code = compact.left(4) + u'-' + compact.mid(4, 4);
+
+    const auto room = m_liveRooms.value(code);
+    if (!room || room->info.ended) {
+        if (cb) cb(nullptr, makeErr(CloudErrorCode::NotFound, QStringLiteral("Live room not found or has ended.")));
+        return;
+    }
+    const bool isHost = (m_currentUserId == room->info.hostUserId);
+    if (room->bannedUsers.contains(m_currentUserId)) {
+        if (cb) cb(nullptr, makeErr(CloudErrorCode::Forbidden, QStringLiteral("You were removed from this room.")));
+        return;
+    }
+    if (room->info.locked && !isHost) {
+        if (cb) cb(nullptr, makeErr(CloudErrorCode::Forbidden, QStringLiteral("This room is locked.")));
+        return;
+    }
+
+    const CloudUser user = m_users.value(m_currentUserId);
+    LivePeer peer;
+    peer.userId = m_currentUserId;
+    peer.displayName = user.displayName.isEmpty() ? QStringLiteral("Whiteboard User") : user.displayName;
+    peer.avatarUrl = user.avatarUrl;
+    peer.color = isHost ? 0xff2563eb : 0xff16a34a;
+    peer.isHost = isHost;
+
+    // Single-device replacement
+    for (qsizetype i = room->conns.size() - 1; i >= 0; --i) {
+        if (room->conns[i].peer.userId == m_currentUserId) {
+            const auto oldT = room->conns[i].transport;
+            room->conns.removeAt(i);
+            if (oldT) emit oldT->closedWithError(LiveCloseReplaced, QStringLiteral("Opened on another device"));
+        }
+    }
+
+    auto assetStore = std::make_shared<FakeLiveAssetStore>(room);
+    auto transport = std::make_shared<FakeLiveTransport>(room, peer);
+    room->conns.append({peer, transport.get()});
+
+    LiveWelcomeMsg welcome;
+    welcome.code = room->info.code;
+    welcome.sessionId = QStringLiteral("fake_") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    welcome.userId = peer.userId;
+    welcome.hostUserId = room->info.hostUserId;
+    welcome.color = peer.color;
+    welcome.seq = room->seq;
+    welcome.title = room->info.title;
+    welcome.styleCbor = encodeStyle(room->style);
+    welcome.readOnly = room->info.readOnly;
+    welcome.locked = room->info.locked;
+    welcome.peers = room->peerList();
+    for (const auto& l : room->locks) welcome.locks.append(l);
+    welcome.assets = room->assetMetas();
+    welcome.catchUp = false;
+    for (const auto& o : room->objects) {
+        welcome.objects.append({o->id, encodeObject(*o)});
+    }
+
+    auto session = std::make_shared<LiveSession>(std::move(assetStore), std::move(transport));
+    session->applyServerMessage(welcome);
+    room->broadcast(LivePresenceMsg{true, peer}, room->conns.last().transport.data());
+    if (cb) cb(std::move(session), {});
+}
+
+void FakeCloudService::endLiveRoom(const QString& rawCode, std::function<void(CloudError)> cb) {
+    if (const auto err = checkReady()) { if (cb) cb(err); return; }
+    QString code = rawCode.trimmed().toUpper();
+    QString compact = code;
+    compact.remove(u'-');
+    if (compact.size() == 8) code = compact.left(4) + u'-' + compact.mid(4, 4);
+
+    const auto room = m_liveRooms.value(code);
+    if (!room) {
+        if (cb) cb(makeErr(CloudErrorCode::NotFound, QStringLiteral("Live room not found.")));
+        return;
+    }
+    if (room->info.hostUserId != m_currentUserId) {
+        if (cb) cb(makeErr(CloudErrorCode::Forbidden, QStringLiteral("Only the host can end this room.")));
+        return;
+    }
+    room->end(QStringLiteral("host_ended"), nextTimestamp() + 600'000);
+    if (cb) cb({});
 }
 
 void installCloud(Services& s) {

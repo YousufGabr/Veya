@@ -86,6 +86,15 @@ public:
     void listLikers(const QString& gid, const QString& bid,
                     std::function<void(QVector<BoardLiker>, CloudError)>) override;
 
+    // Live Collaboration Rooms
+    void listActiveLiveRooms(std::function<void(QVector<LiveActiveRoom>, CloudError)> cb) override;
+    void createLiveRoom(const QString& title, const BoardStyle& style, bool readOnly,
+                        std::optional<BoardSnapshot> seedBoard, AssetMap seedAssets,
+                        std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) override;
+    void joinLiveRoom(const QString& code,
+                      std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) override;
+    void endLiveRoom(const QString& code, std::function<void(CloudError)> cb) override;
+
     // Additional API helpers & component accessors (used by diagnostics/tests)
     void checkHealth(std::function<void(bool ok, QString version, CloudError)> cb);
     void getGroup(const QString& gid, std::function<void(CloudGroup, CloudError)> cb);
@@ -111,6 +120,14 @@ private:
                          const BoardSnapshot& snap, const AssetMap& assets, const QImage& thumb,
                          std::function<void(double)> progress,
                          std::function<void(SharedBoard, CloudError)> cb);
+
+    void uploadLiveAsset(const QString& roomCode, const AssetHash& hash, const QByteArray& data,
+                         const QString& mime, std::function<void(CloudError)> cb);
+    void downloadLiveAsset(const QString& roomCode, const ShareAssetMeta& meta,
+                           std::function<void(QByteArray, CloudError)> cb);
+    void connectLiveRoom(const QString& roomCode, AssetMap initialAssets,
+                         std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb);
+    QUrl liveWsUrlFor(const QString& roomCode) const;
 
     QString profileCachePath() const;
     void loadCachedProfile();

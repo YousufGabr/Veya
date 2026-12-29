@@ -92,6 +92,17 @@ public:
     void listLikers(const QString& gid, const QString& bid,
                     std::function<void(QVector<BoardLiker>, CloudError)>) override;
 
+    // Live Collaboration Rooms
+    void listActiveLiveRooms(std::function<void(QVector<LiveActiveRoom>, CloudError)> cb) override;
+    void createLiveRoom(const QString& title, const BoardStyle& style, bool readOnly,
+                        std::optional<BoardSnapshot> seedBoard, AssetMap seedAssets,
+                        std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) override;
+    void joinLiveRoom(const QString& code,
+                      std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) override;
+    void endLiveRoom(const QString& code, std::function<void(CloudError)> cb) override;
+
+    struct FakeLiveRoom;
+
 private:
     struct MemberEntry {
         GroupRole role = GroupRole::Member;
@@ -157,6 +168,8 @@ private:
     QHash<QString, InviteEntry> m_invites;  // normalized code -> invite
     QHash<QString, StoredBoard> m_boards;   // sharedBoardId -> board
     QHash<QUuid, QVector<BoardShareLink>> m_links;
+    QHash<QString, std::shared_ptr<FakeLiveRoom>> m_liveRooms;  // normalized code -> live room
+    int m_maxActiveLiveRoomsPerUser = 3;
 };
 
 }  // namespace wb

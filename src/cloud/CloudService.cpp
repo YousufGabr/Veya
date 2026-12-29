@@ -1,6 +1,10 @@
 #include "CloudService.h"
 #include "Branding.h"
+#include "CollabCodec.h"
 #include "ExifStrip.h"
+#include "LiveAssetStore.h"
+#include "LiveClient.h"
+#include "LiveSession.h"
 #include "PreviewSession.h"
 #include "ShareCodec.h"
 #include <QBuffer>
@@ -1254,6 +1258,309 @@ void CloudService::listLikers(const QString& gid, const QString& bid,
                     }
                     if (cb) cb(std::move(out), {});
                 });
+}
+
+// ---- Live Collaboration Rooms ----
+
+QUrl CloudService::liveWsUrlFor(const QString& roomCode) const {
+    QUrl url(m_config.apiBaseUrl);
+    if (url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0) {
+        url.setScheme(QStringLiteral("wss"));
+    } else if (url.scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) == 0) {
+        url.setScheme(QStringLiteral("ws"));
+    }
+    QString basePath = url.path();
+    while (basePath.endsWith(u'/')) basePath.chop(1);
+    url.setPath(basePath + QStringLiteral("/v1/live/rooms/%1/ws").arg(encodeSegment(roomCode)));
+    return url;
+}
+
+void CloudService::listActiveLiveRooms(std::function<void(QVector<LiveActiveRoom>, CloudError)> cb) {
+    sendApiJson(QByteArrayLiteral("GET"), QStringLiteral("/v1/live/rooms"), {}, std::nullopt,
+                [cb = std::move(cb)](QJsonObject obj, int, CloudError err) {
+                    if (err) {
+                        if (cb) cb({}, err);
+                        return;
+                    }
+                    QVector<LiveActiveRoom> out;
+                    const QJsonArray arr = obj.value(QLatin1String("rooms")).toArray();
+                    out.reserve(arr.size());
+                    for (const QJsonValue& v : arr) {
+                        if (!v.isObject()) continue;
+                        const QJsonObject o = v.toObject();
+                        LiveActiveRoom r;
+                        r.code = o.value(QLatin1String("code")).toString();
+                        r.title = o.value(QLatin1String("title")).toString();
+                        r.readOnly = o.value(QLatin1String("readOnly")).toBool(true);
+                        r.createdAt = jsonInt64(o, QLatin1String("createdAt"));
+                        r.expiresAt = jsonInt64(o, QLatin1String("expiresAt"));
+                        if (!r.code.isEmpty()) out.append(std::move(r));
+                    }
+                    if (cb) cb(std::move(out), {});
+                });
+}
+
+void CloudService::createLiveRoom(const QString& title, const BoardStyle& style, bool readOnly,
+                                  std::optional<BoardSnapshot> seedBoard, AssetMap seedAssets,
+                                  std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) {
+    const QString cleanTitle = title.trimmed().isEmpty()
+        ? QStringLiteral("Live Room")
+        : title.trimmed().left(MaxLiveTitleChars);
+    const bool hasSeed = seedBoard.has_value();
+
+    BoardSnapshot cleanSnap;
+    AssetMap cleanAssets;
+    BoardStyle initialStyle = style;
+    if (hasSeed) {
+        prepareUploadPayload(*seedBoard, seedAssets, cleanSnap, cleanAssets);
+        initialStyle = cleanSnap.style;
+    }
+
+    QJsonObject reqBody;
+    reqBody.insert(QStringLiteral("title"), cleanTitle);
+    reqBody.insert(QStringLiteral("styleB64"), QString::fromLatin1(encodeStyle(initialStyle).toBase64()));
+    reqBody.insert(QStringLiteral("readOnly"), readOnly);
+    reqBody.insert(QStringLiteral("seeded"), hasSeed);
+
+    const QPointer<CloudService> self(this);
+    sendApiJson(
+        QByteArrayLiteral("POST"), QStringLiteral("/v1/live/rooms"), {}, reqBody,
+        [self, cleanTitle, hasSeed, cleanSnap = std::move(cleanSnap), cleanAssets = std::move(cleanAssets),
+         cb = std::move(cb)](QJsonObject obj, int, CloudError err) mutable {
+            if (!self) return;
+            if (err) {
+                if (cb) cb(nullptr, err);
+                return;
+            }
+            const QString code = obj.value(QLatin1String("code")).toString();
+            if (code.isEmpty()) {
+                if (cb) cb(nullptr, {CloudErrorCode::ServerError, QStringLiteral("Server did not return a room code.")});
+                return;
+            }
+            if (!hasSeed) {
+                self->connectLiveRoom(code, {}, std::move(cb));
+                return;
+            }
+
+            // Upload all seed assets (EXIF already stripped), then POST /seed, then connect WS
+            auto finishSeed = [self, code, cleanTitle, cleanSnap, cleanAssets, cb]() mutable {
+                QJsonObject seedBody;
+                seedBody.insert(QStringLiteral("title"), cleanTitle);
+                seedBody.insert(QStringLiteral("styleB64"),
+                                QString::fromLatin1(encodeStyle(cleanSnap.style).toBase64()));
+
+                QJsonArray objsArr;
+                for (const auto& o : cleanSnap.objects) {
+                    if (!o) continue;
+                    QJsonObject om;
+                    om.insert(QStringLiteral("id"), o->id.toString(QUuid::WithoutBraces));
+                    om.insert(QStringLiteral("cborB64"), QString::fromLatin1(encodeObject(*o).toBase64()));
+                    objsArr.append(om);
+                }
+                seedBody.insert(QStringLiteral("objects"), objsArr);
+
+                QJsonArray assetsArr;
+                for (auto it = cleanAssets.constBegin(); it != cleanAssets.constEnd(); ++it) {
+                    QJsonObject am;
+                    am.insert(QStringLiteral("hash"), QString::fromLatin1(it.key().toHex()));
+                    am.insert(QStringLiteral("mime"), it->second);
+                    am.insert(QStringLiteral("size"), qint64(it->first.size()));
+                    assetsArr.append(am);
+                }
+                seedBody.insert(QStringLiteral("assets"), assetsArr);
+
+                self->sendApiJson(
+                    QByteArrayLiteral("POST"),
+                    QStringLiteral("/v1/live/rooms/%1/seed").arg(encodeSegment(code)),
+                    {}, seedBody,
+                    [self, code, cleanAssets, cb](QJsonObject, int, CloudError seedErr) mutable {
+                        if (!self) return;
+                        if (seedErr) {
+                            if (cb) cb(nullptr, seedErr);
+                            return;
+                        }
+                        self->connectLiveRoom(code, std::move(cleanAssets), std::move(cb));
+                    },
+                    true);
+            };
+
+            if (cleanAssets.isEmpty()) {
+                finishSeed();
+                return;
+            }
+
+            struct UploadState {
+                int remaining = 0;
+                CloudError firstError;
+                std::function<void()> onDone;
+                std::function<void(CloudError)> onFail;
+            };
+            auto st = std::make_shared<UploadState>();
+            st->remaining = int(cleanAssets.size());
+            st->onDone = std::move(finishSeed);
+            st->onFail = [cb](CloudError e) { if (cb) cb(nullptr, e); };
+
+            for (auto it = cleanAssets.constBegin(); it != cleanAssets.constEnd(); ++it) {
+                self->uploadLiveAsset(code, it.key(), it->first, it->second, [st](CloudError upErr) {
+                    if (upErr && !st->firstError) st->firstError = upErr;
+                    if (--st->remaining == 0) {
+                        if (st->firstError) {
+                            if (st->onFail) st->onFail(st->firstError);
+                        } else if (st->onDone) {
+                            st->onDone();
+                        }
+                    }
+                });
+            }
+        },
+        true);
+}
+
+void CloudService::joinLiveRoom(const QString& rawCode,
+                                std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) {
+    const QString code = cleanInviteCode(rawCode);
+    if (code.isEmpty()) {
+        if (cb) cb(nullptr, {CloudErrorCode::InvalidData, QStringLiteral("Please enter a valid 8-character room code.")});
+        return;
+    }
+    connectLiveRoom(code, {}, std::move(cb));
+}
+
+void CloudService::endLiveRoom(const QString& rawCode, std::function<void(CloudError)> cb) {
+    const QString code = cleanInviteCode(rawCode);
+    if (code.isEmpty()) {
+        if (cb) cb({CloudErrorCode::InvalidData, QStringLiteral("Invalid room code.")});
+        return;
+    }
+    sendApiJson(QByteArrayLiteral("DELETE"),
+                QStringLiteral("/v1/live/rooms/%1").arg(encodeSegment(code)),
+                {}, std::nullopt,
+                [cb = std::move(cb)](QJsonObject, int, CloudError err) {
+                    if (cb) cb(err);
+                });
+}
+
+void CloudService::uploadLiveAsset(const QString& roomCode, const AssetHash& hash,
+                                   const QByteArray& data, const QString& mime,
+                                   std::function<void(CloudError)> cb) {
+    QJsonObject prepBody;
+    prepBody.insert(QStringLiteral("hash"), QString::fromLatin1(hash.toHex()));
+    prepBody.insert(QStringLiteral("mime"), mime);
+    prepBody.insert(QStringLiteral("size"), qint64(data.size()));
+
+    const QPointer<CloudService> self(this);
+    sendApiJson(
+        QByteArrayLiteral("POST"),
+        QStringLiteral("/v1/live/rooms/%1/assets/prepare").arg(encodeSegment(roomCode)),
+        {}, prepBody,
+        [self, roomCode, hash, data, mime, prepBody, cb = std::move(cb)](QJsonObject obj, int, CloudError err) mutable {
+            if (!self) return;
+            if (err) {
+                if (cb) cb(err);
+                return;
+            }
+            if (obj.value(QLatin1String("alreadyUploaded")).toBool()) {
+                if (cb) cb({});
+                return;
+            }
+            const QUrl uploadUrl(obj.value(QLatin1String("uploadUrl")).toString());
+            if (!uploadUrl.isValid()) {
+                if (cb) cb({CloudErrorCode::ServerError, QStringLiteral("Server did not return an asset upload URL.")});
+                return;
+            }
+            TransferManager::UploadItem item{uploadUrl, data, mime};
+            self->m_transfers->uploadBatch(
+                {item}, {},
+                [self, roomCode, prepBody, cb = std::move(cb)](CloudError putErr) mutable {
+                    if (!self) return;
+                    if (putErr) {
+                        if (cb) cb(putErr);
+                        return;
+                    }
+                    self->sendApiJson(
+                        QByteArrayLiteral("POST"),
+                        QStringLiteral("/v1/live/rooms/%1/assets/commit").arg(encodeSegment(roomCode)),
+                        {}, prepBody,
+                        [cb = std::move(cb)](QJsonObject, int, CloudError commitErr) {
+                            if (cb) cb(commitErr);
+                        });
+                });
+        });
+}
+
+void CloudService::downloadLiveAsset(const QString& roomCode, const ShareAssetMeta& meta,
+                                     std::function<void(QByteArray, CloudError)> cb) {
+    const QString hashHex = QString::fromLatin1(meta.hash.toHex());
+    const QPointer<CloudService> self(this);
+    sendApiJson(
+        QByteArrayLiteral("GET"),
+        QStringLiteral("/v1/live/rooms/%1/assets/%2").arg(encodeSegment(roomCode), hashHex),
+        {}, std::nullopt,
+        [self, meta, cb = std::move(cb)](QJsonObject obj, int, CloudError err) mutable {
+            if (!self) return;
+            if (err) {
+                if (cb) cb({}, err);
+                return;
+            }
+            const QUrl downloadUrl(obj.value(QLatin1String("downloadUrl")).toString());
+            if (!downloadUrl.isValid()) {
+                if (cb) cb({}, {CloudErrorCode::ServerError, QStringLiteral("Invalid asset download URL.")});
+                return;
+            }
+            self->m_transfers->fetchAsset(meta.hash, meta.mime, meta.size, downloadUrl, std::move(cb));
+        });
+}
+
+void CloudService::connectLiveRoom(const QString& roomCode, AssetMap initialAssets,
+                                   std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) {
+    if (!configured()) {
+        if (cb) cb(nullptr, {CloudErrorCode::Offline, QStringLiteral("Cloud service is not configured.")});
+        return;
+    }
+    if (!signedIn()) {
+        if (cb) cb(nullptr, {CloudErrorCode::Unauthorized, QStringLiteral("Please sign in to join a live room.")});
+        return;
+    }
+
+    const QPointer<CloudService> self(this);
+    auto tokenProvider = [self](bool forceRefresh, std::function<void(QString, CloudError)> tcb) {
+        if (!self || !self->m_auth) {
+            if (tcb) tcb({}, {CloudErrorCode::Unauthorized, QStringLiteral("Cloud service unavailable.")});
+            return;
+        }
+        self->m_auth->ensureAccessToken(forceRefresh, std::move(tcb));
+    };
+
+    auto assetStore = std::make_shared<LiveAssetStore>(
+        [self, roomCode](AssetHash hash, QByteArray data, QString mime, std::function<void(CloudError)> done) {
+            if (!self) {
+                if (done) done({CloudErrorCode::Offline, QStringLiteral("Cloud service unavailable.")});
+                return;
+            }
+            self->uploadLiveAsset(roomCode, hash, data, mime, std::move(done));
+        },
+        [self, roomCode](ShareAssetMeta meta, std::function<void(QByteArray, CloudError)> done) {
+            if (!self) {
+                if (done) done({}, {CloudErrorCode::Offline, QStringLiteral("Cloud service unavailable.")});
+                return;
+            }
+            self->downloadLiveAsset(roomCode, meta, std::move(done));
+        },
+        std::move(initialAssets));
+
+    auto client = std::make_shared<LiveClient>(liveWsUrlFor(roomCode), roomCode, std::move(tokenProvider));
+    auto* rawClient = client.get();
+
+    rawClient->connectInitial(
+        [client, assetStore = std::move(assetStore), cb = std::move(cb)](LiveWelcomeMsg welcome, CloudError err) mutable {
+            if (err) {
+                if (cb) cb(nullptr, err);
+                return;
+            }
+            auto session = std::make_shared<LiveSession>(std::move(assetStore), std::move(client));
+            session->applyServerMessage(welcome);
+            if (cb) cb(std::move(session), {});
+        });
 }
 
 }  // namespace wb
