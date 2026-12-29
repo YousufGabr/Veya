@@ -5,6 +5,7 @@ import Whiteboard.Ui
 import ".."
 import "../components"
 import "../groups"
+import "../live"
 
 FocusScope {
     id: screen
@@ -28,6 +29,8 @@ FocusScope {
         onDropped: drop => { if (drop.hasUrls) { Board.insertFilesAt(drop.urls, Qt.point(drop.x, drop.y)); drop.accept(Qt.CopyAction) } }
     }
     OptionalPart { objectName: "textOverlay"; address: "qrc:/wb/text/TextEditorOverlay.qml"; anchors.fill: parent }
+    LockBadge { anchors.fill: parent }
+    RemoteCursorsOverlay { anchors.fill: parent }
 
     FilePicker { id: files }
     SaveFailureBar {
@@ -35,6 +38,67 @@ FocusScope {
         files: files
         anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 72 }
         width: Math.min(760, parent.width - 2 * Theme.margin)
+    }
+
+    // Live room reconnecting banner
+    Panel {
+        id: reconnectingBanner
+        objectName: "liveReconnectingBanner"
+        visible: Board.isLiveRoom && !Board.liveEnded && Board.liveStatus === "reconnecting"
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 72 }
+        width: Math.min(420, parent.width - 2 * Theme.margin)
+        height: 40
+        Row {
+            anchors.centerIn: parent
+            spacing: 8
+            Spinner { anchors.verticalCenter: parent.verticalCenter }
+            WLabel { text: qsTr("Reconnecting to live room…"); anchors.verticalCenter: parent.verticalCenter }
+        }
+    }
+
+    // Post-end grace banner: canvas becomes local read-only view so peers can Copy or Export before leaving
+    Panel {
+        id: endedBanner
+        objectName: "liveEndedBanner"
+        visible: Board.isLiveRoom && Board.liveEnded
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 72 }
+        width: Math.min(760, parent.width - 2 * Theme.margin)
+        height: 48
+        Row {
+            anchors { fill: parent; leftMargin: 14; rightMargin: 10 }
+            spacing: 10
+            Icon { name: "info"; size: 18; color: Theme.accent; anchors.verticalCenter: parent.verticalCenter }
+            WLabel {
+                width: parent.width - 28 - endedActions.width - 20
+                text: qsTr("The host ended this live room — Copy to My Boards or Export before leaving.")
+                elide: Text.ElideRight
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Row {
+                id: endedActions
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+                WButton {
+                    objectName: "endedBannerCopyBtn"
+                    highlighted: true
+                    height: 32
+                    leftPadding: 10; rightPadding: 10
+                    iconName: "copy"
+                    busy: Board.liveCopying
+                    enabled: !Board.liveCopying
+                    text: qsTr("Copy to My Boards")
+                    onClicked: Board.copyLiveRoomToLocal()
+                }
+                WButton {
+                    objectName: "endedBannerExportBtn"
+                    height: 32
+                    leftPadding: 10; rightPadding: 10
+                    iconName: "export"
+                    text: qsTr("Export")
+                    onClicked: exportDialog.open()
+                }
+            }
+        }
     }
     SelectionBar {
         objectName: "selectionBar"
@@ -45,8 +109,9 @@ FocusScope {
         id: title
         objectName: "titleBar"
         anchors { left: parent.left; top: parent.top; margins: Theme.margin }
-        available: Math.min(Board.isCloudPreview ? 780 : 640, parent.width - actions.width - 3 * Theme.margin)
+        available: Math.min((Board.isCloudPreview || Board.isLiveRoom) ? 820 : 640, parent.width - actions.width - 3 * Theme.margin)
         onShareRequested: { Board.finishText(); shareDialog.openForBoard(Board.boardId, Board.title) }
+        onGoLiveRequested: { Board.finishText(); liveRoomDialog.openCreateFromBoard(Board.boardId, Board.title) }
         onUpdateSharedRequested: {
             Board.finishText()                    // may be the only change
             if (!Board.hasUnpushedChanges) return
@@ -94,6 +159,7 @@ FocusScope {
     ExportDialog { id: exportDialog; files: files }
     ShareBoardDialog { id: shareDialog }
     UpdateSharedDialog { id: updateSharedDialog }
+    LiveRoomDialog { id: liveRoomDialog }
     OptionalPart {
         id: pdf
         objectName: "pdfDialog"

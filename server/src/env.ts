@@ -13,6 +13,16 @@ export interface Env {
   MAX_GROUPS_PER_USER: string;
   MAX_BOARDS_PER_GROUP: string;
   PRESIGN_TTL_SECONDS: string;
+  MAX_ROOM_PEERS?: string;
+  MAX_ACTIVE_ROOMS_PER_USER?: string;
+  ROOM_IDLE_TTL_MS?: string;
+  ROOM_EMPTY_IDLE_TTL_MS?: string;
+  ROOM_ASSET_GRACE_MS?: string;
+  MAX_WS_MSG_BYTES?: string;
+
+  // Durable Objects (Live Rooms)
+  LIVE_ROOMS?: DurableObjectNamespace;
+  USER_ROOMS?: DurableObjectNamespace;
 
   // Secrets (wrangler secret put / .dev.vars)
   MONGODB_URI: string;
@@ -29,6 +39,12 @@ export interface ServerLimits {
   maxGroupsPerUser: number;
   maxBoardsPerGroup: number;
   presignTtlSeconds: number;
+  maxRoomPeers: number;
+  maxActiveRoomsPerUser: number;
+  roomIdleTtlMs: number;
+  roomEmptyIdleTtlMs: number;
+  roomAssetGraceMs: number;
+  maxWsMsgBytes: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -50,6 +66,12 @@ export function getLimits(env: Partial<Env>): ServerLimits {
     maxGroupsPerUser: parsePositiveInt(env.MAX_GROUPS_PER_USER, 50),
     maxBoardsPerGroup: parsePositiveInt(env.MAX_BOARDS_PER_GROUP, 200),
     presignTtlSeconds: parsePositiveInt(env.PRESIGN_TTL_SECONDS, 600),
+    maxRoomPeers: parsePositiveInt(env.MAX_ROOM_PEERS, 20),
+    maxActiveRoomsPerUser: parsePositiveInt(env.MAX_ACTIVE_ROOMS_PER_USER, 3),
+    roomIdleTtlMs: parsePositiveInt(env.ROOM_IDLE_TTL_MS, 24 * 60 * 60 * 1000),
+    roomEmptyIdleTtlMs: parsePositiveInt(env.ROOM_EMPTY_IDLE_TTL_MS, 6 * 60 * 60 * 1000),
+    roomAssetGraceMs: parsePositiveInt(env.ROOM_ASSET_GRACE_MS, 10 * 60 * 1000),
+    maxWsMsgBytes: parsePositiveInt(env.MAX_WS_MSG_BYTES, 512 * 1024),
   };
 }
 

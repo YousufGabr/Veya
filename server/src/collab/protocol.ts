@@ -1,0 +1,435 @@
+import { decode as cborDecode, encode as cborEncode } from "cborg";
+import { ALLOWED_ASSET_MIMES, SHA256_HEX_RE } from "../env";
+
+export const LIVE_CLOSE_CODES = {
+  UNAUTHORIZED: 4001,
+  FORBIDDEN: 4003,
+  NOT_FOUND: 4004,
+  ROOM_FULL: 4008,
+  REPLACED: 4009,
+  RATE_LIMITED: 4029,
+} as const;
+
+export const MAX_CHANGES_PER_OP = 2000;
+export const MAX_ASSETS_PER_OP = 200;
+export const MAX_STYLE_BYTES = 1024;
+export const MAX_TITLE_CHARS = 120;
+export const MAX_OBJECT_CBOR_BYTES = 256 * 1024;
+export const MAX_ID_CHARS = 64;
+export const MAX_COORD_ABS = 1e9;
+
+export interface LiveAssetMeta {
+  hash: string;
+  mime: string;
+  size: number;
+}
+
+export interface LiveObjectBlob {
+  id: string;
+  cbor: Uint8Array;
+}
+
+export interface LiveChange {
+  id: string;
+  cbor: Uint8Array | null;
+}
+
+export interface LivePeerInfo {
+  userId: string;
+  displayName: string;
+  avatarUrl: string;
+  color: number;
+  isHost: boolean;
+}
+
+export interface LiveLockInfo {
+  objectId: string;
+  ownerUserId: string;
+  ownerName: string;
+  expiresAt: number;
+}
+
+export interface LiveOpEntry {
+  seq: number;
+  userId: string;
+  changes: LiveChange[];
+  style?: Uint8Array;
+  title?: string;
+  addedAssets?: LiveAssetMeta[];
+}
+
+export type ClientMessage =
+  | {
+      t: "hello";
+      clientVersion: string;
+      sinceSeq?: number;
+      deviceName?: string;
+    }
+  | {
+      t: "op";
+      clientOpId: string;
+      changes: LiveChange[];
+      style?: Uint8Array;
+      title?: string;
+      addedAssets?: LiveAssetMeta[];
+    }
+  | {
+      t: "live_ink";
+    }
+  | {
+      t: "cursor";
+      x: number;
+      y: number;
+      tool: number;
+    }
+  | {
+      t: "lock_acquire";
+      objectId: string;
+    }
+  | {
+      t: "lock_release";
+      objectId: string;
+    }
+  | {
+      t: "host_control";
+      action: "set_read_only" | "set_locked" | "kick_user" | "end_room";
+      value?: boolean;
+      userId?: string;
+    }
+  | {
+      t: "ping";
+      ts: number;
+    };
+
+export type ServerMessage =
+  | {
+      t: "welcome";
+      code: string;
+      sessionId: string;
+      userId: string;
+      hostUserId: string;
+      color: number;
+      seq: number;
+      title: string;
+      style: Uint8Array;
+      readOnly: boolean;
+      locked: boolean;
+      peers: LivePeerInfo[];
+      locks: LiveLockInfo[];
+      assets: LiveAssetMeta[];
+      catchUp: boolean;
+      objects?: LiveObjectBlob[];
+      ops?: LiveOpEntry[];
+    }
+  | {
+      t: "ack";
+      clientOpId: string;
+      seq: number;
+    }
+  | {
+      t: "op";
+      seq: number;
+      userId: string;
+      changes: LiveChange[];
+      style?: Uint8Array;
+      title?: string;
+      addedAssets?: LiveAssetMeta[];
+    }
+  | {
+      t: "cursor";
+      userId: string;
+      x: number;
+      y: number;
+      tool: number;
+    }
+  | {
+      t: "presence";
+      event: "joined" | "left";
+      peer: LivePeerInfo;
+    }
+  | {
+      t: "lock_state";
+      objectId: string;
+      ownerUserId: string;
+      ownerName: string;
+      granted: boolean;
+      expiresAt: number;
+    }
+  | {
+      t: "room_settings";
+      readOnly: boolean;
+      locked: boolean;
+      title: string;
+    }
+  | {
+      t: "room_ended";
+      reason: "host_ended" | "expired";
+      assetGraceUntil: number;
+    }
+  | {
+      t: "asset_ready";
+      asset: LiveAssetMeta;
+    }
+  | {
+      t: "error";
+      code: string;
+      message: string;
+      clientOpId?: string;
+    }
+  | {
+      t: "pong";
+      ts: number;
+    };
+
+export class ProtocolError extends Error {
+  readonly code: string;
+  readonly clientOpId?: string;
+
+  constructor(message: string, code = "invalid_data", clientOpId?: string) {
+    super(message);
+    this.name = "ProtocolError";
+    this.code = code;
+    this.clientOpId = clientOpId;
+  }
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Uint8Array);
+}
+
+function asNonEmptyString(v: unknown, maxLen: number, field: string): string {
+  if (typeof v !== "string") throw new ProtocolError(`${field} must be a string`);
+  const trimmed = v.trim();
+  if (trimmed.length === 0 || trimmed.length > maxLen) {
+    throw new ProtocolError(`${field} length out of range`);
+  }
+  return trimmed;
+}
+
+function asIdString(v: unknown, field: string): string {
+  if (typeof v !== "string" || v.length === 0 || v.length > MAX_ID_CHARS) {
+    throw new ProtocolError(`${field} must be a non-empty string up to ${MAX_ID_CHARS} chars`);
+  }
+  return v;
+}
+
+function asSafeNonNegInt(v: unknown, field: string): number {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) {
+    throw new ProtocolError(`${field} must be a non-negative integer`);
+  }
+  return v;
+}
+
+function asFiniteNumber(v: unknown, min: number, max: number, field: string): number {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) {
+    throw new ProtocolError(`${field} out of range`);
+  }
+  return v;
+}
+
+function asBytes(v: unknown, maxLen: number, field: string): Uint8Array {
+  if (!(v instanceof Uint8Array)) {
+    throw new ProtocolError(`${field} must be bytes`);
+  }
+  if (v.byteLength > maxLen) {
+    throw new ProtocolError(`${field} exceeds max byte length (${maxLen})`, "too_large");
+  }
+  return v;
+}
+
+function parseAssetMetaArray(raw: unknown): LiveAssetMeta[] {
+  if (!Array.isArray(raw) || raw.length > MAX_ASSETS_PER_OP) {
+    throw new ProtocolError("addedAssets must be an array within limits");
+  }
+  const out: LiveAssetMeta[] = [];
+  for (const item of raw) {
+    if (!isPlainRecord(item)) throw new ProtocolError("asset entry must be a map");
+    if (typeof item.hash !== "string" || !SHA256_HEX_RE.test(item.hash)) {
+      throw new ProtocolError("asset.hash must be 64-char lowercase sha256 hex");
+    }
+    if (typeof item.mime !== "string" || !ALLOWED_ASSET_MIMES.has(item.mime)) {
+      throw new ProtocolError("asset.mime is not allowed");
+    }
+    const size = asSafeNonNegInt(item.size, "asset.size");
+    if (size === 0) throw new ProtocolError("asset.size must be positive");
+    out.push({ hash: item.hash, mime: item.mime, size });
+  }
+  return out;
+}
+
+function parseChangesArray(raw: unknown): LiveChange[] {
+  if (!Array.isArray(raw) || raw.length > MAX_CHANGES_PER_OP) {
+    throw new ProtocolError("changes must be an array within limits");
+  }
+  const out: LiveChange[] = [];
+  for (const item of raw) {
+    if (!isPlainRecord(item)) throw new ProtocolError("change entry must be a map");
+    const id = asIdString(item.id, "change.id");
+    if (item.cbor === null || item.cbor === undefined) {
+      out.push({ id, cbor: null });
+    } else {
+      const cbor = asBytes(item.cbor, MAX_OBJECT_CBOR_BYTES, "change.cbor");
+      if (cbor.byteLength === 0) throw new ProtocolError("change.cbor cannot be empty");
+      out.push({ id, cbor });
+    }
+  }
+  return out;
+}
+
+export function encodeServerMessage(msg: ServerMessage): Uint8Array {
+  return cborEncode(msg);
+}
+
+export function encodeClientMessage(msg: ClientMessage): Uint8Array {
+  return cborEncode(msg);
+}
+
+export function encodeOpPayload(entry: Omit<LiveOpEntry, "seq" | "userId">): Uint8Array {
+  const payload: Record<string, unknown> = { changes: entry.changes };
+  if (entry.style !== undefined) payload.style = entry.style;
+  if (entry.title !== undefined) payload.title = entry.title;
+  if (entry.addedAssets !== undefined && entry.addedAssets.length > 0) {
+    payload.addedAssets = entry.addedAssets;
+  }
+  return cborEncode(payload);
+}
+
+export function decodeOpPayload(bytes: Uint8Array): Omit<LiveOpEntry, "seq" | "userId"> {
+  const raw = cborDecode(bytes);
+  if (!isPlainRecord(raw)) throw new ProtocolError("stored op payload must be a map");
+  const changes = parseChangesArray(raw.changes);
+  const out: Omit<LiveOpEntry, "seq" | "userId"> = { changes };
+  if (raw.style !== undefined) out.style = asBytes(raw.style, MAX_STYLE_BYTES, "style");
+  if (raw.title !== undefined) out.title = asNonEmptyString(raw.title, MAX_TITLE_CHARS, "title");
+  if (raw.addedAssets !== undefined) out.addedAssets = parseAssetMetaArray(raw.addedAssets);
+  return out;
+}
+
+export function decodeServerMessage(bytes: Uint8Array): ServerMessage {
+  const raw = cborDecode(bytes);
+  if (!isPlainRecord(raw) || typeof raw.t !== "string") {
+    throw new ProtocolError("Invalid server frame");
+  }
+  return raw as unknown as ServerMessage;
+}
+
+export function decodeClientMessage(
+  rawInput: ArrayBuffer | Uint8Array,
+  maxBytes: number,
+): ClientMessage {
+  const bytes = rawInput instanceof Uint8Array ? rawInput : new Uint8Array(rawInput);
+  if (bytes.byteLength === 0) {
+    throw new ProtocolError("Empty binary frame");
+  }
+  if (bytes.byteLength > maxBytes) {
+    throw new ProtocolError(`Message exceeds maximum size of ${maxBytes} bytes`, "too_large");
+  }
+
+  let decoded: unknown;
+  try {
+    decoded = cborDecode(bytes);
+  } catch {
+    throw new ProtocolError("Malformed CBOR frame");
+  }
+
+  if (!isPlainRecord(decoded) || typeof decoded.t !== "string") {
+    throw new ProtocolError("Frame must be a CBOR map with string field 't'");
+  }
+
+  switch (decoded.t) {
+    case "hello": {
+      const clientVersion = asNonEmptyString(decoded.clientVersion, 32, "clientVersion");
+      const msg: ClientMessage = { t: "hello", clientVersion };
+      if (decoded.sinceSeq !== undefined) {
+        msg.sinceSeq = asSafeNonNegInt(decoded.sinceSeq, "sinceSeq");
+      }
+      if (decoded.deviceName !== undefined) {
+        msg.deviceName = asNonEmptyString(decoded.deviceName, 80, "deviceName");
+      }
+      return msg;
+    }
+
+    case "op": {
+      const clientOpId = asIdString(decoded.clientOpId, "clientOpId");
+      try {
+        const changes = decoded.changes === undefined ? [] : parseChangesArray(decoded.changes);
+        const msg: Extract<ClientMessage, { t: "op" }> = {
+          t: "op",
+          clientOpId,
+          changes,
+        };
+        if (decoded.style !== undefined) {
+          msg.style = asBytes(decoded.style, MAX_STYLE_BYTES, "style");
+        }
+        if (decoded.title !== undefined) {
+          msg.title = asNonEmptyString(decoded.title, MAX_TITLE_CHARS, "title");
+        }
+        if (decoded.addedAssets !== undefined) {
+          msg.addedAssets = parseAssetMetaArray(decoded.addedAssets);
+        }
+        if (
+          msg.changes.length === 0 &&
+          msg.style === undefined &&
+          msg.title === undefined &&
+          (!msg.addedAssets || msg.addedAssets.length === 0)
+        ) {
+          throw new ProtocolError("Empty op", "invalid_data", clientOpId);
+        }
+        return msg;
+      } catch (err) {
+        if (err instanceof ProtocolError) {
+          throw new ProtocolError(err.message, err.code, clientOpId);
+        }
+        throw err;
+      }
+    }
+
+    case "live_ink":
+      // Reserved for v2 pen-down streaming.
+      return { t: "live_ink" };
+
+    case "cursor": {
+      const x = asFiniteNumber(decoded.x, -MAX_COORD_ABS, MAX_COORD_ABS, "x");
+      const y = asFiniteNumber(decoded.y, -MAX_COORD_ABS, MAX_COORD_ABS, "y");
+      const tool = asSafeNonNegInt(decoded.tool, "tool");
+      if (tool > 20) throw new ProtocolError("tool out of range");
+      return { t: "cursor", x, y, tool };
+    }
+
+    case "lock_acquire": {
+      const objectId = asIdString(decoded.objectId, "objectId");
+      return { t: "lock_acquire", objectId };
+    }
+
+    case "lock_release": {
+      const objectId = asIdString(decoded.objectId, "objectId");
+      return { t: "lock_release", objectId };
+    }
+
+    case "host_control": {
+      const action = decoded.action;
+      if (action === "set_read_only" || action === "set_locked") {
+        if (typeof decoded.value !== "boolean") {
+          throw new ProtocolError(`host_control.${action} requires boolean value`);
+        }
+        return { t: "host_control", action, value: decoded.value };
+      }
+      if (action === "kick_user") {
+        const userId = asNonEmptyString(decoded.userId, 128, "userId");
+        return { t: "host_control", action, userId };
+      }
+      if (action === "end_room") {
+        return { t: "host_control", action };
+      }
+      throw new ProtocolError("Unknown host_control action");
+    }
+
+    case "ping": {
+      const ts = asSafeNonNegInt(decoded.ts, "ts");
+      return { t: "ping", ts };
+    }
+
+    default:
+      throw new ProtocolError(`Unknown message type: ${decoded.t}`);
+  }
+}

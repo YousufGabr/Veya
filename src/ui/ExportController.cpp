@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QLocale>
+#include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -80,6 +81,25 @@ void ExportController::start(const QUrl& file) {
     m_progress = 0;
     emit progressChanged();
     setState(QStringLiteral("busy"));
+    if (auto* live = dynamic_cast<ILiveSession*>(m_board.session())) {
+        const QPointer<ExportController> self(this);
+        const QPointer<IBoardSession> sess(m_board.session());
+        live->ensureAllAssetsLoaded([self, sess](CloudError err) {
+            if (!self || self->m_state != u"busy") return;
+            if (err) {
+                self->setState(QStringLiteral("failed"),
+                               err.message.isEmpty() ? tr("Failed to download room assets for export.") : err.message);
+                return;
+            }
+            if (!sess) {
+                self->setState(QStringLiteral("failed"), tr("The board was closed before export started."));
+                return;
+            }
+            self->m_snapshot = sess->snapshot();
+            self->m_services.exporter->start(self->m_snapshot, sess->assets(), self->m_options);
+        });
+        return;
+    }
     m_services.exporter->start(m_snapshot, m_board.session()->assets(), m_options);
 }
 void ExportController::cancel() {

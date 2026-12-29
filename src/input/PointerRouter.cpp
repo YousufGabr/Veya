@@ -187,6 +187,11 @@ void PointerRouter::start(Contact& c, Device d, ToolId id, const QVariantMap& op
 
 void PointerRouter::send(Contact& c, PointerEvent e) {
     c.last = e;
+    if (m_context) {
+        if (auto* live = dynamic_cast<ILiveSession*>(&m_context->session)) {
+            live->sendCursor(e.board, c.id);
+        }
+    }
     const auto keep = c.tool;            // the tool may close the board
     m_context->options = c.options;
     keep->event(e, *m_context);
@@ -244,6 +249,11 @@ bool PointerRouter::cancelGesture() {
 void PointerRouter::hover(const PointerEvent& e) {
     if (toolActive()) return;
     const Mode m = mode(e.device, e.screen);
+    if (m_context) {
+        if (auto* live = dynamic_cast<ILiveSession*>(&m_context->session)) {
+            live->sendCursor(e.board, m.tool);
+        }
+    }
     const auto t = get(e.device, m.tool);
     if (m_hoverTool != t) clearHover();
     m_hoverTool = t;

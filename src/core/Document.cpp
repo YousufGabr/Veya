@@ -81,6 +81,7 @@ struct Document::Private {
     QHash<QPair<qint64, qint64>, QVector<ObjectId>> grid;
     QSet<ObjectId> large;                      // covers more than MaxCells cells
     QVector<Command> undo, redo;
+    bool inRemote = false;
 
     template <class F> static bool cells(const QRectF& r, F f) {
         const qint64 x0 = qint64(std::floor(r.left() / Cell)), x1 = qint64(std::floor(r.right() / Cell));
@@ -222,7 +223,43 @@ void Document::apply(Command c) {
         if (d->undo.size() > UndoLimit) d->undo.removeFirst();
     }
     emit changed(c);
+    emit localChanged(c);
     emit historyChanged();
+}
+
+bool Document::applyingRemote() const { return d->inRemote; }
+
+void Document::applyRemote(Command c) {
+    QVector<Change> real;
+    QHash<ObjectId, qsizetype> index;
+    QByteArray top;
+    for (Change& ch : c.changes) {
+        const ObjectId id = ch.after ? ch.after->id : ch.before ? ch.before->id : ObjectId();
+        if (id.isNull()) continue;
+        const ObjectPtr old = d->byId.value(id);
+        if (!ch.after && !old) continue;
+        if (ch.after && ch.after == old) continue;
+        ObjectPtr next = ch.after;
+        if (next && next->z.isEmpty()) {
+            Object o = *next;
+            top = top.isEmpty() ? zTop() : zBetween(top, {});
+            o.z = top;
+            next = std::make_shared<const Object>(std::move(o));
+        }
+        if (const auto it = index.constFind(id); it != index.constEnd()) real[*it].after = next;
+        else { index.insert(id, real.size()); real << Change{old, next}; }
+    }
+    real.removeIf([](const Change& x) { return !x.before && !x.after; });
+    if (c.style && c.style->second == d->meta.style) c.style.reset();
+    if (c.style) c.style->first = d->meta.style;
+    if (real.isEmpty() && !c.style) return;
+    c.changes = real;
+    d->put(c.changes);
+    if (c.style) d->meta.style = c.style->second;
+    d->inRemote = true;
+    emit changed(c);
+    emit remoteChanged(c);
+    d->inRemote = false;
 }
 
 bool Document::canUndo() const { return !d->undo.isEmpty(); }
@@ -238,6 +275,7 @@ void Document::undo() {
     if (c.style) { std::swap(c.style->first, c.style->second); d->meta.style = c.style->second; }
     d->put(c.changes);
     emit changed(c);
+    emit localChanged(c);
     emit historyChanged();
 }
 
@@ -248,6 +286,7 @@ void Document::redo() {
     d->put(c.changes);
     if (c.style) d->meta.style = c.style->second;
     emit changed(c);
+    emit localChanged(c);
     emit historyChanged();
 }
 

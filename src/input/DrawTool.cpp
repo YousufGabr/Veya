@@ -247,9 +247,11 @@ void DrawTool::applyStroke(const ObjectPtr& stroke, ToolContext& c) {
     if (!scribble) return;
     const auto ids = m_services.scribble->detect(*scribble, doc);
     if (!ids) return;
+    auto* live = dynamic_cast<ILiveSession*>(&c.session);
     Command erase{label("Scribble to erase"), {}, {}, {}};
     for (const ObjectId& id : *ids)
-        if (const ObjectPtr o = doc.object(id); o && id != stroke->id) erase.changes << Change{o, nullptr};
+        if (const ObjectPtr o = doc.object(id); o && id != stroke->id && (!live || !live->isLockedByOther(id)))
+            erase.changes << Change{o, nullptr};
     if (erase.changes.isEmpty()) return;
     erase.changes << Change{scribble, nullptr};
     doc.apply(erase);

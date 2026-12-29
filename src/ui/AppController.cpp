@@ -34,6 +34,14 @@ AppController::AppController(Services& s, WindowEvents& e, BoardController& b)
     connect(&b, &BoardController::openChanged, this, &AppController::boardPresetsChanged);
     connect(&b, &BoardController::styleChanged, this, &AppController::boardPresetsChanged);
     connect(b.pens(), &PenList::edited, this, &AppController::boardPresetsChanged);
+    connect(&b, &BoardController::liveNotice, this, show);
+    connect(&b, &BoardController::liveExited, this, [this](const QString& msg) {
+        if (m_board.isLiveRoom()) showHome();
+        if (!msg.isEmpty()) say(msg);
+    });
+    connect(&b, &BoardController::liveCopiedToLocal, this, [this](const QString& idStr) {
+        say(tr("Saved copy to My Boards."), tr("Open"), [this, idStr] { openLocalBoard(idStr); });
+    });
 }
 AppController::~AppController() = default;
 
@@ -195,10 +203,11 @@ void AppController::openBoard(const QString& id) {
 void AppController::openLocalBoard(const QString& id) {
     if (m_loading) return;
     if (m_board.isOpen()) {
-        if (!m_board.isCloudPreview()) return;
+        if (!m_board.isCloudPreview() && !m_board.isLiveRoom()) return;
         m_board.end();
         m_pendingPreview.reset();
         m_pendingPreviewMeta = {};
+        m_pendingLive.reset();
         m_pending = QUuid::fromString(id);
         setLoading(true);
         if (m_board.canvas()) openPending();
@@ -211,12 +220,33 @@ void AppController::openLocalBoard(const QString& id) {
 void AppController::openPreviewSession(std::shared_ptr<IBoardSession> session, const SharedBoard& meta) {
     if (!session || m_loading) return;
     if (m_board.isOpen()) {
-        if (!m_board.isCloudPreview()) return;
+        if (!m_board.isCloudPreview() && !m_board.isLiveRoom()) return;
         m_board.end();
     }
     m_pending = {};
+    m_pendingLive.reset();
     m_pendingPreview = std::move(session);
     m_pendingPreviewMeta = meta;
+    setLoading(true);
+    if (m_screen == u"board" && m_board.canvas()) {
+        openPending();
+    } else {
+        setScreen(QStringLiteral("board"));
+    }
+}
+
+void AppController::openLiveSession(std::shared_ptr<ILiveSession> session) {
+    if (!session || m_loading) return;
+    if (m_board.isOpen()) {
+        if (!m_board.isCloudPreview() && !m_board.isLiveRoom()) {
+            m_board.finishAndFlush();
+        }
+        m_board.end();
+    }
+    m_pending = {};
+    m_pendingPreview.reset();
+    m_pendingPreviewMeta = {};
+    m_pendingLive = std::move(session);
     setLoading(true);
     if (m_screen == u"board" && m_board.canvas()) {
         openPending();
@@ -251,8 +281,15 @@ void AppController::openPending() {
     if (!m_board.canvas()) {
         m_pendingPreview.reset();
         m_pendingPreviewMeta = {};
+        m_pendingLive.reset();
         setLoading(false);
         setScreen(QStringLiteral("home"));
+        return;
+    }
+    if (m_pendingLive) {
+        auto live = std::move(m_pendingLive);
+        m_board.beginLive(std::move(live));
+        setLoading(false);
         return;
     }
     if (m_pendingPreview) {
@@ -303,7 +340,7 @@ void AppController::showHome() {
     if (m_loading || m_leaving) return;
     if (!m_board.isOpen()) { setScreen(QStringLiteral("home")); return; }
     emit m_events.closePopups();
-    if (m_board.isCloudPreview()) {
+    if (m_board.isCloudPreview() || m_board.isLiveRoom()) {
         m_board.end();
         setScreen(QStringLiteral("home"));
         return;
@@ -330,7 +367,7 @@ void AppController::leaveAnyway() {
 }
 bool AppController::mayClose() {
     if (m_force || !m_board.isOpen()) return true;
-    if (m_board.isCloudPreview()) {
+    if (m_board.isCloudPreview() || m_board.isLiveRoom()) {
         m_board.end();
         return true;
     }

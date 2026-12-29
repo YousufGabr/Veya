@@ -47,6 +47,10 @@ public:
                        std::function<void(double)> progress,
                        std::function<void(BoardSnapshot, AssetMap, CloudError)> done);
 
+    // Fetch a single SHA-256-verified asset using the shared LRU disk cache (used by Live Rooms).
+    void fetchAsset(const AssetHash& hash, const QString& mime, qint64 expectedSize, const QUrl& url,
+                    std::function<void(QByteArray data, CloudError)> done);
+
     void cancelAll();
     void clearCache();
 

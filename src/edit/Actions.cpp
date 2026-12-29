@@ -118,7 +118,19 @@ bool Actions::begin(const void* tool) {
 void Actions::end(const void* tool) { if (m_tool == tool) m_tool = nullptr; }
 
 void Actions::apply(const QString& label, QVector<Change> changes, const QString& mergeKey) {
-    if (editable() && !changes.isEmpty()) m_context->session.document().apply({label, std::move(changes), {}, mergeKey});
+    if (!editable() || changes.isEmpty()) return;
+    if (auto* live = dynamic_cast<ILiveSession*>(&m_context->session)) {
+        const auto beforeCount = changes.size();
+        changes.removeIf([live](const Change& ch) {
+            const ObjectId id = ch.after ? ch.after->id : ch.before ? ch.before->id : ObjectId();
+            return !id.isNull() && live->isLockedByOther(id);
+        });
+        if (changes.size() < beforeCount) {
+            emit live->notice(tr("Skipped item currently being edited by another participant."));
+        }
+        if (changes.isEmpty()) return;
+    }
+    m_context->session.document().apply({label, std::move(changes), {}, mergeKey});
 }
 
 template <class F> void Actions::each(const QString& label, F f, const QString& mergeKey) {

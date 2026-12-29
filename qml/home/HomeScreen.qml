@@ -4,6 +4,7 @@ import Whiteboard.Ui
 import ".."
 import "../components"
 import "../groups"
+import "../live"
 
 FocusScope {
     id: home
@@ -56,6 +57,16 @@ FocusScope {
             Row {
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                 spacing: Theme.gap
+
+                // Live Room button (when signed in)
+                WButton {
+                    objectName: "liveRoomBtn"
+                    visible: Cloud.configured && Cloud.signedIn
+                    iconName: "users"
+                    text: qsTr("Live Room")
+                    hint: qsTr("Create or join a real-time collaborative whiteboard")
+                    onClicked: liveRoomDialog.openJoin()
+                }
 
                 // Signed-out Sign in button
                 WButton {
@@ -308,6 +319,7 @@ FocusScope {
         contentItem: Column {
             WMenuRow { iconName: "board"; text: qsTr("Open"); onClicked: { cardMenu.close(); App.openBoard(cardMenu.card.boardId) } }
             WMenuRow { objectName: "menuShare"; visible: Cloud.signedIn; enabled: !Cloud.transferActive; iconName: "share"; text: qsTr("Share to group…"); onClicked: { cardMenu.close(); shareBoardDialog.openForBoard(cardMenu.card.boardId, cardMenu.card.title) } }
+            WMenuRow { objectName: "menuGoLive"; visible: Cloud.configured && Cloud.signedIn; iconName: "users"; text: qsTr("Start live room…"); onClicked: { cardMenu.close(); liveRoomDialog.openCreateFromBoard(cardMenu.card.boardId, cardMenu.card.title) } }
             WMenuRow { objectName: "menuRename"; enabled: !(cardMenu.card?.readOnly ?? false); iconName: "rename"; text: qsTr("Rename"); detail: "F2"; onClicked: { cardMenu.close(); Qt.callLater(cardMenu.card.rename) } }
             WMenuRow { objectName: "menuReveal"; iconName: "folder"; text: qsTr("Reveal in File Explorer"); onClicked: { cardMenu.close(); App.revealBoard(cardMenu.card.boardId) } }
             WMenuRow { objectName: "menuDelete"; danger: true; iconName: "trash"; text: qsTr("Delete"); detail: qsTr("Del"); onClicked: { cardMenu.close(); deleteDialog.ask(cardMenu.card) } }
@@ -330,4 +342,5 @@ FocusScope {
         ]
     }
     ShareBoardDialog { id: shareBoardDialog }
+    LiveRoomDialog { id: liveRoomDialog }
 }

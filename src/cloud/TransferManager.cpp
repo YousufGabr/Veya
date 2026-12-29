@@ -531,6 +531,56 @@ void TransferManager::finishDownloadBatch(const std::shared_ptr<DownloadBatch>& 
     if (cb) cb(std::move(decoded.value->snapshot), std::move(verifiedAssets), {});
 }
 
+void TransferManager::fetchAsset(const AssetHash& hash, const QString& mime, qint64 expectedSize,
+                                 const QUrl& url, std::function<void(QByteArray, CloudError)> done) {
+    if (hash.size() != 32 || !isAllowedShareMime(mime) || expectedSize <= 0 || expectedSize > MaxShareAssetBytes) {
+        if (done) done({}, {CloudErrorCode::InvalidData, QStringLiteral("Invalid asset metadata.")});
+        return;
+    }
+
+    const QString cachePath = assetCachePath(hash);
+    if (auto cached = readCacheFile(cachePath)) {
+        if (cached->size() == expectedSize && verifyAssetBytes(*cached, hash, mime)) {
+            if (done) done(std::move(*cached), {});
+            return;
+        }
+        QFile::remove(cachePath);
+    }
+
+    if (!m_nam || !url.isValid()) {
+        if (done) done({}, {CloudErrorCode::InvalidData, QStringLiteral("Invalid asset download URL.")});
+        return;
+    }
+
+    QNetworkRequest req(url);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply* reply = m_nam->get(req);
+    const QPointer<TransferManager> self(this);
+
+    connect(reply, &QNetworkReply::finished, this,
+            [self, reply, hash, mime, expectedSize, cachePath, done = std::move(done)]() mutable {
+                const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const QByteArray body = reply->readAll();
+                const CloudError err = (reply->error() != QNetworkReply::NoError || httpStatus < 200 || httpStatus >= 300)
+                    ? mapTransferError(reply, httpStatus)
+                    : CloudError{};
+                reply->deleteLater();
+
+                if (!self) return;
+                if (err) {
+                    if (done) done({}, err);
+                    return;
+                }
+                if (body.size() != expectedSize || !verifyAssetBytes(body, hash, mime)) {
+                    if (done) done({}, {CloudErrorCode::InvalidData, QStringLiteral("Live room asset failed verification.")});
+                    return;
+                }
+                self->writeCacheFile(cachePath, body);
+                self->evictCacheIfNeeded();
+                if (done) done(body, {});
+            });
+}
+
 void TransferManager::cancelAll() {
     auto uploads = std::exchange(m_activeUploads, {});
     for (auto& batch : uploads) {

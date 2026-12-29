@@ -57,7 +57,10 @@ void Canvas::refresh() { polish(); update(); }
 
 void Canvas::setSession(IBoardSession* s) {
     stopAnimation();
-    if (m_session) m_session->document().disconnect(this);
+    if (m_session) {
+        m_session->document().disconnect(this);
+        m_session->disconnect(this);
+    }
     *m_cancelThumbnails = true;
     m_thumbnailPool.waitForDone();                      // it may still read the board's pictures
     m_cancelThumbnails = std::make_shared<std::atomic<bool>>(false);
@@ -73,6 +76,21 @@ void Canvas::setSession(IBoardSession* s) {
         m_view.zoom = std::clamp(m_view.zoom, MinZoom, MaxZoom);
         connect(&s->document(), &Document::changed, this, &Canvas::documentChanged);
         connect(&s->document(), &Document::reset, this, &Canvas::loadAll);
+        if (auto* live = dynamic_cast<ILiveSession*>(s)) {
+            connect(live, &ILiveSession::assetLoaded, this, [this](const AssetHash& hash) {
+                if (!m_session) return;
+                bool touched = false;
+                for (const auto& o : m_session->document().inOrder()) {
+                    const auto* img = o->as<ImageData>();
+                    const auto* pdf = o->as<PdfPageData>();
+                    if ((img && img->asset == hash) || (pdf && pdf->asset == hash)) {
+                        m_pictures.ready(o->id);
+                        touched = true;
+                    }
+                }
+                if (touched) refresh();
+            });
+        }
         loadAll();
     }
     emit viewChanged();

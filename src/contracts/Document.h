@@ -37,6 +37,9 @@ public:
     // The only way to change a board. Stamps created, modified and revision, and fills an empty z.
     // "before" is taken from the document by id, so callers may leave it out for changed objects.
     void apply(Command);
+    // Applies a remote collaborative delta without touching undo/redo history. Preserves remote z/timestamps/revision.
+    void applyRemote(Command);
+    bool applyingRemote() const;
     bool canUndo() const;
     bool canRedo() const;
     void undo();
@@ -48,9 +51,11 @@ public:
     static QByteArray zBetween(const QByteArray& a, const QByteArray& b);  // empty = open end
 
 signals:
-    void changed(const wb::Command& delta);  // for apply, undo and redo, as it took effect
+    void changed(const wb::Command& delta);        // for apply, undo, redo and applyRemote, as it took effect
+    void localChanged(const wb::Command& delta);   // only for apply, undo and redo
+    void remoteChanged(const wb::Command& delta);  // only for applyRemote
     void historyChanged();
-    void reset();                            // after load
+    void reset();                                  // after load
 
 private:
     struct Private;

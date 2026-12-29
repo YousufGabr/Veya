@@ -15,6 +15,17 @@ class BoardController final : public QObject {
     Q_PROPERTY(bool readOnly READ readOnly NOTIFY openChanged)
     Q_PROPERTY(bool isCloudPreview READ isCloudPreview NOTIFY openChanged)
     Q_PROPERTY(QVariantMap previewBoard READ previewBoard NOTIFY previewBoardChanged)
+    Q_PROPERTY(bool isLiveRoom READ isLiveRoom NOTIFY liveChanged)
+    Q_PROPERTY(bool isLiveHost READ isLiveHost NOTIFY liveChanged)
+    Q_PROPERTY(QString liveRoomCode READ liveRoomCode NOTIFY liveChanged)
+    Q_PROPERTY(bool liveReadOnly READ liveReadOnly NOTIFY liveChanged)
+    Q_PROPERTY(bool liveLocked READ liveLocked NOTIFY liveChanged)
+    Q_PROPERTY(bool liveEnded READ liveEnded NOTIFY liveChanged)
+    Q_PROPERTY(QString liveStatus READ liveStatus NOTIFY liveChanged)
+    Q_PROPERTY(QVariantList livePeers READ livePeers NOTIFY livePeersChanged)
+    Q_PROPERTY(QVariantList liveCursors READ liveCursors NOTIFY liveOverlaysChanged)
+    Q_PROPERTY(QVariantList liveLocks READ liveLocks NOTIFY liveOverlaysChanged)
+    Q_PROPERTY(bool liveCopying READ liveCopying NOTIFY liveChanged)
     Q_PROPERTY(QVariantList shareLinks READ shareLinks NOTIFY shareLinksChanged)
     Q_PROPERTY(bool hasUnpushedChanges READ hasUnpushedChanges NOTIFY shareLinksChanged)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
@@ -46,6 +57,7 @@ public:
     ICanvas* canvas() const { return m_canvas; }
     void begin(std::shared_ptr<IBoardSession>);
     void beginPreview(std::shared_ptr<IBoardSession>, const SharedBoard&);
+    void beginLive(std::shared_ptr<ILiveSession>);
     void updatePreviewLike(const QString& gid, const QString& bid, bool liked, int likeCount);
     void refreshShareLinks();
     bool finishAndFlush();                 // ends text and gestures, then writes everything
@@ -61,11 +73,28 @@ public:
     bool readOnly() const { return m_session && m_session->readOnly(); }
     bool isCloudPreview() const { return m_session && m_isCloudPreview; }
     QVariantMap previewBoard() const;
+    bool isLiveRoom() const { return m_live != nullptr; }
+    bool isLiveHost() const { return m_live && m_live->isHost(); }
+    QString liveRoomCode() const { return m_live ? m_live->roomInfo().code : QString(); }
+    bool liveReadOnly() const { return m_live && m_live->roomInfo().readOnly; }
+    bool liveLocked() const { return m_live && m_live->roomInfo().locked; }
+    bool liveEnded() const { return m_live && m_live->isEnded(); }
+    QString liveStatus() const;
+    QVariantList livePeers() const;
+    QVariantList liveCursors() const;
+    QVariantList liveLocks() const;
+    bool liveCopying() const { return m_liveCopying; }
     QVariantList shareLinks() const { return m_shareLinks; }
     bool hasUnpushedChanges() const { return m_hasUnpushedChanges; }
     QString title() const { return m_session ? m_session->title() : QString(); }
-    bool canUndo() const { return m_session && !readOnly() && m_session->document().canUndo(); }
-    bool canRedo() const { return m_session && !readOnly() && m_session->document().canRedo(); }
+    bool canUndo() const {
+        if (!m_session || readOnly()) return false;
+        return m_live ? m_live->canLiveUndo() : m_session->document().canUndo();
+    }
+    bool canRedo() const {
+        if (!m_session || readOnly()) return false;
+        return m_live ? m_live->canLiveRedo() : m_session->document().canRedo();
+    }
     bool isEmpty() const { return !m_session || m_session->document().count() == 0; }
     QString saveState() const { return m_saveText; }
     QString saveError() const { return m_session ? m_session->saveError() : QString(); }
@@ -105,10 +134,22 @@ public:
     Q_INVOKABLE void insertFiles(const QList<QUrl>&);          // in the middle of the view
     Q_INVOKABLE void insertFilesAt(const QList<QUrl>&, QPointF canvasPos);
     Q_INVOKABLE void importWholePdf(const QString& path, int pages);  // if the import dialog is missing
+    Q_INVOKABLE void setLiveReadOnly(bool readOnly);
+    Q_INVOKABLE void setLiveLocked(bool locked);
+    Q_INVOKABLE void kickLivePeer(const QString& userId);
+    Q_INVOKABLE void endLiveRoom();
+    Q_INVOKABLE void jumpToPeer(const QString& userId);
+    Q_INVOKABLE void copyLiveRoomToLocal();
     bool key(QKeyEvent&);                  // from WindowEvents
 signals:
     void openChanged();
     void previewBoardChanged();
+    void liveChanged();
+    void livePeersChanged();
+    void liveOverlaysChanged();
+    void liveNotice(QString message);
+    void liveExited(QString message);
+    void liveCopiedToLocal(QString localBoardId);
     void shareLinksChanged();
     void titleChanged();
     void historyChanged();
@@ -153,6 +194,9 @@ private:
     bool m_thumbnailOld = false;
     bool m_isCloudPreview = false;
     SharedBoard m_previewBoard;
+    ILiveSession* m_live = nullptr;
+    bool m_liveCopying = false;
+    bool m_lastReadOnly = false;
     QVariantList m_shareLinks;
     bool m_hasUnpushedChanges = false;
     QByteArray m_objectsXor;
