@@ -83,6 +83,10 @@ export const RATE_LIMIT_RULES = {
   inviteJoinIp: { limit: 20, windowMs: 60_000 } satisfies RateLimitRule,
   boardPrepareUser: { limit: 30, windowMs: 60_000 } satisfies RateLimitRule,
   boardLikeUser: { limit: 60, windowMs: 60_000 } satisfies RateLimitRule,
+  liveRoomCreateUser: { limit: 10, windowMs: 600_000 } satisfies RateLimitRule,
+  liveRoomJoinUser: { limit: 20, windowMs: 60_000 } satisfies RateLimitRule,
+  liveRoomJoinIp: { limit: 40, windowMs: 60_000 } satisfies RateLimitRule,
+  liveAssetPrepareUser: { limit: 60, windowMs: 60_000 } satisfies RateLimitRule,
 };
 
 export function enforceRateLimit(

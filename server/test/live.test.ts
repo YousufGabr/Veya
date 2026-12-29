@@ -1,0 +1,454 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import type { AuthClaims, TokenVerifier } from "../src/auth";
+import {
+  decodeClientMessage,
+  encodeClientMessage,
+  LIVE_CLOSE_CODES,
+  ProtocolError,
+  type ServerMessage,
+} from "../src/collab/protocol";
+import type { Env } from "../src/env";
+import { createApp } from "../src/index";
+import { SlidingWindowRateLimiter } from "../src/rateLimit";
+import { InMemoryRepo } from "./helpers/inMemoryRepo";
+import { InMemoryObjectStore } from "./helpers/inMemoryStore";
+import {
+  MockLiveRoomsNamespace,
+  MockPeerSocket,
+  MockUserRoomsNamespace,
+} from "./helpers/mockDurableObjects";
+
+const USERS: Record<string, AuthClaims> = {
+  alice: {
+    userId: "user_alice",
+    displayName: "Alice",
+    email: "alice@example.com",
+    avatarUrl: "https://cdn.example.com/alice.png",
+  },
+  bob: {
+    userId: "user_bob",
+    displayName: "Bob",
+    email: "bob@example.com",
+    avatarUrl: "https://cdn.example.com/bob.png",
+  },
+  carol: {
+    userId: "user_carol",
+    displayName: "Carol",
+    email: "carol@example.com",
+    avatarUrl: "https://cdn.example.com/carol.png",
+  },
+};
+
+function makeHash(ch: string): string {
+  return ch.repeat(64);
+}
+
+describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
+  let now: number;
+  let store: InMemoryObjectStore;
+  let rateLimiter: SlidingWindowRateLimiter;
+  let liveRoomsNs: MockLiveRoomsNamespace;
+  let userRoomsNs: MockUserRoomsNamespace;
+  let env: Env;
+  let app: ReturnType<typeof createApp>;
+  let mongoCalled: boolean;
+
+  beforeEach(() => {
+    now = 1_700_000_000_000;
+    mongoCalled = false;
+    store = new InMemoryObjectStore();
+    rateLimiter = new SlidingWindowRateLimiter();
+
+    liveRoomsNs = new MockLiveRoomsNamespace(() => env, store, () => now);
+    userRoomsNs = new MockUserRoomsNamespace(() => env, () => now);
+
+    env = {
+      CLERK_ISSUER: "https://clerk.example.test",
+      S3_ENDPOINT: "https://s3.us-west-004.backblazeb2.com",
+      S3_REGION: "us-west-004",
+      S3_BUCKET: "whiteboard-test",
+      MONGODB_DB: "whiteboard_test",
+      MAX_BOARD_BYTES: "26214400",
+      MAX_ASSET_BYTES: "15728640",
+      MAX_USER_STORAGE_BYTES: "524288000",
+      MAX_MEMBERS_PER_GROUP: "100",
+      MAX_GROUPS_PER_USER: "50",
+      MAX_BOARDS_PER_GROUP: "200",
+      PRESIGN_TTL_SECONDS: "600",
+      MAX_ROOM_PEERS: "2",
+      MAX_ACTIVE_ROOMS_PER_USER: "3",
+      ROOM_IDLE_TTL_MS: "86400000",
+      ROOM_EMPTY_IDLE_TTL_MS: "21600000",
+      ROOM_ASSET_GRACE_MS: "600000",
+      MAX_WS_MSG_BYTES: "524288",
+      LIVE_ROOMS: liveRoomsNs as unknown as DurableObjectNamespace,
+      USER_ROOMS: userRoomsNs as unknown as DurableObjectNamespace,
+      MONGODB_URI: "mongodb://unused",
+      S3_ACCESS_KEY_ID: "test-key",
+      S3_SECRET_ACCESS_KEY: "test-secret",
+    };
+
+    const verifier: TokenVerifier = {
+      async verify(token: string): Promise<AuthClaims> {
+        const u = USERS[token];
+        if (u) return u;
+        const { HttpError } = await import("../src/env");
+        throw new HttpError(401, "unauthorized", "Invalid token");
+      },
+    };
+
+    app = createApp({
+      verifier,
+      getRepo: async () => {
+        mongoCalled = true;
+        return new InMemoryRepo();
+      },
+      getStore: () => store,
+      rateLimiter,
+    });
+  });
+
+  async function req(
+    method: string,
+    path: string,
+    token: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      ...extraHeaders,
+    };
+    let rawBody: string | undefined;
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      rawBody = JSON.stringify(body);
+    }
+    return app.fetch(
+      new Request(`https://api.example.test${path}`, {
+        method,
+        headers,
+        body: rawBody,
+      }),
+      env,
+    );
+  }
+
+  async function connectWs(
+    code: string,
+    token: string,
+    sinceSeq?: number,
+  ): Promise<MockPeerSocket> {
+    const qs = sinceSeq !== undefined ? `?sinceSeq=${sinceSeq}` : "";
+    const res = await req("GET", `/v1/live/rooms/${code}/ws${qs}`, token, undefined, {
+      Upgrade: "websocket",
+    });
+    expect(res.status).toBe(101);
+    return (res as unknown as { webSocket: MockPeerSocket }).webSocket;
+  }
+
+  it("validates CBOR client protocol frames and rejects malformed/oversized input", () => {
+    const encoded = encodeClientMessage({
+      t: "op",
+      clientOpId: "op-1",
+      changes: [{ id: "obj-1", cbor: new Uint8Array([1, 2, 3]) }],
+      title: "Team Brainstorm",
+    });
+    const decoded = decodeClientMessage(encoded, 512 * 1024);
+    expect(decoded.t).toBe("op");
+    if (decoded.t === "op") {
+      expect(decoded.clientOpId).toBe("op-1");
+      expect(decoded.title).toBe("Team Brainstorm");
+      expect(decoded.changes[0]?.cbor).toEqual(new Uint8Array([1, 2, 3]));
+    }
+
+    expect(() => decodeClientMessage(new Uint8Array([]), 1024)).toThrow(ProtocolError);
+    expect(() => decodeClientMessage(new Uint8Array([0xff, 0xff]), 1024)).toThrow(ProtocolError);
+    expect(() => decodeClientMessage(encoded, 8)).toThrow(ProtocolError);
+    expect(() =>
+      decodeClientMessage(
+        encodeClientMessage({ t: "cursor", x: Number.NaN, y: 0, tool: 0 }),
+        1024,
+      ),
+    ).toThrow(ProtocolError);
+  });
+
+  it("creates rooms (read-only by default), lists in UserRooms, enforces max-3 cap, and never touches MongoDB", async () => {
+    const r1 = await req("POST", "/v1/live/rooms", "alice", { title: "Math Lecture" });
+    expect(r1.status).toBe(201);
+    const d1 = (await r1.json()) as { code: string; readOnly: boolean; hostUserId: string };
+    expect(d1.readOnly).toBe(true);
+    expect(d1.hostUserId).toBe("user_alice");
+    expect(d1.code).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+    const r2 = await req("POST", "/v1/live/rooms", "alice", { title: "Room 2", readOnly: false });
+    expect(r2.status).toBe(201);
+    const d2 = (await r2.json()) as { code: string; readOnly: boolean };
+    expect(d2.readOnly).toBe(false);
+
+    const r3 = await req("POST", "/v1/live/rooms", "alice", { title: "Room 3" });
+    expect(r3.status).toBe(201);
+
+    // 4th room hits maxActiveRoomsPerUser = 3
+    const r4 = await req("POST", "/v1/live/rooms", "alice", { title: "Room 4" });
+    expect(r4.status).toBe(409);
+
+    // GET /v1/live/rooms lists the 3 active rooms
+    const listRes = await req("GET", "/v1/live/rooms", "alice");
+    expect(listRes.status).toBe(200);
+    const listData = (await listRes.json()) as { rooms: Array<{ code: string; title: string }> };
+    expect(listData.rooms).toHaveLength(3);
+
+    // Deleting one via DELETE /v1/live/rooms/:code frees a slot
+    const delRes = await req("DELETE", `/v1/live/rooms/${d1.code}`, "alice");
+    expect(delRes.status).toBe(200);
+
+    const listAfter = (await (await req("GET", "/v1/live/rooms", "alice")).json()) as {
+      rooms: Array<{ code: string }>;
+    };
+    expect(listAfter.rooms).toHaveLength(2);
+    expect(mongoCalled).toBe(false);
+  });
+
+  it("supports seeding once, read-only enforcement, collaborative ops, title/style edits by anyone, and late-join catch-up", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Seeded Board",
+      seeded: true,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+
+    // Host seeds initial objects once
+    const seedRes = await req("POST", `/v1/live/rooms/${code}/seed`, "alice", {
+      title: "Architecture",
+      objects: [{ id: "obj-seed-1", cborB64: Buffer.from([10, 20, 30]).toString("base64") }],
+    });
+    expect(seedRes.status).toBe(200);
+
+    // Second seed attempt is rejected
+    const seedAgain = await req("POST", `/v1/live/rooms/${code}/seed`, "alice", {
+      objects: [],
+    });
+    expect(seedAgain.status).toBe(409);
+
+    // Alice (host) & Bob join
+    const aliceWs = await connectWs(code, "alice");
+    const aliceMsgs = aliceWs.drainMessages();
+    expect(aliceMsgs[0]?.t).toBe("welcome");
+    if (aliceMsgs[0]?.t === "welcome") {
+      expect(aliceMsgs[0].readOnly).toBe(true);
+      expect(aliceMsgs[0].objects).toHaveLength(1);
+      expect(aliceMsgs[0].objects?.[0]?.id).toBe("obj-seed-1");
+    }
+
+    const bobWs = await connectWs(code, "bob");
+    const bobWelcome = bobWs.drainMessages()[0];
+    expect(bobWelcome?.t).toBe("welcome");
+    // Alice receives presence joined for Bob
+    const alicePres = aliceWs.drainMessages();
+    expect(alicePres.some((m) => m.t === "presence" && m.event === "joined" && m.peer.userId === "user_bob")).toBe(true);
+
+    // Room is read-only by default -> Bob's op is forbidden
+    await liveRoomsNs.sendFromClient(code, bobWs, {
+      t: "op",
+      clientOpId: "bob-op-1",
+      changes: [{ id: "obj-bob-1", cbor: new Uint8Array([1, 2]) }],
+    });
+    const bobErr = bobWs.drainMessages()[0];
+    expect(bobErr?.t).toBe("error");
+    if (bobErr?.t === "error") {
+      expect(bobErr.code).toBe("forbidden");
+      expect(bobErr.clientOpId).toBe("bob-op-1");
+    }
+
+    // Host disables read-only -> both get room_settings
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "host_control",
+      action: "set_read_only",
+      value: false,
+    });
+    const bobSettings = bobWs.drainMessages().find((m) => m.t === "room_settings");
+    expect(bobSettings).toMatchObject({ t: "room_settings", readOnly: false });
+    aliceWs.drainMessages();
+
+    // Now Bob can add an object AND update title + style
+    await liveRoomsNs.sendFromClient(code, bobWs, {
+      t: "op",
+      clientOpId: "bob-op-2",
+      changes: [{ id: "obj-bob-1", cbor: new Uint8Array([4, 5, 6]) }],
+      title: "Updated By Bob",
+      style: new Uint8Array([9, 8, 7]),
+    });
+    const bobAck = bobWs.drainMessages()[0];
+    expect(bobAck).toEqual({ t: "ack", clientOpId: "bob-op-2", seq: 1 });
+    const aliceBroadcast = aliceWs.drainMessages()[0];
+    expect(aliceBroadcast?.t).toBe("op");
+    if (aliceBroadcast?.t === "op") {
+      expect(aliceBroadcast.seq).toBe(1);
+      expect(aliceBroadcast.title).toBe("Updated By Bob");
+      expect(aliceBroadcast.style).toEqual(new Uint8Array([9, 8, 7]));
+    }
+
+    // Idempotent duplicate clientOpId returns same seq without rebroadcast
+    await liveRoomsNs.sendFromClient(code, bobWs, {
+      t: "op",
+      clientOpId: "bob-op-2",
+      changes: [{ id: "obj-bob-1", cbor: new Uint8Array([4, 5, 6]) }],
+    });
+    expect(bobWs.drainMessages()[0]).toEqual({ t: "ack", clientOpId: "bob-op-2", seq: 1 });
+    expect(aliceWs.drainMessages()).toHaveLength(0);
+
+    // Bob disconnects and reconnects with sinceSeq=0 -> incremental catch-up via ops[]
+    await liveRoomsNs.closeFromClient(code, bobWs);
+    aliceWs.drainMessages();
+    const bobWs2 = await connectWs(code, "bob", 0);
+    const welcome2 = bobWs2.drainMessages()[0];
+    expect(welcome2?.t).toBe("welcome");
+    if (welcome2?.t === "welcome") {
+      expect(welcome2.catchUp).toBe(true);
+      expect(welcome2.ops).toHaveLength(1);
+      expect(welcome2.ops?.[0]?.seq).toBe(1);
+      expect(welcome2.title).toBe("Updated By Bob");
+    }
+  });
+
+  it("enforces single-device replacement (4009), soft locks, room cap (4008), lock room, and kick & ban (4003)", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Collab",
+      readOnly: false,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+
+    const aliceWs = await connectWs(code, "alice");
+    const bobWs1 = await connectWs(code, "bob");
+    aliceWs.drainMessages();
+    bobWs1.drainMessages();
+
+    // Room peer cap is 2 -> Carol gets 4008
+    const carolWs = await connectWs(code, "carol");
+    expect(carolWs.closed).toBe(true);
+    expect(carolWs.closeCode).toBe(LIVE_CLOSE_CODES.ROOM_FULL);
+
+    // Bob connects from second device -> first socket replaced with 4009
+    const bobWs2 = await connectWs(code, "bob");
+    expect(bobWs1.closed).toBe(true);
+    expect(bobWs1.closeCode).toBe(LIVE_CLOSE_CODES.REPLACED);
+    expect(bobWs2.closed).toBe(false);
+    bobWs2.drainMessages();
+
+    // Alice acquires soft lock on text-1
+    await liveRoomsNs.sendFromClient(code, aliceWs, { t: "lock_acquire", objectId: "text-1" });
+    const lockMsg = bobWs2.drainMessages().find((m) => m.t === "lock_state");
+    expect(lockMsg).toMatchObject({ t: "lock_state", objectId: "text-1", ownerUserId: "user_alice", granted: true });
+    aliceWs.drainMessages();
+
+    // Bob tries to acquire same lock -> denied
+    await liveRoomsNs.sendFromClient(code, bobWs2, { t: "lock_acquire", objectId: "text-1" });
+    const denied = bobWs2.drainMessages()[0];
+    expect(denied).toMatchObject({ t: "lock_state", objectId: "text-1", ownerUserId: "user_alice", granted: false });
+
+    // Bob tries to mutate locked object -> conflict error
+    await liveRoomsNs.sendFromClient(code, bobWs2, {
+      t: "op",
+      clientOpId: "bob-conflict",
+      changes: [{ id: "text-1", cbor: new Uint8Array([1]) }],
+    });
+    const conflict = bobWs2.drainMessages()[0];
+    expect(conflict).toMatchObject({ t: "error", code: "conflict", clientOpId: "bob-conflict" });
+
+    // Host kicks & bans Bob -> Bob closed with 4003 and cannot rejoin
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "host_control",
+      action: "kick_user",
+      userId: "user_bob",
+    });
+    expect(bobWs2.closed).toBe(true);
+    expect(bobWs2.closeCode).toBe(LIVE_CLOSE_CODES.FORBIDDEN);
+
+    const bobRetry = await connectWs(code, "bob");
+    expect(bobRetry.closed).toBe(true);
+    expect(bobRetry.closeCode).toBe(LIVE_CLOSE_CODES.FORBIDDEN);
+
+    // Host locks room -> Carol cannot join (4003), but host can rejoin and keeps host controls
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "host_control",
+      action: "set_locked",
+      value: true,
+    });
+    const carolLocked = await connectWs(code, "carol");
+    expect(carolLocked.closed).toBe(true);
+    expect(carolLocked.closeCode).toBe(LIVE_CLOSE_CODES.FORBIDDEN);
+
+    await liveRoomsNs.closeFromClient(code, aliceWs);
+    const aliceRejoin = await connectWs(code, "alice");
+    expect(aliceRejoin.closed).toBe(false);
+    const rejoinWelcome = aliceRejoin.drainMessages()[0] as Extract<ServerMessage, { t: "welcome" }>;
+    expect(rejoinWelcome.t).toBe("welcome");
+    expect(rejoinWelcome.hostUserId).toBe("user_alice");
+    expect(rejoinWelcome.locked).toBe(true);
+  });
+
+  it("handles asset upload, post-end 10-minute grace window, and B2 purge on cleanup alarm", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Assets Room",
+      readOnly: false,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+
+    const aliceWs = await connectWs(code, "alice");
+    const bobWs = await connectWs(code, "bob");
+    aliceWs.drainMessages();
+    bobWs.drainMessages();
+
+    const hash = makeHash("a");
+    const prepRes = await req("POST", `/v1/live/rooms/${code}/assets/prepare`, "bob", {
+      hash,
+      mime: "image/png",
+      size: 1234,
+    });
+    expect(prepRes.status).toBe(200);
+    const prepData = (await prepRes.json()) as { alreadyUploaded: boolean; uploadUrl: string; s3Key: string };
+    expect(prepData.alreadyUploaded).toBe(false);
+    expect(prepData.s3Key).toBe(`live/${code}/assets/${hash}`);
+
+    // Simulate B2 PUT upload
+    store.putSimulated(prepData.s3Key, 1234, "image/png");
+
+    const commitRes = await req("POST", `/v1/live/rooms/${code}/assets/commit`, "bob", {
+      hash,
+      mime: "image/png",
+      size: 1234,
+    });
+    expect(commitRes.status).toBe(200);
+
+    // Host ends room -> peers get room_ended with 10-min grace window
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "host_control",
+      action: "end_room",
+    });
+    const endedMsg = bobWs.drainMessages().find((m) => m.t === "room_ended");
+    expect(endedMsg?.t).toBe("room_ended");
+    if (endedMsg?.t === "room_ended") {
+      expect(endedMsg.reason).toBe("host_ended");
+      expect(endedMsg.assetGraceUntil).toBe(now + 600_000);
+    }
+
+    // During 10-min grace window, Bob can still download asset for Copy to My Boards / Export
+    now += 300_000;
+    const dlDuringGrace = await req("GET", `/v1/live/rooms/${code}/assets/${hash}`, "bob");
+    expect(dlDuringGrace.status).toBe(200);
+    const dlJson = (await dlDuringGrace.json()) as { downloadUrl: string };
+    expect(dlJson.downloadUrl).toContain(hash);
+
+    // Non-member Carol is forbidden even during grace
+    const carolDl = await req("GET", `/v1/live/rooms/${code}/assets/${hash}`, "carol");
+    expect(carolDl.status).toBe(403);
+
+    // After 10-min grace alarm fires -> B2 asset is deleted and DO storage wiped
+    now += 301_000;
+    await liveRoomsNs.triggerAlarm(code);
+    expect(store.objects.has(prepData.s3Key)).toBe(false);
+
+    const dlAfterPurge = await req("GET", `/v1/live/rooms/${code}/assets/${hash}`, "bob");
+    expect(dlAfterPurge.status).toBe(404);
+  });
+});

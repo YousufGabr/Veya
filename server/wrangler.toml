@@ -22,6 +22,25 @@ MAX_MEMBERS_PER_GROUP = "100"
 MAX_GROUPS_PER_USER = "50"
 MAX_BOARDS_PER_GROUP = "200"
 PRESIGN_TTL_SECONDS = "600"
+# Live collaboration rooms (Durable Objects + SQLite)
+MAX_ROOM_PEERS = "20"
+MAX_ACTIVE_ROOMS_PER_USER = "3"
+ROOM_IDLE_TTL_MS = "86400000"
+ROOM_EMPTY_IDLE_TTL_MS = "21600000"
+ROOM_ASSET_GRACE_MS = "600000"
+MAX_WS_MSG_BYTES = "524288"
+
+[[durable_objects.bindings]]
+name = "LIVE_ROOMS"
+class_name = "LiveRoom"
+
+[[durable_objects.bindings]]
+name = "USER_ROOMS"
+class_name = "UserRooms"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LiveRoom", "UserRooms"]
 
 # Required secrets (set via `npx wrangler secret put <NAME>` or in `.dev.vars` for local dev):
 #   MONGODB_URI

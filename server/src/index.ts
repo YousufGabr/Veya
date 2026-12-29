@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { ClerkTokenVerifier, extractBearerToken, type TokenVerifier } from "./auth";
+import { LiveRoom } from "./collab/LiveRoom";
+import { UserRooms } from "./collab/UserRooms";
 import { getMongoDb, MongoRepo, type CloudRepo } from "./db";
 import { API_VERSION, getLimits, HttpError, type Env } from "./env";
 import { SlidingWindowRateLimiter, type RateLimiter } from "./rateLimit";
@@ -8,8 +10,11 @@ import { boardRoutes } from "./routes/boards";
 import { groupRoutes } from "./routes/groups";
 import { groupInviteRoutes, inviteJoinRoutes } from "./routes/invites";
 import { likeRoutes } from "./routes/likes";
+import { liveRoutes } from "./routes/live";
 import { S3ObjectStore, type ObjectStore } from "./storage";
 import type { AppBindings } from "./util";
+
+export { LiveRoom, UserRooms };
 
 export interface AppDependencies {
   verifier?: TokenVerifier;
@@ -38,9 +43,10 @@ export function createApp(deps: AppDependencies = {}) {
 
   const app = new Hono<AppBindings>();
 
-  // Security headers on every response
+  // Security headers on every response (skip WebSocket 101 upgrades, whose headers are immutable)
   app.use("*", async (c, next) => {
     await next();
+    if (c.res.status === 101) return;
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     c.header("Referrer-Policy", "no-referrer");
@@ -60,16 +66,20 @@ export function createApp(deps: AppDependencies = {}) {
     const token = extractBearerToken(c.req.header("authorization"));
     const auth = await verifier.verify(token, c.env);
     const limits = getLimits(c.env);
-    const [repo, store] = await Promise.all([
-      getRepo(c.env),
-      Promise.resolve().then(() => getStore(c.env)),
-    ]);
+    const isLiveRoute = c.req.path === "/v1/live" || c.req.path.startsWith("/v1/live/");
 
     c.set("auth", auth);
     c.set("limits", limits);
-    c.set("repo", repo);
-    c.set("store", store);
     c.set("rateLimiter", rateLimiter);
+
+    if (!isLiveRoute) {
+      const [repo, store] = await Promise.all([
+        getRepo(c.env),
+        Promise.resolve().then(() => getStore(c.env)),
+      ]);
+      c.set("repo", repo);
+      c.set("store", store);
+    }
     return next();
   });
 
@@ -80,6 +90,7 @@ export function createApp(deps: AppDependencies = {}) {
   app.route("/v1/groups", boardRoutes);
   app.route("/v1/groups", likeRoutes);
   app.route("/v1/invites", inviteJoinRoutes);
+  app.route("/v1/live", liveRoutes);
 
   app.notFound((c) => {
     return c.json(
