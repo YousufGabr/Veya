@@ -126,6 +126,136 @@ struct ShareBundle {
     QVector<ShareAssetMeta> assets;
 };
 
+// ---- Live Collaboration Rooms (P17+) ----
+enum class LiveConnectionState : quint8 {
+    Disconnected = 0,
+    Connecting = 1,
+    Connected = 2,
+    Reconnecting = 3,
+    Ended = 4
+};
+
+struct LiveActiveRoom {
+    QString code;
+    QString title;
+    bool readOnly = true;
+    qint64 createdAt = 0;
+    qint64 expiresAt = 0;
+    bool operator==(const LiveActiveRoom&) const = default;
+};
+
+struct LiveRoomInfo {
+    QString code;
+    QString hostUserId;
+    QString title;
+    bool readOnly = true;
+    bool locked = false;
+    bool ended = false;
+    qint64 createdAt = 0;
+    qint64 expiresAt = 0;
+    qint64 assetGraceUntil = 0;
+    bool operator==(const LiveRoomInfo&) const = default;
+};
+
+struct LivePeer {
+    QString userId;
+    QString displayName;
+    QUrl avatarUrl;
+    QRgb color = 0xff2563eb;
+    bool isHost = false;
+    bool operator==(const LivePeer&) const = default;
+};
+
+struct LiveCursor {
+    QString userId;
+    QPointF boardPos;
+    ToolId tool = ToolId::Select;
+    bool operator==(const LiveCursor&) const = default;
+};
+
+struct LiveLockState {
+    ObjectId objectId;
+    QString ownerUserId;
+    QString ownerName;
+    bool granted = false;
+    qint64 expiresAt = 0;
+    bool operator==(const LiveLockState&) const = default;
+};
+
+struct LiveObjectBlob {
+    ObjectId id;
+    QByteArray cbor;
+    bool operator==(const LiveObjectBlob&) const = default;
+};
+
+struct LiveChangeBlob {
+    ObjectId id;
+    std::optional<QByteArray> cbor;  // std::nullopt = delete
+    bool operator==(const LiveChangeBlob&) const = default;
+};
+
+struct LiveOp {
+    qint64 seq = 0;
+    QString clientOpId;
+    QString userId;
+    QVector<LiveChangeBlob> changes;
+    std::optional<QByteArray> styleCbor;
+    std::optional<QString> title;
+    QVector<ShareAssetMeta> addedAssets;
+    bool operator==(const LiveOp&) const = default;
+};
+
+class ILiveSession : public IBoardSession {
+    Q_OBJECT
+public:
+    using IBoardSession::IBoardSession;
+
+    virtual LiveRoomInfo roomInfo() const = 0;
+    virtual LiveConnectionState connectionState() const = 0;
+    virtual QString localUserId() const = 0;
+    virtual bool isHost() const = 0;
+    virtual bool isEnded() const = 0;
+    virtual QVector<LivePeer> peers() const = 0;
+    virtual QVector<LiveCursor> remoteCursors() const = 0;
+    virtual QVector<LiveLockState> locks() const = 0;
+    virtual std::optional<LiveLockState> lockFor(ObjectId id) const = 0;
+    virtual bool isLockedByOther(ObjectId id) const = 0;
+    virtual QSet<ObjectId> lockedByOthers() const = 0;
+
+    virtual void setRoomTitle(const QString& title) = 0;
+    virtual void sendCursor(QPointF boardPos, ToolId tool) = 0;
+    virtual void acquireLock(ObjectId id) = 0;
+    virtual void releaseLock(ObjectId id) = 0;
+    virtual void setReadOnly(bool readOnly) = 0;
+    virtual void setLocked(bool locked) = 0;
+    virtual void kickPeer(const QString& userId) = 0;
+    virtual void endRoom() = 0;
+    virtual void leaveRoom() = 0;
+
+    virtual bool canLiveUndo() const = 0;
+    virtual bool canLiveRedo() const = 0;
+    virtual QString liveUndoLabel() const = 0;
+    virtual QString liveUndo() = 0;
+    virtual QString liveRedo() = 0;
+
+    virtual void ensureAllAssetsLoaded(std::function<void(CloudError)> cb) = 0;
+    virtual void copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
+                             std::function<void(QUuid localId, CloudError)> cb) = 0;
+
+signals:
+    void connectionStateChanged();
+    void roomInfoChanged();
+    void peersChanged();
+    void cursorsChanged();
+    void locksChanged();
+    void liveHistoryChanged();
+    void roomEnded(QString reason, qint64 assetGraceUntil);
+    void kicked(QString reason);
+    void replacedByOtherDevice();
+    void notice(QString message);
+    void assetLoaded(wb::AssetHash hash);
+};
+
 class ICloudService : public QObject {
     Q_OBJECT
 public:
@@ -185,6 +315,15 @@ public:
                                std::function<void(bool liked, int likeCount, CloudError)>) = 0;
     virtual void listLikers(const QString& gid, const QString& bid,
                             std::function<void(QVector<BoardLiker>, CloudError)>) = 0;
+
+    // Live Collaboration Rooms
+    virtual void listActiveLiveRooms(std::function<void(QVector<LiveActiveRoom>, CloudError)> cb) = 0;
+    virtual void createLiveRoom(const QString& title, const BoardStyle& style, bool readOnly,
+                                std::optional<BoardSnapshot> seedBoard, AssetMap seedAssets,
+                                std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) = 0;
+    virtual void joinLiveRoom(const QString& code,
+                              std::function<void(std::shared_ptr<ILiveSession>, CloudError)> cb) = 0;
+    virtual void endLiveRoom(const QString& code, std::function<void(CloudError)> cb) = 0;
 
 signals:
     void authChanged();
