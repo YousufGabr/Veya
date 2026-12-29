@@ -123,6 +123,15 @@ private:
         if (m_mode == Mode::Marquee || m_mode == Mode::Lasso || m_mode == Mode::Ignore) return true;
         m_objects = m_actions.selected();
         if (!m_actions.editable() || m_objects.isEmpty() || !m_actions.frame()) { m_mode = Mode::Ignore; return true; }
+        if (auto* live = dynamic_cast<ILiveSession*>(&c.session)) {
+            for (const auto& o : std::as_const(m_objects)) {
+                if (live->isLockedByOther(o->id)) {
+                    emit live->notice(QObject::tr("Cannot modify an item being edited by another participant."));
+                    m_mode = Mode::Ignore;
+                    return true;
+                }
+            }
+        }
         m_ids = c.selection.ids();
         m_frame = *m_actions.frame();
         m_pivot = m_actions.pivot();

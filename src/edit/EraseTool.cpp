@@ -50,8 +50,10 @@ private:
         const QRectF area = around(a, b, r);
         const QVector<QPointF> path = a == b ? QVector<QPointF>{a} : QVector<QPointF>{a, b};
         bool changed = false;
+        auto* live = dynamic_cast<ILiveSession*>(&c.session);
         for (const auto& o : c.session.document().query(area)) {
             if (!isErasable(o->type(), EraseMode::Normal)) continue;
+            if (live && live->isLockedByOther(o->id)) continue;
             const auto known = m_rubbed.constFind(o->id);
             const QVector<ObjectPtr> now = known != m_rubbed.constEnd() ? known->pieces : QVector<ObjectPtr>{o};
             QVector<ObjectPtr> next;
@@ -75,8 +77,10 @@ private:
         const QRectF area = around(a, b, r);
         const int steps = std::max(1, int(std::ceil(std::hypot(b.x() - a.x(), b.y() - a.y()) / (r / 2))));
         const auto before = m_marked.size();
+        auto* live = dynamic_cast<ILiveSession*>(&c.session);
         for (const auto& o : c.session.document().query(area)) {
             if (!isErasable(o->type(), EraseMode::Object) || m_marked.contains(o->id)) continue;
+            if (live && live->isLockedByOther(o->id)) continue;
             const QRectF near = worldBounds(*o).adjusted(-r, -r, r, r);
             for (int k = 0; k <= steps; ++k) {
                 const QPointF p = a + (b - a) * (double(k) / steps);

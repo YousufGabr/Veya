@@ -66,6 +66,18 @@ void TextEditing::setContext(ToolContext* c) {
         recall(c->settings.textFormat(), m_textFormat);
         recall(c->settings.noteFormat(), m_noteFormat);
         if (c->services.router) m_connections << connect(c->services.router, &IPointerRouter::toolChanged, this, &TextEditing::toolChanged);
+        if (auto* live = dynamic_cast<ILiveSession*>(&c->session)) {
+            m_connections << connect(live, &ILiveSession::roomInfoChanged, this, [this] {
+                if (active() && m_context && m_context->session.readOnly()) finish(false);
+            });
+            m_connections << connect(live, &ILiveSession::locksChanged, this, [this, live] {
+                if (active() && live->isLockedByOther(m_id)) {
+                    m_applying = true;
+                    finish(false);
+                    m_applying = false;
+                }
+            });
+        }
         QQuickItem* item = c->canvas.item();
         m_connections << connect(item, SIGNAL(viewChanged()), this, SLOT(updateGeometry()))
                       << connect(item, &QQuickItem::widthChanged, this, &TextEditing::updateGeometry)
@@ -104,12 +116,23 @@ void TextEditing::create(const Object& given) {
 
 void TextEditing::start(ObjectId id, std::optional<QPointF> cursorAt) {
     if (!m_context || m_context->session.readOnly() || id == m_id) return;
+    if (auto* live = dynamic_cast<ILiveSession*>(&m_context->session)) {
+        if (live->isLockedByOther(id)) {
+            if (const auto lock = live->lockFor(id)) {
+                emit live->notice(tr("%1 is editing this item.").arg(lock->ownerName));
+            }
+            return;
+        }
+    }
     const QString key = std::exchange(m_mergeKey, {});
     finish(false);
     const ObjectPtr o = m_context->session.document().object(id);
     if (!o || !isText(o->type())) return;
     m_mergeKey = key.isEmpty() ? QStringLiteral("text-") + QUuid::createUuid().toString(QUuid::Id128) : key;
     m_id = id;
+    if (auto* live = dynamic_cast<ILiveSession*>(&m_context->session)) {
+        live->acquireLock(id);
+    }
     m_object = o;
     m_noteHeight = o->as<NoteData>() ? o->as<NoteData>()->size.height() : 0;
     m_mouseTool = m_context->services.router ? m_context->services.router->tool(Device::Mouse) : ToolId::Select;
@@ -145,6 +168,9 @@ void TextEditing::finish(bool clearSelection) {
     if (m_window) qApp->removeEventFilter(this);
     m_window = nullptr;
     const ObjectId id = std::exchange(m_id, {});
+    if (auto* live = dynamic_cast<ILiveSession*>(&m_context->session)) {
+        live->releaseLock(id);
+    }
     const bool note = m_object->as<NoteData>() != nullptr;
     m_object.reset();
     m_mergeKey.clear();
@@ -433,9 +459,11 @@ void TextEditing::applyFormat(const QVariantMap& f) {
         return;
     }
     const auto texts = selectedTexts();
+    auto* live = m_context ? dynamic_cast<ILiveSession*>(&m_context->session) : nullptr;
     bool anyText = texts.isEmpty(), anyNote = texts.isEmpty();
     Command command{tr("Text format"), {}, {}, {}};
     for (const auto& o : texts) {
+        if (live && live->isLockedByOther(o->id)) continue;
         (o->as<NoteData>() ? anyNote : anyText) = true;
         Object n = *o;
         for (auto& r : *runsOf(n)) r = [&] { TextRun c = wb::changed(r, f); c.text = r.text; return c; }();
