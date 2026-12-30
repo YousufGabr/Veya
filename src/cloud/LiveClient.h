@@ -17,7 +17,7 @@ public:
     ~LiveClient() override;
 
     void setCursorThrottleMs(int ms) { m_cursorThrottleMs = ms; }
-    void setPingIntervalMs(int ms) { m_pingIntervalMs = ms; }
+    void setPingIntervalMs(int ms) { m_pingIntervalMs = ms; if (m_pingTimer.isActive()) m_pingTimer.start(ms); }
     void setBaseReconnectMs(int ms) { m_baseReconnectMs = ms; }
 
     // Connects to the room and invokes cb once the initial welcome frame arrives (or fails with CloudError).
@@ -26,6 +26,9 @@ public:
     // ILiveTransport
     void sendOp(const LiveOp& op) override;
     void sendCursor(QPointF boardPos, ToolId tool) override;
+    void sendLiveInk(const LiveInkChunk& chunk) override;
+    void sendLivePreview(const LivePreviewUpdate& preview) override;
+    void setZoomHint(double zoom) override;
     void sendLockAcquire(ObjectId id) override;
     void sendLockRelease(ObjectId id) override;
     void sendHostControl(LiveHostAction action, std::optional<bool> value = std::nullopt,
@@ -61,8 +64,9 @@ private:
 
     QVector<LiveOp> m_outbox;
 
-    // Cursor throttling (~130 ms and > 4 board units movement)
-    int m_cursorThrottleMs = 130;
+    // Cursor throttling (~220 ms and > 4 screen px movement)
+    int m_cursorThrottleMs = 220;
+    double m_zoomHint = 1.0;
     QElapsedTimer m_cursorElapsed;
     QTimer m_cursorFlushTimer;
     bool m_hasPendingCursor = false;

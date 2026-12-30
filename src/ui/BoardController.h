@@ -140,6 +140,7 @@ public:
     Q_INVOKABLE void endLiveRoom();
     Q_INVOKABLE void jumpToPeer(const QString& userId);
     Q_INVOKABLE void copyLiveRoomToLocal();
+    Q_INVOKABLE void copyLiveRoomToLocalResolved(bool replaceExisting, const QString& existingLocalId);
     bool key(QKeyEvent&);                  // from WindowEvents
 signals:
     void openChanged();
@@ -149,7 +150,8 @@ signals:
     void liveOverlaysChanged();
     void liveNotice(QString message);
     void liveExited(QString message);
-    void liveCopiedToLocal(QString localBoardId);
+    void liveCopiedToLocal(QString localBoardId, bool replaced);
+    void copyConflictDetected(QString existingLocalId, QString existingTitle);
     void shareLinksChanged();
     void titleChanged();
     void historyChanged();
@@ -166,6 +168,7 @@ private slots:
     void onView();
 private:
     void beginSession(std::shared_ptr<IBoardSession>, bool isPreview, const SharedBoard& previewMeta);
+    void performCopyLiveRoomToLocal(QUuid replaceLocalId);
     void setTool(Device, ToolId, const QVariantMap&);
     std::pair<ToolId, QVariantMap> shapeTool() const;  // for the shape and line style chosen last
     void run(const QByteArray& id, Device, std::optional<QPointF> pointer = {});  // pointer: on the board, for pasting

@@ -451,4 +451,243 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     const dlAfterPurge = await req("GET", `/v1/live/rooms/${code}/assets/${hash}`, "bob");
     expect(dlAfterPurge.status).toBe(404);
   });
+
+  it("relays live_ink and live_preview ephemerally, validates payloads, and debounces idle alarms", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Streaming Room",
+      readOnly: true,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+
+    const aliceWs = await connectWs(code, "alice");
+    const bobWs = await connectWs(code, "bob");
+    aliceWs.drainMessages();
+    bobWs.drainMessages();
+
+    // Host streams live_ink delta -> relayed to Bob with userId, no seq increment
+    const points = new Uint8Array(24); // 2 points * 12 bytes
+    new DataView(points.buffer).setFloat32(0, 10, true);
+    new DataView(points.buffer).setFloat32(4, 20, true);
+    new DataView(points.buffer).setFloat32(8, 0.5, true);
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "live_ink",
+      reset: true,
+      origin: [1, 2],
+      texture: 1,
+      color: 0xff112233,
+      thickness: 4,
+      points,
+      stablePoints: 1,
+    });
+    const bobInk = bobWs.drainMessages()[0];
+    expect(bobInk?.t).toBe("live_ink");
+    if (bobInk?.t === "live_ink") {
+      expect(bobInk.userId).toBe("user_alice");
+      expect(bobInk.reset).toBe(true);
+      expect(bobInk.points).toEqual(points);
+    }
+
+    // Host streams live_preview lift, objects, and clear
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "live_preview",
+      kind: "lift",
+      ids: ["obj-1"],
+      matrix: [1, 0, 0, 1, 50, -25],
+    });
+    const bobLift = bobWs.drainMessages()[0];
+    expect(bobLift).toEqual({
+      t: "live_preview",
+      userId: "user_alice",
+      kind: "lift",
+      ids: ["obj-1"],
+      matrix: [1, 0, 0, 1, 50, -25],
+    });
+
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "live_preview",
+      kind: "objects",
+      objects: [new Uint8Array([1, 2, 3])],
+    });
+    const bobObjPrev = bobWs.drainMessages()[0];
+    expect(bobObjPrev).toEqual({
+      t: "live_preview",
+      userId: "user_alice",
+      kind: "objects",
+      objects: [new Uint8Array([1, 2, 3])],
+    });
+
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "live_preview",
+      kind: "clear",
+    });
+    expect(bobWs.drainMessages()[0]).toEqual({
+      t: "live_preview",
+      userId: "user_alice",
+      kind: "clear",
+    });
+
+    // Read-only non-host peer's live_ink & live_preview are silently ignored
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "live_ink", points });
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "live_preview", kind: "clear" });
+    expect(aliceWs.drainMessages()).toHaveLength(0);
+
+    // Malformed live_ink (not multiple of 12 bytes) & oversized live_preview return error
+    expect(() =>
+      decodeClientMessage(encodeClientMessage({ t: "live_ink", points: new Uint8Array(7) }), 512 * 1024),
+    ).toThrow(ProtocolError);
+    expect(() =>
+      decodeClientMessage(
+        encodeClientMessage({
+          t: "live_preview",
+          kind: "objects",
+          objects: Array.from({ length: 51 }, () => new Uint8Array([1])),
+        }),
+        512 * 1024,
+      ),
+    ).toThrow(ProtocolError);
+
+    // Confirm ephemeral relay did NOT create ops rows or advance last_seq
+    const handle = liveRoomsNs.rooms.get(code)!;
+    const opCountRow = handle.state.sqlAdapter.exec("SELECT COUNT(*) AS n FROM ops").toArray()[0];
+    expect(Number(opCountRow?.n ?? 0)).toBe(0);
+
+    // Debounced touchIdleAlarm: rapid ops within 15 min do NOT call setAlarm again
+    const callsBeforeOps = handle.state.setAlarmCalls;
+    now += 10_000;
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "op-a",
+      changes: [{ id: "obj-a", cbor: new Uint8Array([1]) }],
+    });
+    now += 20_000;
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "op-b",
+      changes: [{ id: "obj-b", cbor: new Uint8Array([2]) }],
+    });
+    expect(handle.state.setAlarmCalls).toBe(callsBeforeOps);
+
+    // After > 15 min, next op refreshes alarm
+    now += 16 * 60 * 1000;
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "op-c",
+      changes: [{ id: "obj-c", cbor: new Uint8Array([3]) }],
+    });
+    expect(handle.state.setAlarmCalls).toBe(callsBeforeOps + 1);
+  });
+
+  it("resolves real display names via UserRooms cache, MongoDB fallback, and Clerk userinfo", async () => {
+    const sharedRepo = new InMemoryRepo();
+    let repoCalls = 0;
+    let userInfoCalls = 0;
+    const localUsers: Record<string, AuthClaims> = {
+      minimal_a: { userId: "u_min_a", displayName: "Whiteboard User", email: "", avatarUrl: "" },
+      minimal_b: { userId: "u_min_b", displayName: "Whiteboard User", email: "", avatarUrl: "" },
+      minimal_c: { userId: "u_min_c", displayName: "Whiteboard User", email: "", avatarUrl: "" },
+    };
+
+    const customApp = createApp({
+      verifier: {
+        async verify(token: string) {
+          const u = localUsers[token];
+          if (u) return u;
+          const { HttpError } = await import("../src/env");
+          throw new HttpError(401, "unauthorized", "Invalid token");
+        },
+      },
+      getRepo: async () => {
+        repoCalls += 1;
+        return sharedRepo;
+      },
+      getStore: () => store,
+      rateLimiter,
+      fetchUserInfo: async (token: string) => {
+        userInfoCalls += 1;
+        if (token === "minimal_c") {
+          return {
+            displayName: "Carol From Clerk",
+            email: "carol@clerk.test",
+            avatarUrl: "https://cdn.example.com/carol-real.png",
+          };
+        }
+        return null;
+      },
+    });
+
+    const customReq = (method: string, path: string, token: string, body?: unknown, extra?: Record<string, string>) => {
+      const headers: Record<string, string> = { Authorization: `Bearer ${token}`, ...extra };
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      return customApp.request(
+        path,
+        { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined },
+        env,
+      );
+    };
+
+    const joinWs = async (code: string, token: string) => {
+      const res = await customReq("GET", `/v1/live/rooms/${code}/ws`, token, undefined, {
+        Upgrade: "websocket",
+      });
+      expect(res.status).toBe(101);
+      return (res as unknown as { webSocket: MockPeerSocket }).webSocket;
+    };
+
+    // Create a room hosted by minimal_a
+    const createRes = await customReq("POST", "/v1/live/rooms", "minimal_a", { title: "Names Test" });
+    expect(createRes.status).toBe(201);
+    const { code } = (await createRes.json()) as { code: string };
+
+    // 1. User A updates display name via PATCH /v1/me -> cached in UserRooms -> WS join hits 0 MongoDB calls
+    const patchRes = await customReq("PATCH", "/v1/me", "minimal_a", { displayName: "Alice Real" });
+    expect(patchRes.status).toBe(200);
+    const callsAfterPatch = repoCalls;
+    const wsA = await joinWs(code, "minimal_a");
+    expect(repoCalls).toBe(callsAfterPatch);
+    const welcomeA = wsA.drainMessages()[0] as Extract<ServerMessage, { t: "welcome" }>;
+    expect(welcomeA.peers.find((p) => p.userId === "u_min_a")?.displayName).toBe("Alice Real");
+
+    // 2. Existing User B has name only in MongoDB (no UserRooms cache yet) -> falls back once & caches
+    await sharedRepo.upsertUserFromClaims(
+      { userId: "u_min_b", displayName: "Bob Mongo", email: "bob@test.com", avatarUrl: "https://cdn.example.com/bob.png" },
+      now,
+    );
+    const callsBeforeB1 = repoCalls;
+    const wsB1 = await joinWs(code, "minimal_b");
+    expect(repoCalls).toBe(callsBeforeB1 + 1);
+    const welcomeB1 = wsB1.drainMessages()[0] as Extract<ServerMessage, { t: "welcome" }>;
+    expect(welcomeB1.peers.find((p) => p.userId === "u_min_b")?.displayName).toBe("Bob Mongo");
+    expect(welcomeB1.peers.find((p) => p.userId === "u_min_b")?.avatarUrl).toBe("https://cdn.example.com/bob.png");
+
+    // Second join for B hits UserRooms cache -> 0 MongoDB calls
+    await liveRoomsNs.closeFromClient(code, wsB1);
+    const callsBeforeB2 = repoCalls;
+    const wsB2 = await joinWs(code, "minimal_b");
+    expect(repoCalls).toBe(callsBeforeB2);
+    const welcomeB2 = wsB2.drainMessages()[0] as Extract<ServerMessage, { t: "welcome" }>;
+    expect(welcomeB2.peers.find((p) => p.userId === "u_min_b")?.displayName).toBe("Bob Mongo");
+
+    // 3. Brand-new User C calls GET /v1/me -> hydrates from Clerk userinfo into MongoDB & UserRooms
+    const meC1 = await customReq("GET", "/v1/me", "minimal_c");
+    expect(meC1.status).toBe(200);
+    const meC1Json = (await meC1.json()) as { user: { displayName: string; email: string; avatarUrl: string } };
+    expect(meC1Json.user.displayName).toBe("Carol From Clerk");
+    expect(meC1Json.user.email).toBe("carol@clerk.test");
+    expect(meC1Json.user.avatarUrl).toBe("https://cdn.example.com/carol-real.png");
+    expect(userInfoCalls).toBe(1);
+
+    // Repeating GET /v1/me for hydrated user does NOT call Clerk userinfo again or overwrite email/avatar
+    const meC2 = await customReq("GET", "/v1/me", "minimal_c");
+    const meC2Json = (await meC2.json()) as { user: { displayName: string; email: string; avatarUrl: string } };
+    expect(meC2Json.user.displayName).toBe("Carol From Clerk");
+    expect(meC2Json.user.email).toBe("carol@clerk.test");
+    expect(meC2Json.user.avatarUrl).toBe("https://cdn.example.com/carol-real.png");
+    expect(userInfoCalls).toBe(1);
+
+    // Custom display name set via PATCH /v1/me is never overwritten by subsequent GET /v1/me
+    await customReq("PATCH", "/v1/me", "minimal_c", { displayName: "Carol Custom" });
+    const meC3 = await customReq("GET", "/v1/me", "minimal_c");
+    const meC3Json = (await meC3.json()) as { user: { displayName: string } };
+    expect(meC3Json.user.displayName).toBe("Carol Custom");
+  });
 });

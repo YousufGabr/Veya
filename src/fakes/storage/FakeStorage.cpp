@@ -98,6 +98,21 @@ public:
             for (const PenPreset& p : m_settings.penPresets()) if (p.id == m_settings.defaultPenPreset()) s.pens = p.pens;
         return insert(s, assets, thumbnail);
     }
+    Result<QUuid> replace(QUuid existingId, const BoardSnapshot& in, const AssetMap& assets, const QByteArray& thumbnail = {}) override {
+        const auto b = m_boards.value(existingId);
+        if (existingId.isNull() || !b || b->removed) return {{}, tr("This board no longer exists.")};
+        if (!b->open.expired()) return {{}, tr("This board is open. Close it first.")};
+        BoardSnapshot s = in;
+        s.boardId = existingId;
+        if (s.pens.isEmpty())
+            for (const PenPreset& p : m_settings.penPresets()) if (p.id == m_settings.defaultPenPreset()) s.pens = p.pens;
+        if (s.modified <= 0) s.modified = QDateTime::currentMSecsSinceEpoch();
+        b->snapshot = s;
+        b->assets = assets;
+        b->thumbnail = thumbnail;
+        emit changed();
+        return {existingId, {}};
+    }
     OpenResult open(QUuid id) override {
         const auto b = m_boards.value(id);
         if (!b || b->removed) return {nullptr, OpenProblem::Missing, tr("This board no longer exists.")};

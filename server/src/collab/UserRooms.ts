@@ -47,6 +47,14 @@ export class UserRooms {
         expires_at INTEGER NOT NULL
       )
     `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS user_profile (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        display_name TEXT NOT NULL,
+        avatar_url   TEXT NOT NULL,
+        updated_at   INTEGER NOT NULL
+      )
+    `);
     this.initialized = true;
   }
 
@@ -74,6 +82,54 @@ export class UserRooms {
     this.ensureSchema();
     const url = new URL(request.url);
     const now = this.nowFn();
+
+    if (url.pathname === "/profile") {
+      if (request.method === "GET") {
+        const row = this.sql
+          .exec("SELECT display_name, avatar_url FROM user_profile WHERE id = 1")
+          .toArray()[0];
+        if (!row) {
+          return Response.json({ displayName: null, avatarUrl: null });
+        }
+        return Response.json({
+          displayName: String(row.display_name),
+          avatarUrl: String(row.avatar_url),
+        });
+      }
+
+      if (request.method === "PUT") {
+        const body = (await request.json()) as {
+          displayName?: string;
+          avatarUrl?: string;
+        };
+        const displayName =
+          typeof body.displayName === "string"
+            ? body.displayName.trim().slice(0, 80)
+            : "";
+        if (!displayName) {
+          return Response.json(
+            { error: { code: "invalid_data", message: "displayName is required" } },
+            { status: 400 },
+          );
+        }
+        const avatarUrl =
+          typeof body.avatarUrl === "string"
+            ? body.avatarUrl.trim().slice(0, 2048)
+            : "";
+        this.sql.exec(
+          "INSERT OR REPLACE INTO user_profile (id, display_name, avatar_url, updated_at) VALUES (1, ?, ?, ?)",
+          displayName,
+          avatarUrl,
+          now,
+        );
+        return Response.json({ ok: true });
+      }
+
+      if (request.method === "DELETE") {
+        this.sql.exec("DELETE FROM user_profile WHERE id = 1");
+        return Response.json({ ok: true });
+      }
+    }
 
     if (request.method === "GET" && url.pathname === "/rooms") {
       return Response.json({ rooms: this.listActive(now) });

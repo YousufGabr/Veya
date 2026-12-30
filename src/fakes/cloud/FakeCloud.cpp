@@ -731,9 +731,10 @@ void FakeCloudService::openPreview(const QString& gid, const QString& bid,
 
 void FakeCloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLibrary& library,
                                    std::function<void(double)> progress,
-                                   std::function<void(QUuid, CloudError)> cb) {
+                                   std::function<void(QUuid, CloudError)> cb,
+                                   QUuid replaceLocalId) {
     if (m_holdTransfers) {
-        m_heldTransfers.append({[=, this, &library] { copyToLocal(gid, bid, library, progress, cb); }, [cb](CloudError e) { if (cb) cb({}, e); }});
+        m_heldTransfers.append({[=, this, &library] { copyToLocal(gid, bid, library, progress, cb, replaceLocalId); }, [cb](CloudError e) { if (cb) cb({}, e); }});
         return;
     }
     if (const auto err = checkMembership(gid, GroupRole::Member)) { if (cb) cb({}, err); return; }
@@ -749,16 +750,33 @@ void FakeCloudService::copyToLocal(const QString& gid, const QString& bid, IBoar
         return;
     }
     BoardSnapshot snap = decoded.value->first;
-    snap.boardId = newId();
+    snap.boardId = replaceLocalId.isNull() ? newId() : replaceLocalId;
     snap.pens.clear();                                           // the library then takes the default pens of this user
     snap.created = snap.modified = nextTimestamp();
-    const auto added = library.add(snap, decoded.value->second, bIt->thumbnailPng);
-    if (!added) {
-        if (cb) cb({}, makeErr(CloudErrorCode::ServerError, added.error));
+    const auto saved = replaceLocalId.isNull()
+        ? library.add(snap, decoded.value->second, bIt->thumbnailPng)
+        : library.replace(replaceLocalId, snap, decoded.value->second, bIt->thumbnailPng);
+    if (!saved) {
+        if (cb) cb({}, makeErr(CloudErrorCode::ServerError, saved.error));
         return;
     }
+    recordCopiedLocalBoard(QStringLiteral("shared:%1").arg(bid), *saved.value);
     if (progress) progress(1.0);
-    if (cb) cb(*added.value, {});
+    if (cb) cb(*saved.value, {});
+}
+
+QUuid FakeCloudService::copiedLocalBoardId(const QString& sourceKey) const {
+    if (m_currentUserId.isEmpty()) return {};
+    return m_copies.value(m_currentUserId).value(sourceKey);
+}
+
+void FakeCloudService::recordCopiedLocalBoard(const QString& sourceKey, QUuid localBoardId) {
+    if (m_currentUserId.isEmpty() || sourceKey.isEmpty()) return;
+    if (localBoardId.isNull()) {
+        m_copies[m_currentUserId].remove(sourceKey);
+        return;
+    }
+    m_copies[m_currentUserId].insert(sourceKey, localBoardId);
 }
 
 void FakeCloudService::deleteSharedBoard(const QString& gid, const QString& bid, std::function<void(CloudError)> cb) {
@@ -962,6 +980,22 @@ public:
     void sendCursor(QPointF boardPos, ToolId tool) override {
         if (!m_room || m_room->info.ended) return;
         m_room->broadcast(LiveCursorMsg{LiveCursor{m_peer.userId, boardPos, tool}}, this);
+    }
+
+    void sendLiveInk(const LiveInkChunk& chunk) override {
+        if (!m_room || m_room->info.ended) return;
+        if (m_room->info.readOnly && !m_peer.isHost) return;
+        LiveInkChunk out = chunk;
+        out.userId = m_peer.userId;
+        m_room->broadcast(LiveInkMsg{std::move(out)}, this);
+    }
+
+    void sendLivePreview(const LivePreviewUpdate& preview) override {
+        if (!m_room || m_room->info.ended) return;
+        if (m_room->info.readOnly && !m_peer.isHost) return;
+        LivePreviewUpdate out = preview;
+        out.userId = m_peer.userId;
+        m_room->broadcast(LivePreviewMsg{std::move(out)}, this);
     }
 
     void sendLockAcquire(ObjectId id) override {

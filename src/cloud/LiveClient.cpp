@@ -8,7 +8,7 @@
 namespace wb {
 namespace {
 
-constexpr double MinCursorDeltaBoard = 4.0;
+constexpr double MinCursorDeltaPx = 4.0;
 constexpr int MaxReconnectMs = 15'000;
 constexpr qsizetype MaxOutboxOps = 500;
 
@@ -32,7 +32,8 @@ LiveClient::LiveClient(QUrl wsBaseUrl, QString roomCode, TokenProvider tokenProv
 
     connect(&m_pingTimer, &QTimer::timeout, this, [this] {
         if (m_ws && m_ws->isOpen()) {
-            m_ws->sendBinary(encodeLivePing(QDateTime::currentMSecsSinceEpoch()));
+            // Use RFC 6455 control ping so Cloudflare answers at the edge with 0 DO wakeups / 0 requests.
+            m_ws->sendPing();
         }
     });
 
@@ -213,12 +214,19 @@ void LiveClient::sendOp(const LiveOp& op) {
     }
 }
 
+void LiveClient::setZoomHint(double zoom) {
+    if (std::isfinite(zoom) && zoom > 0.0) {
+        m_zoomHint = std::clamp(zoom, MinZoom, MaxZoom);
+    }
+}
+
 void LiveClient::sendCursor(QPointF boardPos, ToolId tool) {
     if (m_disconnectedByUser || m_roomEnded || !m_ws || !m_ws->isOpen()) return;
     if (m_hasSentCursor && tool == m_lastSentCursorTool) {
         const double dx = boardPos.x() - m_lastSentCursorPos.x();
         const double dy = boardPos.y() - m_lastSentCursorPos.y();
-        if (std::hypot(dx, dy) < MinCursorDeltaBoard) return;
+        const double minDeltaBoard = MinCursorDeltaPx / m_zoomHint;
+        if (std::hypot(dx, dy) < minDeltaBoard) return;
     }
 
     m_pendingCursorPos = boardPos;
@@ -231,6 +239,26 @@ void LiveClient::sendCursor(QPointF boardPos, ToolId tool) {
         const int waitMs = std::max(1, m_cursorThrottleMs - int(m_cursorElapsed.elapsed()));
         m_cursorFlushTimer.start(waitMs);
     }
+}
+
+void LiveClient::sendLiveInk(const LiveInkChunk& chunk) {
+    if (m_disconnectedByUser || m_roomEnded || !m_ws || !m_ws->isOpen()) return;
+    if (!chunk.done) {
+        m_hasPendingCursor = false;
+        m_cursorFlushTimer.stop();
+        m_cursorElapsed.restart();
+    }
+    m_ws->sendBinary(encodeLiveInk(chunk));
+}
+
+void LiveClient::sendLivePreview(const LivePreviewUpdate& preview) {
+    if (m_disconnectedByUser || m_roomEnded || !m_ws || !m_ws->isOpen()) return;
+    if (preview.kind != LivePreviewKind::Clear) {
+        m_hasPendingCursor = false;
+        m_cursorFlushTimer.stop();
+        m_cursorElapsed.restart();
+    }
+    m_ws->sendBinary(encodeLivePreview(preview));
 }
 
 void LiveClient::flushPendingCursor() {

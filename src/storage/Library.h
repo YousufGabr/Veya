@@ -18,6 +18,7 @@ public:
     QVector<BoardInfo> boards() const override;
     Result<QUuid> create(const QString& title, const BoardStyle&, const QVector<PenProfile>& pens) override;
     Result<QUuid> add(const BoardSnapshot&, const AssetMap&, const QByteArray& thumbnail = {}) override;
+    Result<QUuid> replace(QUuid existingId, const BoardSnapshot&, const AssetMap&, const QByteArray& thumbnail = {}) override;
     OpenResult open(QUuid) override;
     Result<QUuid> openFile(const QString& path) override;
     bool rename(QUuid, const QString&) override;

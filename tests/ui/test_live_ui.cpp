@@ -161,6 +161,91 @@ private slots:
         const int boardsBefore = int(t.services.library->boards().size());
         QMetaObject::invokeMethod(boardObj, "copyLiveRoomToLocal");
         QTRY_COMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+        NO_WARNINGS;
+    }
+
+    void copyConflictPromptReplaceDuplicateCancelAndDeletedCopy() {
+        UiTest t;
+        QObject* appObj = singleton(t, "App");
+        QObject* boardObj = singleton(t, "Board");
+        QVERIFY(appObj != nullptr);
+        QVERIFY(boardObj != nullptr);
+
+        auto assets = std::make_shared<MockUiLiveAssets>();
+        auto transport = std::make_shared<MockUiLiveTransport>();
+        auto session = std::make_shared<LiveSession>(assets, transport);
+
+        const auto note1 = note({120, 80}, QStringLiteral("First Note"));
+        LiveWelcomeMsg w;
+        w.code = QStringLiteral("C0PY-7777");
+        w.sessionId = QStringLiteral("s_copy");
+        w.userId = QStringLiteral("user_alice");
+        w.hostUserId = QStringLiteral("user_alice");
+        w.color = 0xff2563eb;
+        w.seq = 1;
+        w.title = QStringLiteral("Copy Conflict Room");
+        w.styleCbor = encodeStyle(BoardStyle{0xffffffff, Pattern::Dots, 32});
+        w.readOnly = false;
+        w.locked = false;
+        w.peers = {LivePeer{QStringLiteral("user_alice"), QStringLiteral("Alice"), {}, 0xff2563eb, true}};
+        w.objects = {LiveObjectBlob{note1->id, encodeObject(*note1)}};
+        session->applyServerMessage(w);
+
+        auto* appCtrl = qobject_cast<AppController*>(appObj);
+        QVERIFY(appCtrl != nullptr);
+        appCtrl->openLiveSession(session);
+        QTRY_VERIFY(boardObj->property("isLiveRoom").toBool());
+        t.settle(200);
+
+        const int boardsBefore = int(t.services.library->boards().size());
+        // 1. First copy proceeds directly without dialog
+        QMetaObject::invokeMethod(boardObj, "copyLiveRoomToLocal");
+        QTRY_COMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+        const QUuid firstCopyId = t.services.library->boards().first().id;
+        QVERIFY(!t.opened(QStringLiteral("copyConflictDialog")));
+
+        // 2. Second copy opens confirmation dialog without creating a board yet
+        QMetaObject::invokeMethod(boardObj, "copyLiveRoomToLocal");
+        QVERIFY(t.opened(QStringLiteral("copyConflictDialog")));
+        QCOMPARE(t.layoutProblems(), QString());
+        QCOMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+
+        // 3. Cancel closes dialog and leaves boards untouched
+        QVERIFY(t.click(QStringLiteral("copyConflictCancel")));
+        QTRY_VERIFY(!t.popup(QStringLiteral("copyConflictDialog"))->property("opened").toBool());
+        QCOMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+
+        // 4. Add a new object and choose Replace current copy -> same count, same UUID, updated content
+        const auto note2 = note({240, 120}, QStringLiteral("Updated Note"));
+        session->document().apply({QStringLiteral("add note"), {{nullptr, note2}}, {}, {}});
+        QMetaObject::invokeMethod(boardObj, "copyLiveRoomToLocal");
+        QVERIFY(t.opened(QStringLiteral("copyConflictDialog")));
+        QVERIFY(t.click(QStringLiteral("copyConflictReplace")));
+        QTRY_VERIFY(!t.popup(QStringLiteral("copyConflictDialog"))->property("opened").toBool());
+        t.settle(150);
+        QCOMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+        QCOMPARE(t.services.library->boards().first().id, firstCopyId);
+        {
+            const auto opened = t.services.library->open(firstCopyId);
+            QVERIFY(opened.session != nullptr);
+            QCOMPARE(opened.session->document().count(), 2);
+        }
+
+        // 5. Choose Create another copy -> count increments, new UUID
+        QMetaObject::invokeMethod(boardObj, "copyLiveRoomToLocal");
+        QVERIFY(t.opened(QStringLiteral("copyConflictDialog")));
+        QVERIFY(t.click(QStringLiteral("copyConflictNew")));
+        QTRY_COMPARE(int(t.services.library->boards().size()), boardsBefore + 2);
+        const QUuid secondCopyId = t.services.library->boards().first().id;
+        QVERIFY(secondCopyId != firstCopyId);
+
+        // 6. Deleting the recorded copy lets the next copy proceed directly without dialog
+        t.services.library->remove(secondCopyId);
+        QCOMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+        QMetaObject::invokeMethod(boardObj, "copyLiveRoomToLocal");
+        QTRY_COMPARE(int(t.services.library->boards().size()), boardsBefore + 2);
+        QVERIFY(!t.opened(QStringLiteral("copyConflictDialog")));
+        NO_WARNINGS;
     }
 };
 

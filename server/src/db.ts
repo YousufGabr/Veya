@@ -1,5 +1,5 @@
 import { MongoClient, type Collection, type Db } from "mongodb";
-import type { AuthClaims } from "./auth";
+import { DEFAULT_DISPLAY_NAME, type AuthClaims } from "./auth";
 import { HttpError, type Env } from "./env";
 
 export type GroupRole = "owner" | "admin" | "member";
@@ -297,24 +297,45 @@ export class MongoRepo implements CloudRepo {
   }
 
   async upsertUserFromClaims(claims: AuthClaims, now: number): Promise<UserDoc> {
+    const setOnInsert: Record<string, unknown> = {
+      displayName: claims.displayName,
+      storageUsedBytes: 0,
+      createdAt: now,
+    };
+    const setFields: Record<string, unknown> = {
+      updatedAt: now,
+    };
+    if (claims.email) {
+      setFields.email = claims.email;
+    } else {
+      setOnInsert.email = "";
+    }
+    if (claims.avatarUrl) {
+      setFields.avatarUrl = claims.avatarUrl;
+    } else {
+      setOnInsert.avatarUrl = "";
+    }
     const result = await this.users.findOneAndUpdate(
       { _id: claims.userId },
       {
-        $setOnInsert: {
-          displayName: claims.displayName,
-          storageUsedBytes: 0,
-          createdAt: now,
-        },
-        $set: {
-          email: claims.email,
-          avatarUrl: claims.avatarUrl,
-          updatedAt: now,
-        },
+        $setOnInsert: setOnInsert,
+        $set: setFields,
       },
       { upsert: true, returnDocument: "after" },
     );
     if (!result) {
       throw new HttpError(500, "server_error", "Failed to upsert user");
+    }
+    if (
+      result.displayName === DEFAULT_DISPLAY_NAME &&
+      claims.displayName !== DEFAULT_DISPLAY_NAME
+    ) {
+      const upgraded = await this.updateUserDisplayName(
+        claims.userId,
+        claims.displayName,
+        now,
+      );
+      if (upgraded) return upgraded;
     }
     return result;
   }

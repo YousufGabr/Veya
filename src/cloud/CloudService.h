@@ -76,7 +76,10 @@ public:
                      std::function<void(std::shared_ptr<IBoardSession>, SharedBoard, CloudError)>) override;
     void copyToLocal(const QString& gid, const QString& bid, IBoardLibrary&,
                      std::function<void(double)> progress,
-                     std::function<void(QUuid localId, CloudError)>) override;
+                     std::function<void(QUuid localId, CloudError)>,
+                     QUuid replaceLocalId = {}) override;
+    QUuid copiedLocalBoardId(const QString& sourceKey) const override;
+    void recordCopiedLocalBoard(const QString& sourceKey, QUuid localBoardId) override;
     void deleteSharedBoard(const QString& gid, const QString& bid, std::function<void(CloudError)>) override;
     QVector<BoardShareLink> linksForBoard(QUuid localBoardId) const override;
 

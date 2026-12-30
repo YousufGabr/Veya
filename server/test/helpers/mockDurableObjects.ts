@@ -85,12 +85,14 @@ export function createMockSocketPair(): [MockPeerSocket, MockPeerSocket] {
 export class MockLiveRoomState implements LiveRoomStateLike {
   readonly sqlAdapter = new NodeSqliteAdapter();
   alarmAt: number | null = null;
+  setAlarmCalls = 0;
   private sockets: MockPeerSocket[] = [];
 
   readonly storage = {
     sql: this.sqlAdapter,
     setAlarm: async (scheduledTime: number) => {
       this.alarmAt = scheduledTime;
+      this.setAlarmCalls += 1;
     },
     deleteAlarm: async () => {
       this.alarmAt = null;

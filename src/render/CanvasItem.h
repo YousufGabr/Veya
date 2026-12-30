@@ -55,8 +55,8 @@ private:
         QVector<ObjectPtr> previewOrder;                // by z, then those without z, which belong on top
         QHash<ObjectId, QPair<render::SlotPtr, int>> preview;
         render::Slots previewSlots;
-        QSet<ObjectId> lifted, hidden, faded;
-        QTransform lift;
+        QSet<ObjectId> hidden, faded;
+        QHash<ObjectId, QTransform> lifted;
         bool none() const { return preview.isEmpty() && lifted.isEmpty() && hidden.isEmpty() && faded.isEmpty(); }
     };
     struct State { render::Slots slots_; quint64 serial = 0; Changes changes; };
@@ -74,6 +74,8 @@ private:
     QTransform boardToItem() const;
     QRectF boundsOf(const render::Slot&, const Changes&) const;
     void limitMemory();
+    void rebuildPreviewSlots();
+    void rebuildLifted();
     void compose(const QRectF& seen, int lod);
     void composeOverlay(render::Frame&);
     void forgetUploads();
@@ -86,6 +88,12 @@ private:
     quint64 m_generation = 0, m_round = 0, m_lastChange = 0;
     bool m_committing = false, m_filling = false;
     std::shared_ptr<render::LiveStroke> m_live;
+    QHash<QString, std::shared_ptr<render::LiveStroke>> m_remoteLives;
+    QVector<ObjectPtr> m_localPreviewObjs;
+    QHash<QString, QVector<ObjectPtr>> m_remotePreviewObjs;
+    QSet<ObjectId> m_localLiftIds;
+    QTransform m_localLift;
+    QHash<QString, QPair<QSet<ObjectId>, QTransform>> m_remoteLifts;
     bool m_liveEnded = false;
     std::vector<Ghost> m_ghosts;
     render::Pictures m_pictures{m_grave};

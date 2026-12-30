@@ -8,6 +8,11 @@ namespace {
 
 constexpr int LockRenewIntervalMs = 10'000;
 constexpr int LockPruneIntervalMs = 3'000;
+constexpr int LiveGestureThrottleMs = 80;
+constexpr int OpCoalesceMs = 150;
+constexpr qint64 RemoteGestureStaleMs = 6'000;
+constexpr qsizetype MaxRemoteInkPoints = 50'000;
+constexpr qsizetype MaxInkPointsPerChunk = MaxLiveInkBytes / 12;
 
 QByteArray encodeThumbPng(const QImage& img) {
     if (img.isNull()) return {};
@@ -56,11 +61,24 @@ LiveSession::LiveSession(std::shared_ptr<ILiveAssetStore> assetStore,
     m_lockPruneTimer.setInterval(LockPruneIntervalMs);
     connect(&m_lockPruneTimer, &QTimer::timeout, this, &LiveSession::pruneExpiredLocks);
     m_lockPruneTimer.start();
+
+    m_liveInkTimer.setSingleShot(true);
+    connect(&m_liveInkTimer, &QTimer::timeout, this, &LiveSession::flushPendingLiveInk);
+
+    m_livePreviewTimer.setSingleShot(true);
+    connect(&m_livePreviewTimer, &QTimer::timeout, this, &LiveSession::flushPendingPreview);
+
+    m_opCoalesceTimer.setSingleShot(true);
+    connect(&m_opCoalesceTimer, &QTimer::timeout, this, &LiveSession::flushPendingMergedOp);
 }
 
 LiveSession::~LiveSession() {
+    flushPendingMergedOp();
     m_lockRenewTimer.stop();
     m_lockPruneTimer.stop();
+    m_liveInkTimer.stop();
+    m_livePreviewTimer.stop();
+    m_opCoalesceTimer.stop();
     if (m_transport) {
         m_transport->disconnect(this);
         m_transport->disconnectTransport();
@@ -86,6 +104,7 @@ Viewport LiveSession::viewport() const { return m_viewport; }
 void LiveSession::setViewport(Viewport v) {
     v.zoom = std::clamp(v.zoom, MinZoom, MaxZoom);
     m_viewport = v;
+    if (m_transport) m_transport->setZoomHint(v.zoom);
 }
 
 void LiveSession::setThumbnail(const QImage&) {}
@@ -167,6 +186,7 @@ QSet<ObjectId> LiveSession::lockedByOthers() const {
 void LiveSession::setRoomTitle(const QString& rawTitle) {
     const QString clean = rawTitle.trimmed().left(MaxLiveTitleChars);
     if (clean.isEmpty() || clean == m_info.title || readOnly()) return;
+    flushPendingMergedOp();
     const QString prevTitle = m_info.title;
     m_info.title = clean;
     emit titleChanged();
@@ -181,8 +201,181 @@ void LiveSession::setRoomTitle(const QString& rawTitle) {
 }
 
 void LiveSession::sendCursor(QPointF boardPos, ToolId tool) {
-    if (m_info.ended || !m_transport) return;
+    if (m_info.ended || !m_transport || !hasOtherPeers()) return;
     m_transport->sendCursor(boardPos, tool);
+}
+
+void LiveSession::sendLiveInk(const LiveInk& ink) {
+    if (m_info.ended || readOnly() || !m_transport || !hasOtherPeers() || ink.stroke.points.isEmpty()) return;
+    const bool sameStroke = m_localInkActive
+        && m_pendingLocalInk.origin == ink.origin
+        && m_pendingLocalInk.stroke.texture == ink.stroke.texture
+        && m_pendingLocalInk.stroke.color == ink.stroke.color
+        && m_pendingLocalInk.stroke.thickness == ink.stroke.thickness
+        && ink.stroke.points.size() >= m_localInkSentPoints;
+    if (!sameStroke) {
+        m_localInkActive = true;
+        m_localInkResetPending = true;
+        m_localInkSentPoints = 0;
+    }
+    m_pendingLocalInk = ink;
+    m_hasPendingLocalInk = true;
+    if (!m_liveInkElapsed.isValid() || m_liveInkElapsed.elapsed() >= LiveGestureThrottleMs) {
+        flushPendingLiveInk();
+    } else if (!m_liveInkTimer.isActive()) {
+        const int waitMs = std::max(1, LiveGestureThrottleMs - int(m_liveInkElapsed.elapsed()));
+        m_liveInkTimer.start(waitMs);
+    }
+}
+
+void LiveSession::clearLiveInk() {
+    m_liveInkTimer.stop();
+    m_hasPendingLocalInk = false;
+    if (!m_localInkActive) return;
+    m_localInkActive = false;
+    m_localInkResetPending = false;
+    m_localInkSentPoints = 0;
+    m_pendingLocalInk = {};
+    if (!m_info.ended && m_transport && hasOtherPeers()) {
+        LiveInkChunk doneChunk;
+        doneChunk.done = true;
+        m_transport->sendLiveInk(doneChunk);
+    }
+}
+
+void LiveSession::flushPendingLiveInk() {
+    m_liveInkTimer.stop();
+    if (!m_hasPendingLocalInk || m_info.ended || readOnly() || !m_transport || !hasOtherPeers()) {
+        m_hasPendingLocalInk = false;
+        return;
+    }
+    const qsizetype totalPoints = m_pendingLocalInk.stroke.points.size();
+    if (totalPoints <= m_localInkSentPoints && !m_localInkResetPending) {
+        m_hasPendingLocalInk = false;
+        return;
+    }
+    qsizetype count = totalPoints - m_localInkSentPoints;
+    if (count > MaxInkPointsPerChunk) {
+        count = MaxInkPointsPerChunk;
+    }
+    if (count <= 0) {
+        m_hasPendingLocalInk = false;
+        return;
+    }
+
+    LiveInkChunk chunk;
+    chunk.reset = m_localInkResetPending;
+    if (chunk.reset) {
+        chunk.origin = m_pendingLocalInk.origin;
+        chunk.texture = m_pendingLocalInk.stroke.texture;
+        chunk.color = m_pendingLocalInk.stroke.color;
+        chunk.thickness = m_pendingLocalInk.stroke.thickness;
+        m_localInkResetPending = false;
+    }
+    chunk.points = m_pendingLocalInk.stroke.points.sliced(m_localInkSentPoints, count);
+    m_localInkSentPoints += count;
+    chunk.stablePoints = int(std::min<qsizetype>(m_pendingLocalInk.stablePoints, m_localInkSentPoints));
+
+    m_liveInkElapsed.restart();
+    m_transport->sendLiveInk(chunk);
+
+    if (m_localInkSentPoints < totalPoints) {
+        m_liveInkTimer.start(LiveGestureThrottleMs);
+    } else {
+        m_hasPendingLocalInk = false;
+    }
+}
+
+void LiveSession::sendLivePreview(const QVector<ObjectPtr>& objects) {
+    if (objects.isEmpty()) {
+        m_livePreviewTimer.stop();
+        m_hasPendingPreview = false;
+        if (m_localPreviewActive) {
+            m_localPreviewActive = false;
+            if (!m_info.ended && m_transport && hasOtherPeers()) {
+                LivePreviewUpdate clr;
+                clr.kind = LivePreviewKind::Clear;
+                m_transport->sendLivePreview(clr);
+            }
+        }
+        return;
+    }
+    if (m_info.ended || readOnly() || !m_transport || !hasOtherPeers()) return;
+    if (objects.size() > MaxLivePreviewObjects) return;
+
+    LivePreviewUpdate upd;
+    upd.kind = LivePreviewKind::Objects;
+    qsizetype totalBytes = 0;
+    upd.objectCbors.reserve(objects.size());
+    for (const auto& o : objects) {
+        if (!o) continue;
+        QByteArray blob = encodeObject(*o);
+        if (blob.isEmpty() || blob.size() > MaxLiveObjectCborBytes) return;
+        totalBytes += blob.size();
+        if (totalBytes > MaxLivePreviewTotalBytes) return;
+        upd.objectCbors.append(std::move(blob));
+    }
+    if (upd.objectCbors.isEmpty()) return;
+
+    m_localPreviewActive = true;
+    m_pendingPreview = std::move(upd);
+    m_hasPendingPreview = true;
+    if (!m_livePreviewElapsed.isValid() || m_livePreviewElapsed.elapsed() >= LiveGestureThrottleMs) {
+        flushPendingPreview();
+    } else if (!m_livePreviewTimer.isActive()) {
+        const int waitMs = std::max(1, LiveGestureThrottleMs - int(m_livePreviewElapsed.elapsed()));
+        m_livePreviewTimer.start(waitMs);
+    }
+}
+
+void LiveSession::sendLiveLift(const QSet<ObjectId>& ids, const QTransform& transform) {
+    if (ids.isEmpty()) {
+        m_livePreviewTimer.stop();
+        m_hasPendingPreview = false;
+        if (m_localPreviewActive) {
+            m_localPreviewActive = false;
+            if (!m_info.ended && m_transport && hasOtherPeers()) {
+                LivePreviewUpdate clr;
+                clr.kind = LivePreviewKind::Clear;
+                m_transport->sendLivePreview(clr);
+            }
+        }
+        return;
+    }
+    if (m_info.ended || readOnly() || !m_transport || !hasOtherPeers()) return;
+    if (ids.size() > MaxLivePreviewIds) return;
+
+    LivePreviewUpdate upd;
+    upd.kind = LivePreviewKind::Lift;
+    upd.ids.reserve(ids.size());
+    for (const ObjectId& id : ids) {
+        if (!id.isNull()) upd.ids.append(id);
+    }
+    if (upd.ids.isEmpty()) return;
+    upd.transform = transform;
+
+    m_localPreviewActive = true;
+    m_pendingPreview = std::move(upd);
+    m_hasPendingPreview = true;
+    if (!m_livePreviewElapsed.isValid() || m_livePreviewElapsed.elapsed() >= LiveGestureThrottleMs) {
+        flushPendingPreview();
+    } else if (!m_livePreviewTimer.isActive()) {
+        const int waitMs = std::max(1, LiveGestureThrottleMs - int(m_livePreviewElapsed.elapsed()));
+        m_livePreviewTimer.start(waitMs);
+    }
+}
+
+void LiveSession::flushPendingPreview() {
+    m_livePreviewTimer.stop();
+    if (!m_hasPendingPreview || m_info.ended || readOnly() || !m_transport || !hasOtherPeers()) {
+        m_hasPendingPreview = false;
+        return;
+    }
+    LivePreviewUpdate upd = std::move(m_pendingPreview);
+    m_pendingPreview = {};
+    m_hasPendingPreview = false;
+    m_livePreviewElapsed.restart();
+    m_transport->sendLivePreview(upd);
 }
 
 void LiveSession::acquireLock(ObjectId id) {
@@ -216,11 +409,15 @@ void LiveSession::kickPeer(const QString& userId) {
 
 void LiveSession::endRoom() {
     if (!isHost() || m_info.ended || !m_transport) return;
+    flushPendingMergedOp();
     m_transport->sendHostControl(LiveHostAction::EndRoom);
 }
 
 void LiveSession::leaveRoom() {
+    flushPendingMergedOp();
     m_lockRenewTimer.stop();
+    m_liveInkTimer.stop();
+    m_livePreviewTimer.stop();
     if (m_transport) {
         m_transport->disconnectTransport();
     }
@@ -233,6 +430,7 @@ QString LiveSession::liveUndoLabel() const { return m_undo.undoLabel(); }
 
 QString LiveSession::liveUndo() {
     if (readOnly()) return {};
+    flushPendingMergedOp();
     const auto res = m_undo.popUndo(m_document, lockedByOthers());
     emit liveHistoryChanged();
     if (res.applied) {
@@ -249,6 +447,7 @@ QString LiveSession::liveUndo() {
 
 QString LiveSession::liveRedo() {
     if (readOnly()) return {};
+    flushPendingMergedOp();
     const auto res = m_undo.popRedo(m_document, lockedByOthers());
     emit liveHistoryChanged();
     if (res.applied) {
@@ -272,10 +471,12 @@ void LiveSession::ensureAllAssetsLoaded(std::function<void(CloudError)> cb) {
 }
 
 void LiveSession::copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
-                              std::function<void(QUuid localId, CloudError)> cb) {
+                              std::function<void(QUuid localId, CloudError)> cb,
+                              QUuid replaceLocalId) {
+    flushPendingMergedOp();
     const QPointer<LiveSession> guard(this);
     const QPointer<IBoardLibrary> libGuard(&library);
-    ensureAllAssetsLoaded([guard, libGuard, thumbnail, cb = std::move(cb)](CloudError err) mutable {
+    ensureAllAssetsLoaded([guard, libGuard, thumbnail, replaceLocalId, cb = std::move(cb)](CloudError err) mutable {
         if (err) {
             if (cb) cb(QUuid(), err);
             return;
@@ -285,7 +486,7 @@ void LiveSession::copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
             return;
         }
         BoardSnapshot snap = guard->m_document.snapshot();
-        snap.boardId = QUuid::createUuid();
+        snap.boardId = replaceLocalId.isNull() ? QUuid::createUuid() : replaceLocalId;
         snap.title = guard->m_info.title.isEmpty() ? QStringLiteral("Live Room") : guard->m_info.title;
         snap.pens.clear();  // IBoardLibrary::add fills the user's default pen preset
         snap.view = guard->m_viewport;
@@ -295,12 +496,14 @@ void LiveSession::copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
 
         const AssetMap allAssets = guard->m_assetStore ? guard->m_assetStore->allLoadedAssets() : AssetMap{};
         const QByteArray thumbPng = encodeThumbPng(thumbnail);
-        const auto added = libGuard->add(snap, allAssets, thumbPng);
-        if (!added) {
-            if (cb) cb(QUuid(), {CloudErrorCode::ServerError, added.error});
+        const auto saved = replaceLocalId.isNull()
+            ? libGuard->add(snap, allAssets, thumbPng)
+            : libGuard->replace(replaceLocalId, snap, allAssets, thumbPng);
+        if (!saved) {
+            if (cb) cb(QUuid(), {CloudErrorCode::ServerError, saved.error});
             return;
         }
-        if (cb) cb(*added.value, {});
+        if (cb) cb(*saved.value, {});
     });
 }
 
@@ -319,12 +522,84 @@ void LiveSession::onLocalDocumentChanged(const Command& delta) {
     if (!m_transport) return;
     const QVector<ShareAssetMeta> addedAssets =
         m_assetStore ? m_assetStore->takeNewlyAddedMetas() : QVector<ShareAssetMeta>{};
+
+    if (!delta.mergeKey.isEmpty() && addedAssets.isEmpty() && !delta.style.has_value()
+        && !delta.changes.isEmpty()) {
+        if (m_hasPendingMergedCmd && m_pendingMergedCmd.mergeKey != delta.mergeKey) {
+            flushPendingMergedOp();
+        }
+        if (!m_hasPendingMergedCmd) {
+            m_pendingMergedCmd = delta;
+            m_hasPendingMergedCmd = true;
+        } else {
+            for (const Change& ch : delta.changes) {
+                const ObjectId id = ch.after ? ch.after->id : ch.before ? ch.before->id : ObjectId();
+                if (id.isNull()) continue;
+                bool merged = false;
+                for (Change& existing : m_pendingMergedCmd.changes) {
+                    const ObjectId eid = existing.after ? existing.after->id
+                                       : existing.before ? existing.before->id : ObjectId();
+                    if (eid == id) {
+                        existing.after = ch.after;
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) m_pendingMergedCmd.changes.append(ch);
+            }
+        }
+        if (!m_opCoalesceTimer.isActive()) {
+            m_opCoalesceTimer.start(OpCoalesceMs);
+        }
+        return;
+    }
+
+    flushPendingMergedOp();
+    sendCommandOpNow(delta, addedAssets);
+}
+
+void LiveSession::sendCommandOpNow(const Command& delta, const QVector<ShareAssetMeta>& addedAssets) {
+    if (!m_transport || m_info.ended) return;
     const QString opId = nextClientOpId();
     const LiveOp op = commandToLiveOp(delta, opId, std::nullopt, addedAssets);
     if (!op.changes.isEmpty() || op.styleCbor.has_value() || !op.addedAssets.isEmpty()) {
         if (m_pendingOpCommands.size() >= 500) m_pendingOpCommands.clear();
         m_pendingOpCommands.insert(opId, delta);
         m_transport->sendOp(op);
+    }
+}
+
+void LiveSession::flushPendingMergedOp() {
+    m_opCoalesceTimer.stop();
+    if (!m_hasPendingMergedCmd) return;
+    m_hasPendingMergedCmd = false;
+    Command cmd = std::move(m_pendingMergedCmd);
+    m_pendingMergedCmd = {};
+    if (!m_info.ended && m_transport) {
+        sendCommandOpNow(cmd, {});
+    }
+}
+
+void LiveSession::clearRemoteGesturesFor(const QString& userId) {
+    m_remoteGestureUpdatedAt.remove(userId);
+    if (m_remoteLiveInks.remove(userId)) {
+        emit remoteLiveInkChanged(userId, std::nullopt);
+    }
+    emit remotePreviewChanged(userId, {});
+    emit remoteLiftChanged(userId, {}, {});
+}
+
+void LiveSession::clearAllRemoteGestures() {
+    const QStringList inkUsers = m_remoteLiveInks.keys();
+    const QStringList gestureUsers = m_remoteGestureUpdatedAt.keys();
+    m_remoteLiveInks.clear();
+    m_remoteGestureUpdatedAt.clear();
+    for (const QString& uid : inkUsers) {
+        emit remoteLiveInkChanged(uid, std::nullopt);
+    }
+    for (const QString& uid : gestureUsers) {
+        emit remotePreviewChanged(uid, {});
+        emit remoteLiftChanged(uid, {}, {});
     }
 }
 
@@ -345,11 +620,65 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
                 m_cursors.insert(v.cursor.userId, v.cursor);
                 emit cursorsChanged();
             }
+        } else if constexpr (std::is_same_v<T, LiveInkMsg>) {
+            const QString& uid = v.chunk.userId;
+            if (uid == m_localUserId) return;
+            if (v.chunk.done) {
+                m_remoteLiveInks.remove(uid);
+                m_remoteGestureUpdatedAt.remove(uid);
+                emit remoteLiveInkChanged(uid, std::nullopt);
+            } else {
+                LiveInk& ink = m_remoteLiveInks[uid];
+                if (v.chunk.reset || ink.stroke.points.isEmpty()) {
+                    ink = {};
+                    ink.origin = v.chunk.origin;
+                    ink.stroke.texture = v.chunk.texture;
+                    ink.stroke.color = v.chunk.color;
+                    ink.stroke.thickness = v.chunk.thickness;
+                }
+                if (ink.stroke.points.size() + v.chunk.points.size() <= MaxRemoteInkPoints) {
+                    ink.stroke.points.append(v.chunk.points);
+                }
+                ink.stablePoints = std::min<qsizetype>(v.chunk.stablePoints, ink.stroke.points.size());
+                m_remoteGestureUpdatedAt.insert(uid, QDateTime::currentMSecsSinceEpoch());
+                emit remoteLiveInkChanged(uid, ink);
+            }
+        } else if constexpr (std::is_same_v<T, LivePreviewMsg>) {
+            const QString& uid = v.preview.userId;
+            if (uid == m_localUserId) return;
+            if (v.preview.kind == LivePreviewKind::Clear) {
+                m_remoteGestureUpdatedAt.remove(uid);
+                emit remotePreviewChanged(uid, {});
+                emit remoteLiftChanged(uid, {}, {});
+            } else if (v.preview.kind == LivePreviewKind::Objects) {
+                QVector<ObjectPtr> decoded;
+                decoded.reserve(v.preview.objectCbors.size());
+                for (const QByteArray& b : v.preview.objectCbors) {
+                    if (const auto obj = decodeObject(b)) {
+                        decoded.append(*obj.value);
+                    }
+                }
+                if (!decoded.isEmpty()) {
+                    m_remoteGestureUpdatedAt.insert(uid, QDateTime::currentMSecsSinceEpoch());
+                    emit remoteLiftChanged(uid, {}, {});
+                    emit remotePreviewChanged(uid, decoded);
+                }
+            } else if (v.preview.kind == LivePreviewKind::Lift) {
+                QSet<ObjectId> idSet;
+                idSet.reserve(v.preview.ids.size());
+                for (const ObjectId& id : v.preview.ids) idSet.insert(id);
+                if (!idSet.isEmpty()) {
+                    m_remoteGestureUpdatedAt.insert(uid, QDateTime::currentMSecsSinceEpoch());
+                    emit remotePreviewChanged(uid, {});
+                    emit remoteLiftChanged(uid, idSet, v.preview.transform);
+                }
+            }
         } else if constexpr (std::is_same_v<T, LivePresenceMsg>) {
             if (v.joined) {
                 m_peers.insert(v.peer.userId, v.peer);
             } else {
                 m_peers.remove(v.peer.userId);
+                clearRemoteGesturesFor(v.peer.userId);
                 if (m_cursors.remove(v.peer.userId)) emit cursorsChanged();
             }
             emit peersChanged();
@@ -382,6 +711,12 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
             m_pendingOpCommands.clear();
             m_pendingOpPrevTitles.clear();
             m_lockRenewTimer.stop();
+            m_liveInkTimer.stop();
+            m_livePreviewTimer.stop();
+            m_opCoalesceTimer.stop();
+            m_hasPendingMergedCmd = false;
+            m_pendingMergedCmd = {};
+            clearAllRemoteGestures();
             setConnectionState(LiveConnectionState::Ended);
             emit locksChanged();
             emit cursorsChanged();
@@ -459,6 +794,9 @@ void LiveSession::handleWelcome(const LiveWelcomeMsg& w) {
         m_undo.clear();
         m_pendingOpCommands.clear();
         m_pendingOpPrevTitles.clear();
+        m_hasPendingMergedCmd = false;
+        m_pendingMergedCmd = {};
+        clearAllRemoteGestures();
     } else {
         for (const auto& op : w.ops) {
             handleRemoteOp(op);
@@ -475,6 +813,9 @@ void LiveSession::handleWelcome(const LiveWelcomeMsg& w) {
 
 void LiveSession::handleRemoteOp(const LiveOp& op) {
     if (op.seq > m_lastSeq) m_lastSeq = op.seq;
+    if (!op.userId.isEmpty() && op.userId != m_localUserId) {
+        clearRemoteGesturesFor(op.userId);
+    }
     if (m_assetStore && !op.addedAssets.isEmpty()) {
         m_assetStore->registerRemoteAssets(op.addedAssets);
     }
@@ -515,6 +856,16 @@ void LiveSession::pruneExpiredLocks() {
         }
     }
     if (removedAny) emit locksChanged();
+
+    QStringList staleUsers;
+    for (auto it = m_remoteGestureUpdatedAt.constBegin(); it != m_remoteGestureUpdatedAt.constEnd(); ++it) {
+        if (now - it.value() > RemoteGestureStaleMs) {
+            staleUsers.append(it.key());
+        }
+    }
+    for (const QString& uid : staleUsers) {
+        clearRemoteGesturesFor(uid);
+    }
 }
 
 void LiveSession::renewHeldLocks() {

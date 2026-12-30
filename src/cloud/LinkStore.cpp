@@ -75,7 +75,11 @@ QVector<QUuid> LinkStore::removeBySharedBoardId(const QString& sharedBoardId) {
             ++it;
         }
     }
-    if (!changed.isEmpty()) {
+    bool dirty = !changed.isEmpty();
+    if (m_copies.remove(QStringLiteral("shared:%1").arg(sharedBoardId))) {
+        dirty = true;
+    }
+    if (dirty) {
         save();
     }
     return changed;
@@ -106,15 +110,39 @@ QVector<QUuid> LinkStore::removeByGroupId(const QString& groupId) {
 
 QVector<QUuid> LinkStore::clear() {
     QVector<QUuid> changed = m_links.keys();
+    const bool hadCopies = !m_copies.isEmpty();
     m_links.clear();
-    if (!changed.isEmpty() || QFileInfo::exists(m_filePath)) {
+    m_copies.clear();
+    if (!changed.isEmpty() || hadCopies || QFileInfo::exists(m_filePath)) {
         save();
     }
     return changed;
 }
 
+QUuid LinkStore::copiedBoardId(const QString& sourceKey) const {
+    return m_copies.value(sourceKey);
+}
+
+void LinkStore::setCopiedBoardId(const QString& sourceKey, QUuid localBoardId) {
+    if (sourceKey.isEmpty()) return;
+    if (localBoardId.isNull()) {
+        removeCopiedSource(sourceKey);
+        return;
+    }
+    if (m_copies.value(sourceKey) == localBoardId) return;
+    m_copies.insert(sourceKey, localBoardId);
+    save();
+}
+
+void LinkStore::removeCopiedSource(const QString& sourceKey) {
+    if (m_copies.remove(sourceKey)) {
+        save();
+    }
+}
+
 void LinkStore::load() {
     m_links.clear();
+    m_copies.clear();
     QFile f(m_filePath);
     if (!f.exists() || !f.open(QIODevice::ReadOnly)) {
         return;
@@ -157,6 +185,14 @@ void LinkStore::load() {
             m_links.insert(localId, std::move(list));
         }
     }
+    const QJsonObject copies = root.value(QStringLiteral("copies")).toObject();
+    for (auto it = copies.constBegin(); it != copies.constEnd(); ++it) {
+        if (it.key().isEmpty() || !it.value().isString()) continue;
+        const QUuid localId = QUuid::fromString(it.value().toString());
+        if (!localId.isNull()) {
+            m_copies.insert(it.key(), localId);
+        }
+    }
 }
 
 bool LinkStore::save() const {
@@ -184,9 +220,15 @@ bool LinkStore::save() const {
         boards.insert(it.key().toString(QUuid::WithoutBraces), arr);
     }
 
+    QJsonObject copies;
+    for (auto it = m_copies.constBegin(); it != m_copies.constEnd(); ++it) {
+        copies.insert(it.key(), it.value().toString(QUuid::WithoutBraces));
+    }
+
     QJsonObject root;
     root.insert(QStringLiteral("version"), 1);
     root.insert(QStringLiteral("boards"), boards);
+    root.insert(QStringLiteral("copies"), copies);
 
     QSaveFile out(m_filePath);
     if (!out.open(QIODevice::WriteOnly)) {

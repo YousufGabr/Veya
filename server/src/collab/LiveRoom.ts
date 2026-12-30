@@ -366,7 +366,14 @@ export class LiveRoom {
     }
   }
 
-  private async touchIdleAlarm(now: number): Promise<number> {
+  private async touchIdleAlarm(now: number, force = false): Promise<number> {
+    if (!force) {
+      const lastActive = this.getMetaInt("last_active_at", 0);
+      const existingExpires = this.getMetaInt("expires_at", 0);
+      if (existingExpires > now && now - lastActive < 15 * 60 * 1000) {
+        return existingExpires;
+      }
+    }
     const limits = getLimits(this.env);
     const hasPeers = this.activePeers().length > 0;
     const ttl = hasPeers ? limits.roomIdleTtlMs : limits.roomEmptyIdleTtlMs;
@@ -612,7 +619,7 @@ export class LiveRoom {
         );
       }
       this.setMetaText("seeded", "1");
-      await this.touchIdleAlarm(now);
+      await this.touchIdleAlarm(now, true);
       return Response.json({ ok: true, objectCount: body.objects.length, assetCount: assets.length });
     }
 
@@ -931,7 +938,7 @@ export class LiveRoom {
         );
       }
 
-      await this.touchIdleAlarm(now);
+      await this.touchIdleAlarm(now, true);
 
       return this.createUpgradeRes(client);
     }
@@ -1082,9 +1089,17 @@ export class LiveRoom {
         return;
       }
 
-      case "live_ink":
-        // Reserved for v2 pen-down streaming.
+      case "live_ink": {
+        if (this.isReadOnly() && !att.isHost) return;
+        this.broadcast({ ...msg, userId: att.userId }, ws);
         return;
+      }
+
+      case "live_preview": {
+        if (this.isReadOnly() && !att.isHost) return;
+        this.broadcast({ ...msg, userId: att.userId }, ws);
+        return;
+      }
 
       case "cursor": {
         this.broadcast(
@@ -1457,7 +1472,7 @@ export class LiveRoom {
     );
 
     if (!this.isEnded() && this.isInitialized()) {
-      const expiresAt = await this.touchIdleAlarm(this.nowFn());
+      const expiresAt = await this.touchIdleAlarm(this.nowFn(), true);
       const code = this.getMetaText("code") ?? "";
       const hostUserId = this.getMetaText("host_user_id") ?? "";
       await this.notifyUserRooms("PATCH", hostUserId, code, { expiresAt });

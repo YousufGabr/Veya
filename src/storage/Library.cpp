@@ -297,6 +297,41 @@ Result<QUuid> Library::add(const BoardSnapshot& in, const AssetMap& assets, cons
     return {s.boardId, {}};
 }
 
+Result<QUuid> Library::replace(QUuid existingId, const BoardSnapshot& in, const AssetMap& assets, const QByteArray& thumbnail) {
+    ensureScanned();
+    if (existingId.isNull() || m_removed.contains(existingId)) return {{}, tr("This board no longer exists.")};
+    if (session(existingId)) return {{}, tr("This board is open. Close it first.")};
+    finishMoveOf(existingId);
+    const auto e = m_entries.find(existingId);
+    if (e == m_entries.end()) return {{}, tr("This board no longer exists.")};
+    for (auto it = assets.cbegin(); it != assets.cend(); ++it)
+        if (QCryptographicHash::hash(it->first, QCryptographicHash::Sha256) != it.key()) return {{}, tr("The content of the board is damaged.")};
+    const QString path = e->second.info.path;
+    if (QFileInfo::exists(path) && isInUse(path)) return {{}, tr("This board is open in another window of the app.")};
+    BoardSnapshot s = in;
+    s.boardId = existingId;
+    s.title = cleanTitle(s.title);
+    if (s.title.isEmpty()) s.title = tr("Untitled board");
+    if (s.pens.isEmpty()) s.pens = m_settings.defaultPens();
+    if (s.pens.size() > MaxPens) s.pens.resize(MaxPens);
+    if (s.view.zoom < MinZoom || s.view.zoom > MaxZoom) s.view.zoom = 1;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (s.created <= 0) s.created = now;
+    s.modified = now;
+    QByteArray safeThumb;
+    if (!thumbnail.isEmpty()) {
+        if (const QImage img = QImage::fromData(thumbnail); !img.isNull()) safeThumb = encodeThumbnail(img);
+    }
+    const QString error = writeBoardFile(path, s, [&](const AssetHash& h) { const auto a = assets.value(h); return std::pair(a.first, a.second); }, safeThumb, true);
+    if (!error.isEmpty()) return {{}, tr("The board could not be saved. %1").arg(error)};
+    QFile::remove(path + QStringLiteral("-wal"));
+    QFile::remove(path + QStringLiteral("-shm"));
+    refresh(existingId, path);
+    renameFile(existingId, s.title);
+    emit changed();
+    return {existingId, {}};
+}
+
 Result<QUuid> Library::openFile(const QString& given) {
     ensureScanned();
     const QString path = normalized(given);

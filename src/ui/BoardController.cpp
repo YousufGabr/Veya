@@ -765,18 +765,42 @@ void BoardController::jumpToPeer(const QString& userId) {
 
 void BoardController::copyLiveRoomToLocal() {
     if (!m_live || m_liveCopying || !m_services.library) return;
+    const QString code = m_live->roomInfo().code.trimmed().toUpper();
+    if (m_services.cloud && !code.isEmpty()) {
+        const QUuid existingId = m_services.cloud->copiedLocalBoardId(QStringLiteral("live:%1").arg(code));
+        if (!existingId.isNull()) {
+            const auto boards = m_services.library->boards();
+            for (const BoardInfo& b : boards) {
+                if (b.id == existingId) {
+                    emit copyConflictDetected(existingId.toString(QUuid::WithoutBraces), b.title);
+                    return;
+                }
+            }
+        }
+    }
+    performCopyLiveRoomToLocal({});
+}
+
+void BoardController::copyLiveRoomToLocalResolved(bool replaceExisting, const QString& existingLocalId) {
+    if (!m_live || m_liveCopying || !m_services.library) return;
+    performCopyLiveRoomToLocal(replaceExisting ? QUuid::fromString(existingLocalId) : QUuid{});
+}
+
+void BoardController::performCopyLiveRoomToLocal(QUuid replaceLocalId) {
     if (m_services.textEditing->active()) m_services.textEditing->commit();
     m_liveCopying = true;
     emit liveChanged();
 
+    const QString code = m_live->roomInfo().code.trimmed().toUpper();
+    const bool replaced = !replaceLocalId.isNull();
     const QPointer<BoardController> self(this);
     const QPointer<ILiveSession> livePtr(m_live);
-    drawThumbnail([self, livePtr](QImage thumb) {
+    drawThumbnail([self, livePtr, code, replaceLocalId, replaced](QImage thumb) {
         if (!self || !livePtr) {
             if (self) { self->m_liveCopying = false; emit self->liveChanged(); }
             return;
         }
-        livePtr->copyToLocal(*self->m_services.library, thumb, [self](QUuid localId, CloudError err) {
+        livePtr->copyToLocal(*self->m_services.library, thumb, [self, code, replaced](QUuid localId, CloudError err) {
             if (!self) return;
             self->m_liveCopying = false;
             emit self->liveChanged();
@@ -784,8 +808,11 @@ void BoardController::copyLiveRoomToLocal() {
                 emit self->liveNotice(err.message.isEmpty() ? tr("Could not save a local copy.") : err.message);
                 return;
             }
-            emit self->liveCopiedToLocal(localId.toString(QUuid::WithoutBraces));
-        });
+            if (self->m_services.cloud && !code.isEmpty()) {
+                self->m_services.cloud->recordCopiedLocalBoard(QStringLiteral("live:%1").arg(code), localId);
+            }
+            emit self->liveCopiedToLocal(localId.toString(QUuid::WithoutBraces), replaced);
+        }, replaceLocalId);
     });
 }
 }  // namespace wb

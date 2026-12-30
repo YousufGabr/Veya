@@ -1636,6 +1636,106 @@ private slots:
         // Second delete is idempotent
         QVERIFY(winStore.deleteToken());
     }
+
+    void copyProvenancePersistenceAndReplace() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString linksPath = tmp.filePath(QStringLiteral("cloud-links.json"));
+        const QUuid localA = newId();
+        const QUuid localB = newId();
+
+        // 1. LinkStore persists copiedBoardId across reload and cleans up on removeBySharedBoardId/clear
+        {
+            LinkStore store(linksPath);
+            store.setCopiedBoardId(QStringLiteral("shared:sb_1"), localA);
+            store.setCopiedBoardId(QStringLiteral("live:ABCD-2345"), localB);
+            QCOMPARE(store.copiedBoardId(QStringLiteral("shared:sb_1")), localA);
+            QCOMPARE(store.copiedBoardId(QStringLiteral("live:ABCD-2345")), localB);
+        }
+        {
+            LinkStore reloaded(linksPath);
+            QCOMPARE(reloaded.copiedBoardId(QStringLiteral("shared:sb_1")), localA);
+            QCOMPARE(reloaded.copiedBoardId(QStringLiteral("live:ABCD-2345")), localB);
+            reloaded.removeBySharedBoardId(QStringLiteral("sb_1"));
+            QVERIFY(reloaded.copiedBoardId(QStringLiteral("shared:sb_1")).isNull());
+            QCOMPARE(reloaded.copiedBoardId(QStringLiteral("live:ABCD-2345")), localB);
+            reloaded.clear();
+            QVERIFY(reloaded.copiedBoardId(QStringLiteral("live:ABCD-2345")).isNull());
+        }
+
+        // 2. CloudService::copyToLocal records provenance, replaces in place, or creates another copy
+        wbtest::Modules m;
+        MockCloudServer srv;
+        QVERIFY(srv.start());
+        CloudService svc(makeTestConfig(srv, tmp));
+        QVERIFY(signInViaLoopback(svc, srv));
+
+        CloudGroup g;
+        CloudError err;
+        bool done = false;
+        svc.createGroup(QStringLiteral("Design"), [&](CloudGroup grp, CloudError e) { g = grp; err = e; done = true; });
+        QVERIFY(waitUntil([&]() { return done; }));
+        QVERIFY(!err);
+
+        BoardSnapshot s1;
+        s1.boardId = newId();
+        s1.title = QStringLiteral("Version One");
+        s1.pens = m.services.settings->penPresets().first().pens;
+        s1.objects = {wbtest::note({10, 20}, QStringLiteral("First"))};
+
+        SharedBoard sb;
+        done = false;
+        svc.shareBoard(g.id, s1, {}, {}, nullptr, [&](SharedBoard b, CloudError e) { sb = b; err = e; done = true; });
+        QVERIFY(waitUntil([&]() { return done; }));
+        QVERIFY(!err);
+
+        QUuid copy1;
+        done = false;
+        svc.copyToLocal(g.id, sb.id, *m.services.library, nullptr,
+                        [&](QUuid id, CloudError e) { copy1 = id; err = e; done = true; });
+        QVERIFY(waitUntil([&]() { return done; }));
+        QVERIFY(!err && !copy1.isNull());
+        QCOMPARE(svc.copiedLocalBoardId(QStringLiteral("shared:%1").arg(sb.id)), copy1);
+        QCOMPARE(m.services.library->boards().size(), 1);
+
+        // Update shared board and replace copy1 in place
+        BoardSnapshot s2 = s1;
+        s2.title = QStringLiteral("Version Two");
+        s2.objects.append(wbtest::note({100, 120}, QStringLiteral("Second")));
+        const auto links = svc.linksForBoard(s1.boardId);
+        QVERIFY(!links.isEmpty());
+        done = false;
+        svc.updateSharedBoard(links.first(), s2, {}, {}, nullptr,
+                              [&](SharedBoard, CloudError e) { err = e; done = true; });
+        QVERIFY(waitUntil([&]() { return done; }));
+        QVERIFY(!err);
+
+        QUuid replacedId;
+        done = false;
+        svc.copyToLocal(g.id, sb.id, *m.services.library, nullptr,
+                        [&](QUuid id, CloudError e) { replacedId = id; err = e; done = true; },
+                        copy1);
+        QVERIFY(waitUntil([&]() { return done; }));
+        QVERIFY(!err);
+        QCOMPARE(replacedId, copy1);
+        QCOMPARE(m.services.library->boards().size(), 1);
+        {
+            const auto opened = m.services.library->open(copy1);
+            QVERIFY(opened.session != nullptr);
+            QCOMPARE(opened.session->title(), QStringLiteral("Version Two"));
+            QCOMPARE(opened.session->document().count(), 2);
+        }
+
+        // Create another copy
+        QUuid copy2;
+        done = false;
+        svc.copyToLocal(g.id, sb.id, *m.services.library, nullptr,
+                        [&](QUuid id, CloudError e) { copy2 = id; err = e; done = true; });
+        QVERIFY(waitUntil([&]() { return done; }));
+        QVERIFY(!err && !copy2.isNull() && copy2 != copy1);
+        QCOMPARE(m.services.library->boards().size(), 2);
+        QCOMPARE(svc.copiedLocalBoardId(QStringLiteral("shared:%1").arg(sb.id)), copy2);
+    }
 };
 
 WB_TEST_MAIN(CloudClientTest)

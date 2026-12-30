@@ -1,4 +1,4 @@
-import type { AuthClaims } from "../../src/auth";
+import { DEFAULT_DISPLAY_NAME, type AuthClaims } from "../../src/auth";
 import type {
   AssetMetaInput,
   AssetRefDoc,
@@ -47,8 +47,13 @@ export class InMemoryRepo implements CloudRepo {
     if (existing) {
       const updated: UserDoc = {
         ...existing,
-        email: claims.email,
-        avatarUrl: claims.avatarUrl,
+        displayName:
+          existing.displayName === DEFAULT_DISPLAY_NAME &&
+          claims.displayName !== DEFAULT_DISPLAY_NAME
+            ? claims.displayName
+            : existing.displayName,
+        email: claims.email || existing.email,
+        avatarUrl: claims.avatarUrl || existing.avatarUrl,
         updatedAt: now,
       };
       this.users.set(claims.userId, updated);

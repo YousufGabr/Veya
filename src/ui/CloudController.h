@@ -136,6 +136,8 @@ public:
     Q_INVOKABLE void openPreview(const QString& gid, const QString& bid);
     Q_INVOKABLE void copyPreviewToLocal();
     Q_INVOKABLE void copySharedBoard(const QString& gid, const QString& bid);
+    Q_INVOKABLE void copySharedBoardResolved(const QString& gid, const QString& bid,
+                                             bool replaceExisting, const QString& existingLocalId);
 
     // Live rooms
     Q_INVOKABLE void refreshActiveLiveRooms();
@@ -167,6 +169,7 @@ signals:
     void inviteCreated(QString code);
     void shareFinished(bool ok);
     void boardCopied(QString localBoardId);
+    void copyConflictDetected(QString groupId, QString sharedBoardId, QString existingLocalId, QString existingTitle);
     void accountDeleted();
     void activeLiveRoomsChanged();
     void liveBusyChanged();
@@ -194,6 +197,7 @@ private:
     void upload(QUuid localId, ExtractedBoard, QStringList groupIds, bool updateOnly);
     void runUploadQueue(QUuid localId, BoardSnapshot snap, AssetMap assets, QImage thumb,
                         QStringList groupIds, bool updateOnly);
+    void performCopySharedBoard(const QString& gid, const QString& bid, QUuid replaceLocalId);
 
     Services& m_services;
     ICloudService* m_cloud = nullptr;
