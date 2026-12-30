@@ -3,6 +3,7 @@
 #include <QCborArray>
 #include <QCborMap>
 #include <QCborValue>
+#include <QtEndian>
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
@@ -223,6 +224,163 @@ QCborMap encodeOpFields(const LiveOp& op) {
     return m;
 }
 
+QCborMap encodeLiveInkFields(const LiveInkChunk& c) {
+    QCborMap m;
+    if (c.done) {
+        m.insert(QStringLiteral("done"), true);
+        return m;
+    }
+    if (c.reset) {
+        m.insert(QStringLiteral("reset"), true);
+        m.insert(QStringLiteral("origin"), QCborArray{c.origin.x(), c.origin.y()});
+        m.insert(QStringLiteral("texture"), int(c.texture));
+        m.insert(QStringLiteral("color"), qint64(quint32(c.color)));
+        m.insert(QStringLiteral("thickness"), double(c.thickness));
+    }
+    QByteArray pts(c.points.size() * 12, Qt::Uninitialized);
+    char* dst = pts.data();
+    for (const InkPoint& p : c.points) {
+        qToLittleEndian<float>(p.x, dst);
+        qToLittleEndian<float>(p.y, dst + 4);
+        qToLittleEndian<float>(p.pressure, dst + 8);
+        dst += 12;
+    }
+    m.insert(QStringLiteral("points"), pts);
+    if (c.stablePoints > 0) {
+        m.insert(QStringLiteral("stablePoints"), c.stablePoints);
+    }
+    return m;
+}
+
+LiveInkChunk decodeLiveInkFields(const QCborMap& m) {
+    LiveInkChunk c;
+    c.userId = strField(m, "userId", 128);
+    if (m.value(QLatin1String("done")).isBool() && m.value(QLatin1String("done")).toBool()) {
+        c.done = true;
+        return c;
+    }
+    const QByteArray pts = bytesField(m, "points", MaxLiveInkBytes, false);
+    if (pts.size() % 12 != 0) throw Bad{"points"};
+    const qsizetype count = pts.size() / 12;
+    c.points.reserve(count);
+    const char* src = pts.constData();
+    for (qsizetype i = 0; i < count; ++i) {
+        const float x = qFromLittleEndian<float>(src);
+        const float y = qFromLittleEndian<float>(src + 4);
+        const float pressure = qFromLittleEndian<float>(src + 8);
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(pressure)
+            || std::abs(double(x)) > MaxLiveCoord || std::abs(double(y)) > MaxLiveCoord) {
+            throw Bad{"points"};
+        }
+        c.points.append(InkPoint{x, y, pressure});
+        src += 12;
+    }
+    if (m.contains(QLatin1String("reset")) && !m.value(QLatin1String("reset")).isUndefined()) {
+        c.reset = boolField(m, "reset");
+    }
+    if (m.contains(QLatin1String("origin")) && !m.value(QLatin1String("origin")).isUndefined()) {
+        const QCborValue ov = m.value(QLatin1String("origin"));
+        if (!ov.isArray()) throw Bad{"origin"};
+        const QCborArray oa = ov.toArray();
+        if (oa.size() != 2) throw Bad{"origin"};
+        const auto readCoord = [](const QCborValue& v) {
+            const double d = v.isInteger() ? double(v.toInteger()) : v.isDouble() ? v.toDouble() : NAN;
+            if (!std::isfinite(d) || std::abs(d) > MaxLiveCoord) throw Bad{"origin"};
+            return d;
+        };
+        c.origin = QPointF(readCoord(oa[0]), readCoord(oa[1]));
+    }
+    if (m.contains(QLatin1String("texture")) && !m.value(QLatin1String("texture")).isUndefined()) {
+        c.texture = Texture(intField(m, "texture", 0, 3));
+    }
+    if (m.contains(QLatin1String("color")) && !m.value(QLatin1String("color")).isUndefined()) {
+        c.color = QRgb(quint32(intField(m, "color", 0, 0xffffffffLL))) | 0xff000000u;
+    }
+    if (m.contains(QLatin1String("thickness")) && !m.value(QLatin1String("thickness")).isUndefined()) {
+        c.thickness = float(finiteField(m, "thickness", 0.1, 500.0));
+    }
+    if (m.contains(QLatin1String("stablePoints")) && !m.value(QLatin1String("stablePoints")).isUndefined()) {
+        c.stablePoints = int(intField(m, "stablePoints", 0, INT32_MAX));
+    }
+    return c;
+}
+
+QCborMap encodeLivePreviewFields(const LivePreviewUpdate& p) {
+    QCborMap m;
+    if (p.kind == LivePreviewKind::Clear) {
+        m.insert(QStringLiteral("kind"), QStringLiteral("clear"));
+        return m;
+    }
+    if (p.kind == LivePreviewKind::Objects) {
+        m.insert(QStringLiteral("kind"), QStringLiteral("objects"));
+        QCborArray arr;
+        for (const auto& b : p.objectCbors) arr.append(b);
+        m.insert(QStringLiteral("objects"), arr);
+        return m;
+    }
+    m.insert(QStringLiteral("kind"), QStringLiteral("lift"));
+    QCborArray ids;
+    for (const auto& id : p.ids) ids.append(uuidToWire(id));
+    m.insert(QStringLiteral("ids"), ids);
+    const QTransform& t = p.transform;
+    m.insert(QStringLiteral("matrix"), QCborArray{t.m11(), t.m12(), t.m21(), t.m22(), t.dx(), t.dy()});
+    return m;
+}
+
+LivePreviewUpdate decodeLivePreviewFields(const QCborMap& m) {
+    LivePreviewUpdate p;
+    p.userId = strField(m, "userId", 128);
+    const QString kind = strField(m, "kind", 16);
+    if (kind == QLatin1String("clear")) {
+        p.kind = LivePreviewKind::Clear;
+        return p;
+    }
+    if (kind == QLatin1String("objects")) {
+        p.kind = LivePreviewKind::Objects;
+        const QCborValue ov = m.value(QLatin1String("objects"));
+        if (!ov.isArray()) throw Bad{"objects"};
+        const QCborArray arr = ov.toArray();
+        if (arr.isEmpty() || arr.size() > MaxLivePreviewObjects) throw Bad{"objects"};
+        qsizetype total = 0;
+        p.objectCbors.reserve(arr.size());
+        for (const QCborValue& item : arr) {
+            if (!item.isByteArray()) throw Bad{"objects[]"};
+            const QByteArray b = item.toByteArray();
+            if (b.isEmpty() || b.size() > MaxLiveObjectCborBytes) throw Bad{"objects[]"};
+            total += b.size();
+            if (total > MaxLivePreviewTotalBytes) throw Bad{"objects"};
+            p.objectCbors.append(b);
+        }
+        return p;
+    }
+    if (kind == QLatin1String("lift")) {
+        p.kind = LivePreviewKind::Lift;
+        const QCborValue iv = m.value(QLatin1String("ids"));
+        if (!iv.isArray()) throw Bad{"ids"};
+        const QCborArray arr = iv.toArray();
+        if (arr.isEmpty() || arr.size() > MaxLivePreviewIds) throw Bad{"ids"};
+        p.ids.reserve(arr.size());
+        for (const QCborValue& item : arr) {
+            if (!item.isString()) throw Bad{"ids[]"};
+            p.ids.append(uuidFromString(item.toString(), "ids[]"));
+        }
+        const QCborValue mv = m.value(QLatin1String("matrix"));
+        if (!mv.isArray()) throw Bad{"matrix"};
+        const QCborArray ma = mv.toArray();
+        if (ma.size() != 6) throw Bad{"matrix"};
+        double vals[6];
+        for (int i = 0; i < 6; ++i) {
+            const double d = ma[i].isInteger() ? double(ma[i].toInteger())
+                           : ma[i].isDouble() ? ma[i].toDouble() : NAN;
+            if (!std::isfinite(d) || std::abs(d) > MaxLiveCoord) throw Bad{"matrix"};
+            vals[i] = d;
+        }
+        p.transform = QTransform(vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]);
+        return p;
+    }
+    throw Bad{"kind"};
+}
+
 }  // namespace
 
 QByteArray encodeLiveHello(const QString& clientVersion,
@@ -253,6 +411,18 @@ QByteArray encodeLiveCursor(QPointF boardPos, ToolId tool) {
     m.insert(QStringLiteral("x"), boardPos.x());
     m.insert(QStringLiteral("y"), boardPos.y());
     m.insert(QStringLiteral("tool"), int(tool));
+    return QCborValue(m).toCbor();
+}
+
+QByteArray encodeLiveInk(const LiveInkChunk& chunk) {
+    QCborMap m = encodeLiveInkFields(chunk);
+    m.insert(QStringLiteral("t"), QStringLiteral("live_ink"));
+    return QCborValue(m).toCbor();
+}
+
+QByteArray encodeLivePreview(const LivePreviewUpdate& preview) {
+    QCborMap m = encodeLivePreviewFields(preview);
+    m.insert(QStringLiteral("t"), QStringLiteral("live_preview"));
     return QCborValue(m).toCbor();
 }
 
@@ -353,6 +523,14 @@ QByteArray encodeLiveServerMessage(const LiveServerMsg& msg) {
             m.insert(QStringLiteral("x"), v.cursor.boardPos.x());
             m.insert(QStringLiteral("y"), v.cursor.boardPos.y());
             m.insert(QStringLiteral("tool"), int(v.cursor.tool));
+        } else if constexpr (std::is_same_v<T, LiveInkMsg>) {
+            m = encodeLiveInkFields(v.chunk);
+            m.insert(QStringLiteral("t"), QStringLiteral("live_ink"));
+            m.insert(QStringLiteral("userId"), v.chunk.userId);
+        } else if constexpr (std::is_same_v<T, LivePreviewMsg>) {
+            m = encodeLivePreviewFields(v.preview);
+            m.insert(QStringLiteral("t"), QStringLiteral("live_preview"));
+            m.insert(QStringLiteral("userId"), v.preview.userId);
         } else if constexpr (std::is_same_v<T, LivePresenceMsg>) {
             m.insert(QStringLiteral("t"), QStringLiteral("presence"));
             m.insert(QStringLiteral("event"), v.joined ? QStringLiteral("joined") : QStringLiteral("left"));
@@ -481,6 +659,14 @@ Result<LiveServerMsg> decodeLiveServerMessage(const QByteArray& bytes, qsizetype
             const qint64 tool = intField(m, "tool", 0, int(ToolId::Arrow));
             c.cursor.tool = ToolId(tool);
             return {LiveServerMsg{std::move(c)}, {}};
+        }
+
+        if (t == QLatin1String("live_ink")) {
+            return {LiveServerMsg{LiveInkMsg{decodeLiveInkFields(m)}}, {}};
+        }
+
+        if (t == QLatin1String("live_preview")) {
+            return {LiveServerMsg{LivePreviewMsg{decodeLivePreviewFields(m)}}, {}};
         }
 
         if (t == QLatin1String("presence")) {

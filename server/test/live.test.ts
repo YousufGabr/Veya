@@ -451,4 +451,129 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     const dlAfterPurge = await req("GET", `/v1/live/rooms/${code}/assets/${hash}`, "bob");
     expect(dlAfterPurge.status).toBe(404);
   });
+
+  it("relays live_ink and live_preview ephemerally, validates payloads, and debounces idle alarms", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Streaming Room",
+      readOnly: true,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+
+    const aliceWs = await connectWs(code, "alice");
+    const bobWs = await connectWs(code, "bob");
+    aliceWs.drainMessages();
+    bobWs.drainMessages();
+
+    // Host streams live_ink delta -> relayed to Bob with userId, no seq increment
+    const points = new Uint8Array(24); // 2 points * 12 bytes
+    new DataView(points.buffer).setFloat32(0, 10, true);
+    new DataView(points.buffer).setFloat32(4, 20, true);
+    new DataView(points.buffer).setFloat32(8, 0.5, true);
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "live_ink",
+      reset: true,
+      origin: [1, 2],
+      texture: 1,
+      color: 0xff112233,
+      thickness: 4,
+      points,
+      stablePoints: 1,
+    });
+    const bobInk = bobWs.drainMessages()[0];
+    expect(bobInk?.t).toBe("live_ink");
+    if (bobInk?.t === "live_ink") {
+      expect(bobInk.userId).toBe("user_alice");
+      expect(bobInk.reset).toBe(true);
+      expect(bobInk.points).toEqual(points);
+    }
+
+    // Host streams live_preview lift, objects, and clear
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "live_preview",
+      kind: "lift",
+      ids: ["obj-1"],
+      matrix: [1, 0, 0, 1, 50, -25],
+    });
+    const bobLift = bobWs.drainMessages()[0];
+    expect(bobLift).toEqual({
+      t: "live_preview",
+      userId: "user_alice",
+      kind: "lift",
+      ids: ["obj-1"],
+      matrix: [1, 0, 0, 1, 50, -25],
+    });
+
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "live_preview",
+      kind: "objects",
+      objects: [new Uint8Array([1, 2, 3])],
+    });
+    const bobObjPrev = bobWs.drainMessages()[0];
+    expect(bobObjPrev).toEqual({
+      t: "live_preview",
+      userId: "user_alice",
+      kind: "objects",
+      objects: [new Uint8Array([1, 2, 3])],
+    });
+
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "live_preview",
+      kind: "clear",
+    });
+    expect(bobWs.drainMessages()[0]).toEqual({
+      t: "live_preview",
+      userId: "user_alice",
+      kind: "clear",
+    });
+
+    // Read-only non-host peer's live_ink & live_preview are silently ignored
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "live_ink", points });
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "live_preview", kind: "clear" });
+    expect(aliceWs.drainMessages()).toHaveLength(0);
+
+    // Malformed live_ink (not multiple of 12 bytes) & oversized live_preview return error
+    expect(() =>
+      decodeClientMessage(encodeClientMessage({ t: "live_ink", points: new Uint8Array(7) }), 512 * 1024),
+    ).toThrow(ProtocolError);
+    expect(() =>
+      decodeClientMessage(
+        encodeClientMessage({
+          t: "live_preview",
+          kind: "objects",
+          objects: Array.from({ length: 51 }, () => new Uint8Array([1])),
+        }),
+        512 * 1024,
+      ),
+    ).toThrow(ProtocolError);
+
+    // Confirm ephemeral relay did NOT create ops rows or advance last_seq
+    const handle = liveRoomsNs.rooms.get(code)!;
+    const opCountRow = handle.state.sqlAdapter.exec("SELECT COUNT(*) AS n FROM ops").toArray()[0];
+    expect(Number(opCountRow?.n ?? 0)).toBe(0);
+
+    // Debounced touchIdleAlarm: rapid ops within 15 min do NOT call setAlarm again
+    const callsBeforeOps = handle.state.setAlarmCalls;
+    now += 10_000;
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "op-a",
+      changes: [{ id: "obj-a", cbor: new Uint8Array([1]) }],
+    });
+    now += 20_000;
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "op-b",
+      changes: [{ id: "obj-b", cbor: new Uint8Array([2]) }],
+    });
+    expect(handle.state.setAlarmCalls).toBe(callsBeforeOps);
+
+    // After > 15 min, next op refreshes alarm
+    now += 16 * 60 * 1000;
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "op-c",
+      changes: [{ id: "obj-c", cbor: new Uint8Array([3]) }],
+    });
+    expect(handle.state.setAlarmCalls).toBe(callsBeforeOps + 1);
+  });
 });

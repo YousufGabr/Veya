@@ -3,6 +3,7 @@
 #include "Cloud.h"
 #include "CollabCodec.h"
 #include "LiveUndo.h"
+#include <QElapsedTimer>
 #include <QHash>
 #include <QPointer>
 #include <QTimer>
@@ -33,6 +34,9 @@ public:
     using QObject::QObject;
     virtual void sendOp(const LiveOp& op) = 0;
     virtual void sendCursor(QPointF boardPos, ToolId tool) = 0;
+    virtual void sendLiveInk(const LiveInkChunk& chunk) { Q_UNUSED(chunk); }
+    virtual void sendLivePreview(const LivePreviewUpdate& preview) { Q_UNUSED(preview); }
+    virtual void setZoomHint(double zoom) { Q_UNUSED(zoom); }
     virtual void sendLockAcquire(ObjectId id) = 0;
     virtual void sendLockRelease(ObjectId id) = 0;
     virtual void sendHostControl(LiveHostAction action, std::optional<bool> value = std::nullopt,
@@ -90,6 +94,10 @@ public:
 
     void setRoomTitle(const QString& title) override;
     void sendCursor(QPointF boardPos, ToolId tool) override;
+    void sendLiveInk(const LiveInk& ink) override;
+    void clearLiveInk() override;
+    void sendLivePreview(const QVector<ObjectPtr>& objects) override;
+    void sendLiveLift(const QSet<ObjectId>& ids, const QTransform& transform) override;
     void acquireLock(ObjectId id) override;
     void releaseLock(ObjectId id) override;
     void setReadOnly(bool readOnly) override;
@@ -110,6 +118,13 @@ public:
 
 private:
     void onLocalDocumentChanged(const Command& delta);
+    void sendCommandOpNow(const Command& delta, const QVector<ShareAssetMeta>& addedAssets);
+    void flushPendingMergedOp();
+    void flushPendingLiveInk();
+    void flushPendingPreview();
+    void clearRemoteGesturesFor(const QString& userId);
+    void clearAllRemoteGestures();
+    bool hasOtherPeers() const { return m_peers.size() > 1; }
     void handleWelcome(const LiveWelcomeMsg& msg);
     void handleRemoteOp(const LiveOp& op);
     void handleClosedWithError(int closeCode, const QString& reason);
@@ -139,6 +154,31 @@ private:
     QHash<QString, QString> m_pendingOpPrevTitles;
     QTimer m_lockRenewTimer;
     QTimer m_lockPruneTimer;
+
+    // Outgoing live ink throttling (~80 ms, incremental delta points)
+    QElapsedTimer m_liveInkElapsed;
+    QTimer m_liveInkTimer;
+    bool m_localInkActive = false;
+    bool m_localInkResetPending = false;
+    bool m_hasPendingLocalInk = false;
+    qsizetype m_localInkSentPoints = 0;
+    LiveInk m_pendingLocalInk;
+
+    // Outgoing live preview/lift throttling (~80 ms)
+    QElapsedTimer m_livePreviewElapsed;
+    QTimer m_livePreviewTimer;
+    bool m_localPreviewActive = false;
+    bool m_hasPendingPreview = false;
+    LivePreviewUpdate m_pendingPreview;
+
+    // Mergeable op coalescing (~150 ms for rapid typing)
+    QTimer m_opCoalesceTimer;
+    bool m_hasPendingMergedCmd = false;
+    Command m_pendingMergedCmd;
+
+    // Remote live gesture state + staleness safety cleanup
+    QHash<QString, LiveInk> m_remoteLiveInks;
+    QHash<QString, qint64> m_remoteGestureUpdatedAt;
 };
 
 }  // namespace wb

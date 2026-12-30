@@ -68,6 +68,9 @@ void Canvas::setSession(IBoardSession* s) {
     ++m_generation;
     m_wanted = m_shown = m_target = {};
     m_live.reset(); m_liveEnded = false; m_ghosts.clear();
+    m_remoteLives.clear();
+    m_localPreviewObjs.clear(); m_remotePreviewObjs.clear();
+    m_localLiftIds.clear(); m_localLift = {}; m_remoteLifts.clear();
     m_pictures.clear();
     m_frame.reset(); m_marquee.reset(); m_lasso.clear(); m_eraser.reset();
     m_frameMesh.reset(); m_marqueeMesh.reset(); m_lassoMesh.reset(); m_eraserMesh.reset(); m_badgeMesh.reset(); m_badge.reset();
@@ -89,6 +92,34 @@ void Canvas::setSession(IBoardSession* s) {
                     }
                 }
                 if (touched) refresh();
+            });
+            connect(live, &ILiveSession::remoteLiveInkChanged, this, [this](const QString& userId, const std::optional<LiveInk>& ink) {
+                if (!ink || ink->stroke.points.isEmpty()) {
+                    if (m_remoteLives.remove(userId)) refresh();
+                    return;
+                }
+                auto& ls = m_remoteLives[userId];
+                if (!ls || !ls->accepts(*ink)) {
+                    ls = std::make_shared<LiveStroke>(m_grave);
+                }
+                ls->update(*ink);
+                refresh();
+            });
+            connect(live, &ILiveSession::remotePreviewChanged, this, [this](const QString& userId, const QVector<ObjectPtr>& objects) {
+                if (objects.isEmpty()) {
+                    if (!m_remotePreviewObjs.remove(userId)) return;
+                } else {
+                    m_remotePreviewObjs.insert(userId, objects);
+                }
+                rebuildPreviewSlots();
+            });
+            connect(live, &ILiveSession::remoteLiftChanged, this, [this](const QString& userId, const QSet<ObjectId>& ids, const QTransform& transform) {
+                if (ids.isEmpty()) {
+                    if (!m_remoteLifts.remove(userId)) return;
+                } else {
+                    m_remoteLifts.insert(userId, {ids, transform});
+                }
+                rebuildLifted();
             });
         }
         loadAll();
@@ -182,6 +213,7 @@ void Canvas::setLive(const LiveInk* l) {
     if (!l || l->stroke.points.isEmpty()) {
         if (!m_live) return;
         m_liveEnded = true;                             // decided in updatePolish, when the document is up to date
+        if (auto* live = dynamic_cast<ILiveSession*>(m_session)) live->clearLiveInk();
     } else {
         if (!m_live || m_liveEnded || !m_live->accepts(*l)) {
             if (m_live && m_liveEnded) m_ghosts.push_back({m_live, m_wanted.serial});
@@ -189,31 +221,66 @@ void Canvas::setLive(const LiveInk* l) {
             m_liveEnded = false;
         }
         m_live->update(*l);
+        if (auto* live = dynamic_cast<ILiveSession*>(m_session)) live->sendLiveInk(*l);
     }
     refresh();
 }
-void Canvas::setPreview(const QVector<ObjectPtr>& v) {
+void Canvas::rebuildPreviewSlots() {
+    QVector<ObjectPtr> merged;
+    QSet<ObjectId> seen;
+    const auto addUnique = [&](const QVector<ObjectPtr>& list) {
+        for (const auto& o : list) {
+            if (!o || seen.contains(o->id)) continue;
+            seen.insert(o->id);
+            merged << o;
+        }
+    };
+    addUnique(m_localPreviewObjs);
+    for (const auto& list : std::as_const(m_remotePreviewObjs)) {
+        addUnique(list);
+    }
     Changes& c = m_wanted.changes;
-    if (v.isEmpty() && c.preview.isEmpty()) return;
+    if (merged.isEmpty() && c.preview.isEmpty()) return;
     c.serial = ++m_lastChange;
     c.preview.clear(); c.previewSlots.clear();
-    QVector<ObjectPtr> real;
-    for (const auto& o : v) if (o) real << o;
-    std::stable_sort(real.begin(), real.end(), [](const ObjectPtr& a, const ObjectPtr& b) {
+    std::stable_sort(merged.begin(), merged.end(), [](const ObjectPtr& a, const ObjectPtr& b) {
         return a->z.isEmpty() || b->z.isEmpty() ? !a->z.isEmpty() && b->z.isEmpty() : before(a, b);
     });
-    c.previewOrder = real;
-    divide(real, c.serial, false, c.previewSlots);
+    c.previewOrder = merged;
+    divide(merged, c.serial, false, c.previewSlots);
     for (const auto& s : c.previewSlots) for (qsizetype i = 0; i < s->objects.size(); ++i) {
         c.preview.insert(s->objects[i]->id, {s, int(i)});
     }
     refresh();
 }
-void Canvas::lift(const QSet<ObjectId>& ids, const QTransform& t) {
+void Canvas::rebuildLifted() {
+    QHash<ObjectId, QTransform> merged;
+    for (const auto& pair : std::as_const(m_remoteLifts)) {
+        for (const ObjectId& id : pair.first) {
+            merged.insert(id, pair.second);
+        }
+    }
+    for (const ObjectId& id : std::as_const(m_localLiftIds)) {
+        merged.insert(id, m_localLift);
+    }
     Changes& c = m_wanted.changes;
-    if (ids == c.lifted && (t == c.lift || ids.isEmpty())) return;
-    c.lifted = ids; c.lift = t; c.serial = ++m_lastChange;
+    if (merged == c.lifted) return;
+    c.lifted = std::move(merged);
+    c.serial = ++m_lastChange;
     refresh();
+}
+void Canvas::setPreview(const QVector<ObjectPtr>& v) {
+    if (v.isEmpty() && m_localPreviewObjs.isEmpty()) return;
+    m_localPreviewObjs = v;
+    rebuildPreviewSlots();
+    if (auto* live = dynamic_cast<ILiveSession*>(m_session)) live->sendLivePreview(v);
+}
+void Canvas::lift(const QSet<ObjectId>& ids, const QTransform& t) {
+    if (ids == m_localLiftIds && (t == m_localLift || ids.isEmpty())) return;
+    m_localLiftIds = ids;
+    m_localLift = t;
+    rebuildLifted();
+    if (auto* live = dynamic_cast<ILiveSession*>(m_session)) live->sendLiveLift(ids, t);
 }
 void Canvas::drop() { lift({}, {}); }
 void Canvas::setHidden(const QSet<ObjectId>& v) {
@@ -273,8 +340,13 @@ qint64 Canvas::meshBytes() const { qint64 b = 0; for (const auto& s : m_shown.sl
 
 QRectF Canvas::boundsOf(const Slot& s, const Changes& c) const {
     if (c.lifted.isEmpty()) return s.bounds;
-    for (const auto& o : s.objects) if (c.lifted.contains(o->id)) return s.bounds.united(c.lift.mapRect(s.bounds));
-    return s.bounds;
+    QRectF r = s.bounds;
+    for (const auto& o : s.objects) {
+        if (const auto it = c.lifted.constFind(o->id); it != c.lifted.constEnd()) {
+            r = r.united(it.value().mapRect(s.bounds));
+        }
+    }
+    return r;
 }
 void Canvas::takeOver(const State& s) {
     if (s.serial > m_shown.serial) { m_shown.slots_ = s.slots_; m_shown.serial = s.serial; }
@@ -340,6 +412,7 @@ void Canvas::updatePolish() {
     }
     const double tolerance = lodTolerance(lod);
     for (const auto& g : m_ghosts) g.live->refresh(*services->ink, tolerance);
+    for (const auto& ls : std::as_const(m_remoteLives)) ls->refresh(*services->ink, tolerance);
     if (m_live) m_live->refresh(*services->ink, tolerance);
     compose(area, lod);
     limitMemory();
@@ -371,7 +444,10 @@ void Canvas::compose(const QRectF& area, int lod) {
     const Changes& changes = m_shown.changes;
     const bool plain = changes.none();
     const QTransform view = boardToItem();
-    const float liftFactor = float(changes.lifted.isEmpty() ? 1 : std::max(sizeFactor(changes.lift), 1e-6));
+    const auto liftOf = [&](const ObjectId& id) -> const QTransform* {
+        const auto it = changes.lifted.constFind(id);
+        return it != changes.lifted.constEnd() ? &it.value() : nullptr;
+    };
 
     {   // paper
         Draw draw;
@@ -392,36 +468,38 @@ void Canvas::compose(const QRectF& area, int lod) {
     }
 
     const float grain = float(1 - std::clamp((1 / zoomed - 0.7) / 1.3, 0.0, 1.0));
-    const auto triangles = [&](const MeshPtr& mesh, int part, quint32 first, quint32 count, QPointF origin, bool lifted, float opacity) {
+    const auto triangles = [&](const MeshPtr& mesh, int part, quint32 first, quint32 count, QPointF origin, const QTransform* liftTx, float opacity) {
         if (count == 0) return;
+        const float liftFactor = float(liftTx ? std::max(sizeFactor(*liftTx), 1e-6) : 1.0);
         Draw draw;
         draw.mesh = mesh; draw.part = part; draw.first = first; draw.count = count;
         QTransform t = QTransform::fromTranslate(origin.x(), origin.y());
-        if (lifted) t *= changes.lift;
+        if (liftTx) t *= *liftTx;
         draw.matrix = QMatrix4x4(t * view);
         draw.lighten = dark;
-        draw.a[0] = float(1 / zoomed) / (lifted ? liftFactor : 1.f);
+        draw.a[0] = float(1 / zoomed) / liftFactor;
         draw.a[1] = opacity;
         draw.a[2] = mesh->parts[size_t(part)].pipe == Pipe::Marker ? (dark ? 2.f : 1.f) : 0.f;
         draw.a[3] = grain;
         f.draws().push_back(std::move(draw));
     };
-    const auto whole = [&](const MeshPtr& mesh, QPointF origin, bool lifted, float opacity) {
-        if (mesh) for (size_t p = 0; p < mesh->parts.size(); ++p) triangles(mesh, int(p), 0, mesh->parts[p].indexCount, origin, lifted, opacity);
+    const auto whole = [&](const MeshPtr& mesh, QPointF origin, const QTransform* liftTx, float opacity) {
+        if (mesh) for (size_t p = 0; p < mesh->parts.size(); ++p) triangles(mesh, int(p), 0, mesh->parts[p].indexCount, origin, liftTx, opacity);
     };
     const auto meshOf = [&](const Slot& s) -> const MeshPtr& {
         if (s.mesh[lod]) return s.mesh[lod];
         if (lod != 1 && s.mesh[1]) return s.mesh[1];
         return s.mesh[0] ? s.mesh[0] : s.mesh[2];
     };
-    const auto worldOf = [&](const Object& o, bool lifted) { QTransform t = worldTransform(o); return lifted ? t * changes.lift : t; };
+    const auto worldOf = [&](const Object& o, const QTransform* liftTx) { QTransform t = worldTransform(o); return liftTx ? t * (*liftTx) : t; };
 
     // Pictures first, because drawing needs the answers.
     QVector<Pictures::Wanted> wanted;
     const auto want = [&](const ObjectPtr& o) {
         if (changes.hidden.contains(o->id)) return;
-        const bool lifted = changes.lifted.contains(o->id);
-        wanted << Pictures::Wanted{o, zoomed * (lifted ? liftFactor : 1), worldOf(*o, lifted).inverted().mapRect(area)};
+        const QTransform* liftTx = liftOf(o->id);
+        const double liftFactor = liftTx ? std::max(sizeFactor(*liftTx), 1e-6) : 1.0;
+        wanted << Pictures::Wanted{o, zoomed * liftFactor, worldOf(*o, liftTx).inverted().mapRect(area)};
     };
     for (const auto& s : m_shown.slots_)
         if (s->kind == Slot::Picture && !changes.preview.contains(s->objects[0]->id) && touches(boundsOf(*s, changes), area)) want(s->objects[0]);
@@ -431,8 +509,9 @@ void Canvas::compose(const QRectF& area, int lod) {
     QSet<quint64> keys;
     int newTexts = 0;
     bool waiting = false;
-    const auto single = [&](Slot& s, bool lifted, float opacity) {   // texts, notes and pictures
+    const auto single = [&](Slot& s, const QTransform* liftTx, float opacity) {   // texts, notes and pictures
         const Object& o = *s.objects[0];
+        const double liftFactor = liftTx ? std::max(sizeFactor(*liftTx), 1e-6) : 1.0;
         if (s.kind == Slot::Picture) {
             const QRectF r = localBounds(o);
             const auto have = m_pictures.shown(o.id);
@@ -441,8 +520,8 @@ void Canvas::compose(const QRectF& area, int lod) {
                 Draw draw;
                 draw.kind = Draw::Image;
                 draw.texture = t;
-                draw.matrix = QMatrix4x4(worldOf(o, lifted) * view);
-                draw.a[0] = float(1 / zoomed) / (lifted ? liftFactor : 1.f); draw.a[1] = opacity;
+                draw.matrix = QMatrix4x4(worldOf(o, liftTx) * view);
+                draw.a[0] = float(1 / zoomed) / float(liftFactor); draw.a[1] = opacity;
                 draw.b[0] = float(at.x()); draw.b[1] = float(at.y()); draw.b[2] = float(at.width()); draw.b[3] = float(at.height());
                 draw.c[2] = draw.c[3] = 1;
                 f.draws().push_back(std::move(draw));
@@ -451,36 +530,37 @@ void Canvas::compose(const QRectF& area, int lod) {
             image(have.region, have.regionRect);
             return;
         }
-        whole(s.mesh[0], s.origin, lifted, opacity);
+        whole(s.mesh[0], s.origin, liftTx, opacity);
         if (!s.text || !s.text->document || s.text->largest <= 0 || !s.text->bars) return;
-        const double size = s.text->largest * zoomed * (lifted ? liftFactor : 1);
+        const double size = s.text->largest * zoomed * liftFactor;
         const bool curves = size > LargestFieldText;
         const quint64 key = s.text->bars->id * 2 + (curves ? 1 : 0);
         bool small = size < SmallestText;
         if (!small && !m_textKeys.contains(key) && ++newTexts > NewTextsPerFrame) { small = true; waiting = true; }
-        if (small) { whole(s.text->bars, s.origin, lifted, opacity); return; }
+        if (small) { whole(s.text->bars, s.origin, liftTx, opacity); return; }
         TextDraw t;
         t.key = key;
         t.document = s.text->document;
         t.curves = curves;
         t.opacity = opacity;
-        t.matrix = QMatrix4x4(QTransform::fromScale(s.text->scale, s.text->scale) * QTransform::fromTranslate(s.text->topLeft.x(), s.text->topLeft.y()) * worldOf(o, lifted) * view);
+        t.matrix = QMatrix4x4(QTransform::fromScale(s.text->scale, s.text->scale) * QTransform::fromTranslate(s.text->topLeft.x(), s.text->topLeft.y()) * worldOf(o, liftTx) * view);
         keys.insert(key);
         f.add(std::move(t));
     };
 
     // Neighbouring objects in the same state are drawn together.
-    struct Run { MeshPtr mesh; int part = 0; quint32 first = 0, count = 0; QPointF origin; bool lifted = false; float opacity = 1; } run;
-    const auto flush = [&] { if (run.count) triangles(run.mesh, run.part, run.first, run.count, run.origin, run.lifted, run.opacity); run = {}; };
-    const auto one = [&](Slot& s, qsizetype i, bool lifted, float opacity) {
-        if (s.kind != Slot::Ink) { flush(); single(s, lifted, opacity); return; }
+    struct Run { MeshPtr mesh; int part = 0; quint32 first = 0, count = 0; QPointF origin; const QTransform* liftTx = nullptr; float opacity = 1; } run;
+    const auto flush = [&] { if (run.count) triangles(run.mesh, run.part, run.first, run.count, run.origin, run.liftTx, run.opacity); run = {}; };
+    const auto one = [&](Slot& s, qsizetype i, const QTransform* liftTx, float opacity) {
+        if (s.kind != Slot::Ink) { flush(); single(s, liftTx, opacity); return; }
         const MeshPtr& m = meshOf(s);
         if (!m || i >= qsizetype(m->ranges.size())) return;
         const Mesh::Range r = m->ranges[size_t(i)];
         if (r.part < 0 || r.count == 0) return;
-        if (run.count && run.mesh == m && run.part == r.part && run.first + run.count == r.first && run.lifted == lifted && run.opacity == opacity) { run.count += r.count; return; }
+        const bool sameLift = (run.liftTx == liftTx) || (run.liftTx && liftTx && *run.liftTx == *liftTx);
+        if (run.count && run.mesh == m && run.part == r.part && run.first + run.count == r.first && sameLift && run.opacity == opacity) { run.count += r.count; return; }
         flush();
-        run = {m, r.part, r.first, r.count, s.origin, lifted, opacity};
+        run = {m, r.part, r.first, r.count, s.origin, liftTx, opacity};
     };
     // Preview objects have a place in the order like all others, also if their ids are new.
     QSet<ObjectId> placed;
@@ -488,7 +568,7 @@ void Canvas::compose(const QRectF& area, int lod) {
     const auto preview = [&](const ObjectId& id) {
         if (changes.hidden.contains(id)) return;
         const auto p = changes.preview.value(id);
-        if (p.first) one(*p.first, p.second, changes.lifted.contains(id), changes.faded.contains(id) ? 0.3f : 1.f);
+        if (p.first) one(*p.first, p.second, liftOf(id), changes.faded.contains(id) ? 0.3f : 1.f);
     };
     const auto previewsBelow = [&](const ObjectPtr& o) {
         for (; next < changes.previewOrder.size() && !changes.previewOrder[next]->z.isEmpty() && before(changes.previewOrder[next], o); ++next) preview(changes.previewOrder[next]->id);
@@ -497,7 +577,7 @@ void Canvas::compose(const QRectF& area, int lod) {
         if (!touches(boundsOf(*s, changes), area)) continue;
         s->lastUsed = m_round;
         if (plain) {
-            if (s->kind == Slot::Ink) whole(meshOf(*s), s->origin, false, 1); else single(*s, false, 1);
+            if (s->kind == Slot::Ink) whole(meshOf(*s), s->origin, nullptr, 1); else single(*s, nullptr, 1);
             continue;
         }
         for (qsizetype i = 0; i < s->objects.size(); ++i) {
@@ -508,16 +588,17 @@ void Canvas::compose(const QRectF& area, int lod) {
                 if (p->first->objects[p->second]->z.isEmpty()) { placed.insert(id); preview(id); }
                 continue;
             }
-            if (!changes.hidden.contains(id)) one(*s, i, changes.lifted.contains(id), changes.faded.contains(id) ? 0.3f : 1.f);
+            if (!changes.hidden.contains(id)) one(*s, i, liftOf(id), changes.faded.contains(id) ? 0.3f : 1.f);
         }
     }
     for (; next < changes.previewOrder.size(); ++next) if (!placed.contains(changes.previewOrder[next]->id)) preview(changes.previewOrder[next]->id);
     flush();
     const auto live = [&](const LiveStroke& l) {
-        for (const auto& m : l.pieces()) whole(m, l.origin(), false, 1);
-        whole(l.tail(), l.origin(), false, 1);
+        for (const auto& m : l.pieces()) whole(m, l.origin(), nullptr, 1);
+        whole(l.tail(), l.origin(), nullptr, 1);
     };
     for (const auto& g : m_ghosts) live(*g.live);
+    for (const auto& ls : std::as_const(m_remoteLives)) live(*ls);
     if (m_live) live(*m_live);
     composeOverlay(f);
     if (m_badgeKey) keys.insert(m_badgeKey);
@@ -683,6 +764,7 @@ void Canvas::forgetUploads() {                          // a new scene graph sta
     for (MeshPtr* m : {&m_frameMesh, &m_marqueeMesh, &m_lassoMesh, &m_eraserMesh, &m_badgeMesh}) forget(*m);
     if (!m_badgeMesh) m_badge.reset();
     if (m_live) m_live->lost();
+    for (const auto& ls : std::as_const(m_remoteLives)) ls->lost();
     for (const auto& g : m_ghosts) g.live->lost();
     m_pictures.lost();
     m_textKeys.clear();

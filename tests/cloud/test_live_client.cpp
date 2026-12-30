@@ -122,6 +122,7 @@ public:
     QString lastRequestPath;
     QByteArray lastAuth;
     QVector<QCborMap> receivedClientMsgs;
+    int receivedPingFrames = 0;
     qint64 seq = 0;
     LiveWelcomeMsg welcomeTemplate;
 
@@ -178,7 +179,11 @@ private slots:
         quint8 opcode = 0;
         QByteArray payload;
         while (takeClientWsFrame(buf, opcode, payload)) {
-            if (opcode == 0x2) {
+            if (opcode == 0x9) {
+                ++receivedPingFrames;
+                sock->write(makeServerWsFrame(0xA, payload));
+                sock->flush();
+            } else if (opcode == 0x2) {
                 const QCborValue v = QCborValue::fromCbor(payload);
                 if (v.isMap()) {
                     const QCborMap m = v.toMap();
@@ -294,7 +299,38 @@ private slots:
         QCOMPARE(downloadCalls, 1);
         QCOMPARE(session->assets().get(assetHash), fakePng);
 
-        // 5. Host ends room -> session becomes ended & local read-only, keeping document intact
+        // 5. Protocol ping (opcode 0x9, free at edge) instead of app-level CBOR ping
+        const int cborMsgsBeforePing = srv.receivedClientMsgs.size();
+        client->setPingIntervalMs(40);
+        QVERIFY(waitUntil([&] { return srv.receivedPingFrames >= 1; }));
+        QCOMPARE(srv.receivedClientMsgs.size(), cborMsgsBeforePing);
+        client->setPingIntervalMs(60'000);
+
+        // 6. Zoom-scaled cursor deadzone and live_ink / live_preview transmission
+        client->setCursorThrottleMs(0);
+        client->setZoomHint(0.5);  // 4 screen px = 8 board units
+        const int msgsBeforeCursor = srv.receivedClientMsgs.size();
+        client->sendCursor(QPointF(100, 100), ToolId::Draw);
+        client->sendCursor(QPointF(105, 100), ToolId::Draw);  // only 5 board units (< 8) -> suppressed
+        QVERIFY(waitUntil([&] { return srv.receivedClientMsgs.size() >= msgsBeforeCursor + 1; }));
+        QTest::qWait(40);
+        QCOMPARE(srv.receivedClientMsgs.size(), msgsBeforeCursor + 1);
+
+        LiveInkChunk inkChunk;
+        inkChunk.reset = true;
+        inkChunk.origin = QPointF(1, 2);
+        inkChunk.points = {InkPoint{0.f, 0.f, 0.5f}};
+        client->sendLiveInk(inkChunk);
+        LivePreviewUpdate prevUpd;
+        prevUpd.kind = LivePreviewKind::Clear;
+        client->sendLivePreview(prevUpd);
+        QVERIFY(waitUntil([&] { return srv.receivedClientMsgs.size() >= msgsBeforeCursor + 3; }));
+        QCOMPARE(srv.receivedClientMsgs.at(msgsBeforeCursor + 1).value(QLatin1String("t")).toString(),
+                 QStringLiteral("live_ink"));
+        QCOMPARE(srv.receivedClientMsgs.at(msgsBeforeCursor + 2).value(QLatin1String("t")).toString(),
+                 QStringLiteral("live_preview"));
+
+        // 7. Host ends room -> session becomes ended & local read-only, keeping document intact
         QSignalSpy endedSpy(session.get(), &ILiveSession::roomEnded);
         srv.sendServerMsg(LiveRoomEndedMsg{QStringLiteral("host_ended"), 1234567890});
         QVERIFY(waitUntil([&] { return endedSpy.count() == 1; }));

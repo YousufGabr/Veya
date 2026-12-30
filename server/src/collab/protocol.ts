@@ -17,6 +17,10 @@ export const MAX_TITLE_CHARS = 120;
 export const MAX_OBJECT_CBOR_BYTES = 256 * 1024;
 export const MAX_ID_CHARS = 64;
 export const MAX_COORD_ABS = 1e9;
+export const MAX_LIVE_INK_BYTES = 60_000;
+export const MAX_PREVIEW_OBJECTS = 50;
+export const MAX_PREVIEW_TOTAL_BYTES = 131_072;
+export const MAX_PREVIEW_IDS = 500;
 
 export interface LiveAssetMeta {
   hash: string;
@@ -75,6 +79,41 @@ export type ClientMessage =
     }
   | {
       t: "live_ink";
+      done?: boolean;
+      reset?: boolean;
+      origin?: [number, number];
+      texture?: number;
+      color?: number;
+      thickness?: number;
+      points?: Uint8Array;
+      stablePoints?: number;
+    }
+  | {
+      t: "live_preview";
+      kind: "clear" | "objects" | "lift";
+      objects?: Uint8Array[];
+      ids?: string[];
+      matrix?: [number, number, number, number, number, number];
+    }
+  | {
+      t: "live_ink";
+      userId: string;
+      done?: boolean;
+      reset?: boolean;
+      origin?: [number, number];
+      texture?: number;
+      color?: number;
+      thickness?: number;
+      points?: Uint8Array;
+      stablePoints?: number;
+    }
+  | {
+      t: "live_preview";
+      userId: string;
+      kind: "clear" | "objects" | "lift";
+      objects?: Uint8Array[];
+      ids?: string[];
+      matrix?: [number, number, number, number, number, number];
     }
   | {
       t: "cursor";
@@ -134,6 +173,26 @@ export type ServerMessage =
       style?: Uint8Array;
       title?: string;
       addedAssets?: LiveAssetMeta[];
+    }
+  | {
+      t: "live_ink";
+      userId: string;
+      done?: boolean;
+      reset?: boolean;
+      origin?: [number, number];
+      texture?: number;
+      color?: number;
+      thickness?: number;
+      points?: Uint8Array;
+      stablePoints?: number;
+    }
+  | {
+      t: "live_preview";
+      userId: string;
+      kind: "clear" | "objects" | "lift";
+      objects?: Uint8Array[];
+      ids?: string[];
+      matrix?: [number, number, number, number, number, number];
     }
   | {
       t: "cursor";
@@ -384,9 +443,94 @@ export function decodeClientMessage(
       }
     }
 
-    case "live_ink":
-      // Reserved for v2 pen-down streaming.
-      return { t: "live_ink" };
+    case "live_ink": {
+      if (decoded.done === true) {
+        return { t: "live_ink", done: true };
+      }
+      const points = asBytes(decoded.points, MAX_LIVE_INK_BYTES, "points");
+      if (points.byteLength === 0 || points.byteLength % 12 !== 0) {
+        throw new ProtocolError("live_ink.points must be a non-empty multiple of 12 bytes");
+      }
+      const msg: Extract<ClientMessage, { t: "live_ink" }> = {
+        t: "live_ink",
+        points,
+      };
+      if (decoded.reset !== undefined) {
+        if (typeof decoded.reset !== "boolean") {
+          throw new ProtocolError("live_ink.reset must be a boolean");
+        }
+        msg.reset = decoded.reset;
+      }
+      if (decoded.origin !== undefined) {
+        if (!Array.isArray(decoded.origin) || decoded.origin.length !== 2) {
+          throw new ProtocolError("live_ink.origin must be [x, y]");
+        }
+        msg.origin = [
+          asFiniteNumber(decoded.origin[0], -MAX_COORD_ABS, MAX_COORD_ABS, "origin[0]"),
+          asFiniteNumber(decoded.origin[1], -MAX_COORD_ABS, MAX_COORD_ABS, "origin[1]"),
+        ];
+      }
+      if (decoded.texture !== undefined) {
+        const tex = asSafeNonNegInt(decoded.texture, "texture");
+        if (tex > 3) throw new ProtocolError("live_ink.texture out of range");
+        msg.texture = tex;
+      }
+      if (decoded.color !== undefined) {
+        const col = asSafeNonNegInt(decoded.color, "color");
+        if (col > 0xffffffff) throw new ProtocolError("live_ink.color out of range");
+        msg.color = col;
+      }
+      if (decoded.thickness !== undefined) {
+        msg.thickness = asFiniteNumber(decoded.thickness, 0.1, 500, "thickness");
+      }
+      if (decoded.stablePoints !== undefined) {
+        msg.stablePoints = asSafeNonNegInt(decoded.stablePoints, "stablePoints");
+      }
+      return msg;
+    }
+
+    case "live_preview": {
+      const kind = decoded.kind;
+      if (kind === "clear") {
+        return { t: "live_preview", kind: "clear" };
+      }
+      if (kind === "objects") {
+        if (!Array.isArray(decoded.objects) || decoded.objects.length === 0 || decoded.objects.length > MAX_PREVIEW_OBJECTS) {
+          throw new ProtocolError("live_preview.objects must be a non-empty array within limits");
+        }
+        const objects: Uint8Array[] = [];
+        let total = 0;
+        for (const item of decoded.objects) {
+          const b = asBytes(item, MAX_OBJECT_CBOR_BYTES, "objects[]");
+          if (b.byteLength === 0) throw new ProtocolError("live_preview.objects entry cannot be empty");
+          total += b.byteLength;
+          if (total > MAX_PREVIEW_TOTAL_BYTES) {
+            throw new ProtocolError("live_preview.objects exceeds total byte limit", "too_large");
+          }
+          objects.push(b);
+        }
+        return { t: "live_preview", kind: "objects", objects };
+      }
+      if (kind === "lift") {
+        if (!Array.isArray(decoded.ids) || decoded.ids.length === 0 || decoded.ids.length > MAX_PREVIEW_IDS) {
+          throw new ProtocolError("live_preview.ids must be a non-empty array within limits");
+        }
+        const ids = decoded.ids.map((v) => asIdString(v, "ids[]"));
+        if (!Array.isArray(decoded.matrix) || decoded.matrix.length !== 6) {
+          throw new ProtocolError("live_preview.matrix must have 6 elements");
+        }
+        const matrix: [number, number, number, number, number, number] = [
+          asFiniteNumber(decoded.matrix[0], -MAX_COORD_ABS, MAX_COORD_ABS, "matrix[0]"),
+          asFiniteNumber(decoded.matrix[1], -MAX_COORD_ABS, MAX_COORD_ABS, "matrix[1]"),
+          asFiniteNumber(decoded.matrix[2], -MAX_COORD_ABS, MAX_COORD_ABS, "matrix[2]"),
+          asFiniteNumber(decoded.matrix[3], -MAX_COORD_ABS, MAX_COORD_ABS, "matrix[3]"),
+          asFiniteNumber(decoded.matrix[4], -MAX_COORD_ABS, MAX_COORD_ABS, "matrix[4]"),
+          asFiniteNumber(decoded.matrix[5], -MAX_COORD_ABS, MAX_COORD_ABS, "matrix[5]"),
+        ];
+        return { t: "live_preview", kind: "lift", ids, matrix };
+      }
+      throw new ProtocolError("Unknown live_preview kind");
+    }
 
     case "cursor": {
       const x = asFiniteNumber(decoded.x, -MAX_COORD_ABS, MAX_COORD_ABS, "x");

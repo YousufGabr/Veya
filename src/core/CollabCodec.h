@@ -18,6 +18,10 @@ inline constexpr qsizetype MaxLiveAssetsPerOp = 200;
 inline constexpr qsizetype MaxLiveStyleBytes = 1024;
 inline constexpr qsizetype MaxLiveTitleChars = 120;
 inline constexpr qsizetype MaxLiveObjectCborBytes = 256 * 1024;
+inline constexpr qsizetype MaxLiveInkBytes = 60'000;
+inline constexpr qsizetype MaxLivePreviewObjects = 50;
+inline constexpr qsizetype MaxLivePreviewTotalBytes = 131'072;
+inline constexpr qsizetype MaxLivePreviewIds = 500;
 
 // ---- Server -> Client decoded message types ----
 
@@ -51,6 +55,14 @@ struct LiveOpMsg {
 
 struct LiveCursorMsg {
     LiveCursor cursor;
+};
+
+struct LiveInkMsg {
+    LiveInkChunk chunk;
+};
+
+struct LivePreviewMsg {
+    LivePreviewUpdate preview;
 };
 
 struct LivePresenceMsg {
@@ -92,6 +104,8 @@ using LiveServerMsg = std::variant<
     LiveAckMsg,
     LiveOpMsg,
     LiveCursorMsg,
+    LiveInkMsg,
+    LivePreviewMsg,
     LivePresenceMsg,
     LiveLockStateMsg,
     LiveRoomSettingsMsg,
@@ -113,6 +127,8 @@ QByteArray encodeLiveHello(const QString& clientVersion,
                            const QString& deviceName = {});
 QByteArray encodeLiveOp(const LiveOp& op);
 QByteArray encodeLiveCursor(QPointF boardPos, ToolId tool);
+QByteArray encodeLiveInk(const LiveInkChunk& chunk);
+QByteArray encodeLivePreview(const LivePreviewUpdate& preview);
 QByteArray encodeLiveLockAcquire(ObjectId id);
 QByteArray encodeLiveLockRelease(ObjectId id);
 QByteArray encodeLiveHostControl(LiveHostAction action,

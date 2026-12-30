@@ -1,10 +1,13 @@
 #include "BoardFactory.h"
 #include "CollabCodec.h"
 #include "Document.h"
+#include "LiveSession.h"
 #include "LiveUndo.h"
 #include "TestMain.h"
+#include <QCborArray>
 #include <QCborMap>
 #include <QCborValue>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <limits>
 
@@ -172,6 +175,186 @@ private slots:
         badCursor.insert(QStringLiteral("y"), 0.0);
         badCursor.insert(QStringLiteral("tool"), 0);
         QVERIFY(!decodeLiveServerMessage(QCborValue(badCursor).toCbor()));
+
+        // 4. live_ink & live_preview round-trip and hostile validation
+        LiveInkChunk chunk;
+        chunk.userId = QStringLiteral("user_alice");
+        chunk.reset = true;
+        chunk.origin = QPointF(12.5, -34.25);
+        chunk.texture = Texture::Pencil;
+        chunk.color = 0xff224466u;
+        chunk.thickness = 4.5f;
+        chunk.points = {InkPoint{0.f, 0.f, 0.4f}, InkPoint{5.f, 10.f, 0.8f}};
+        chunk.stablePoints = 1;
+        const auto decInk = decodeLiveServerMessage(encodeLiveServerMessage(LiveInkMsg{chunk}));
+        QVERIFY(decInk);
+        const auto* inkMsg = std::get_if<LiveInkMsg>(&*decInk.value);
+        QVERIFY(inkMsg);
+        QCOMPARE(inkMsg->chunk.userId, chunk.userId);
+        QCOMPARE(inkMsg->chunk.reset, true);
+        QCOMPARE(inkMsg->chunk.origin, chunk.origin);
+        QCOMPARE(inkMsg->chunk.texture, chunk.texture);
+        QCOMPARE(inkMsg->chunk.color, chunk.color);
+        QCOMPARE(inkMsg->chunk.points, chunk.points);
+
+        LiveInkChunk doneChunk;
+        doneChunk.userId = QStringLiteral("user_alice");
+        doneChunk.done = true;
+        const auto decDone = decodeLiveServerMessage(encodeLiveServerMessage(LiveInkMsg{doneChunk}));
+        QVERIFY(decDone);
+        QVERIFY(std::get<LiveInkMsg>(*decDone.value).chunk.done);
+
+        LivePreviewUpdate liftPrev;
+        liftPrev.userId = QStringLiteral("user_bob");
+        liftPrev.kind = LivePreviewKind::Lift;
+        liftPrev.ids = {sampleObj->id};
+        liftPrev.transform = QTransform::fromTranslate(25.0, -10.0);
+        const auto decLift = decodeLiveServerMessage(encodeLiveServerMessage(LivePreviewMsg{liftPrev}));
+        QVERIFY(decLift);
+        const auto* liftMsg = std::get_if<LivePreviewMsg>(&*decLift.value);
+        QVERIFY(liftMsg);
+        QCOMPARE(liftMsg->preview.kind, LivePreviewKind::Lift);
+        QCOMPARE(liftMsg->preview.ids, liftPrev.ids);
+        QCOMPARE(liftMsg->preview.transform, liftPrev.transform);
+
+        LivePreviewUpdate objPrev;
+        objPrev.userId = QStringLiteral("user_bob");
+        objPrev.kind = LivePreviewKind::Objects;
+        objPrev.objectCbors = {encodeObject(*sampleObj)};
+        const auto decObjPrev = decodeLiveServerMessage(encodeLiveServerMessage(LivePreviewMsg{objPrev}));
+        QVERIFY(decObjPrev);
+        QCOMPARE(std::get<LivePreviewMsg>(*decObjPrev.value).preview.objectCbors, objPrev.objectCbors);
+
+        // Malformed live_ink points (not multiple of 12 bytes) rejected
+        QCborMap badInk;
+        badInk.insert(QStringLiteral("t"), QStringLiteral("live_ink"));
+        badInk.insert(QStringLiteral("userId"), QStringLiteral("u1"));
+        badInk.insert(QStringLiteral("points"), QByteArray(5, '\0'));
+        QVERIFY(!decodeLiveServerMessage(QCborValue(badInk).toCbor()));
+
+        // Malformed live_preview matrix rejected
+        QCborMap badPrev;
+        badPrev.insert(QStringLiteral("t"), QStringLiteral("live_preview"));
+        badPrev.insert(QStringLiteral("userId"), QStringLiteral("u1"));
+        badPrev.insert(QStringLiteral("kind"), QStringLiteral("lift"));
+        badPrev.insert(QStringLiteral("ids"), QCborArray{sampleObj->id.toString(QUuid::WithoutBraces)});
+        badPrev.insert(QStringLiteral("matrix"), QCborArray{1.0, 2.0});
+        QVERIFY(!decodeLiveServerMessage(QCborValue(badPrev).toCbor()));
+    }
+
+    void liveSessionSoloGateDeltaInkCoalescingAndAutoClear() {
+        class StubAssetStore final : public ILiveAssetStore {
+        public:
+            AssetHash put(const QByteArray&, const QString&) override { return {}; }
+            QByteArray get(const AssetHash&) const override { return {}; }
+            QString mime(const AssetHash&) const override { return {}; }
+            void registerRemoteAssets(const QVector<ShareAssetMeta>&) override {}
+            void fetchAllMissing(std::function<void(CloudError)> cb) override { if (cb) cb({}); }
+            AssetMap allLoadedAssets() const override { return {}; }
+            QVector<ShareAssetMeta> takeNewlyAddedMetas() override { return {}; }
+        };
+        class SpyTransport final : public ILiveTransport {
+        public:
+            void sendOp(const LiveOp& op) override { ops.append(op); }
+            void sendCursor(QPointF p, ToolId) override { cursors.append(p); }
+            void sendLiveInk(const LiveInkChunk& c) override { inks.append(c); }
+            void sendLivePreview(const LivePreviewUpdate& u) override { previews.append(u); }
+            void sendLockAcquire(ObjectId) override {}
+            void sendLockRelease(ObjectId) override {}
+            void sendHostControl(LiveHostAction, std::optional<bool>, const QString&) override {}
+            void disconnectTransport() override {}
+            QVector<LiveOp> ops;
+            QVector<QPointF> cursors;
+            QVector<LiveInkChunk> inks;
+            QVector<LivePreviewUpdate> previews;
+        };
+
+        auto store = std::make_shared<StubAssetStore>();
+        auto tx = std::make_shared<SpyTransport>();
+        LiveSession session(store, tx);
+
+        LiveWelcomeMsg w;
+        w.code = QStringLiteral("ABCD-2345");
+        w.sessionId = QStringLiteral("s1");
+        w.userId = QStringLiteral("u_alice");
+        w.hostUserId = QStringLiteral("u_alice");
+        w.readOnly = false;
+        w.peers = {LivePeer{QStringLiteral("u_alice"), QStringLiteral("Alice"), {}, 0xff0000ff, true}};
+        session.applyServerMessage(w);
+
+        // Solo mode (1 peer): cursor, live_ink, and live_preview must NOT be sent
+        LiveInk ink;
+        ink.origin = QPointF(10, 20);
+        ink.stroke.texture = Texture::Pen;
+        ink.stroke.color = 0xff000000u;
+        ink.stroke.thickness = 3.f;
+        ink.stroke.points = {InkPoint{0.f, 0.f, 0.5f}, InkPoint{4.f, 4.f, 0.5f}};
+        session.sendCursor(QPointF(5, 5), ToolId::Draw);
+        session.sendLiveInk(ink);
+        session.sendLivePreview({wbtest::emoji({0, 0})});
+        QVERIFY(tx->cursors.isEmpty());
+        QVERIFY(tx->inks.isEmpty());
+        QVERIFY(tx->previews.isEmpty());
+
+        // Peer joins -> streaming turns on immediately
+        session.applyServerMessage(LivePresenceMsg{
+            true, LivePeer{QStringLiteral("u_bob"), QStringLiteral("Bob"), {}, 0xff00ff00, false}});
+        session.sendCursor(QPointF(15, 25), ToolId::Draw);
+        QCOMPARE(tx->cursors.size(), 1);
+
+        // Incremental delta live_ink: first chunk sends reset=true + 2 points; second after throttle sends only new point
+        session.sendLiveInk(ink);
+        QCOMPARE(tx->inks.size(), 1);
+        QVERIFY(tx->inks[0].reset);
+        QCOMPARE(tx->inks[0].points.size(), 2);
+
+        ink.stroke.points.append(InkPoint{8.f, 9.f, 0.6f});
+        session.sendLiveInk(ink);
+        QElapsedTimer t;
+        t.start();
+        while (tx->inks.size() < 2 && t.elapsed() < 500) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        QCOMPARE(tx->inks.size(), 2);
+        QVERIFY(!tx->inks[1].reset);
+        QCOMPARE(tx->inks[1].points.size(), 1);
+        session.clearLiveInk();
+        QCOMPARE(tx->inks.size(), 3);
+        QVERIFY(tx->inks[2].done);
+
+        // Mergeable op coalescing: 3 rapid edits with same mergeKey produce 1 outgoing op
+        const ObjectPtr o1 = wbtest::emoji({1, 1});
+        session.document().apply(Command{QStringLiteral("Edit"), {{nullptr, o1}}, {}, QStringLiteral("typing:1")});
+        Object o2 = *o1; o2.origin = QPointF(2, 2);
+        session.document().apply(Command{QStringLiteral("Edit"), {{o1, std::make_shared<const Object>(o2)}}, {}, QStringLiteral("typing:1")});
+        Object o3 = o2; o3.origin = QPointF(3, 3);
+        session.document().apply(Command{QStringLiteral("Edit"), {{nullptr, std::make_shared<const Object>(o3)}}, {}, QStringLiteral("typing:1")});
+        QCOMPARE(tx->ops.size(), 0);
+        t.restart();
+        while (tx->ops.isEmpty() && t.elapsed() < 600) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        QCOMPARE(tx->ops.size(), 1);
+        QCOMPARE(tx->ops[0].changes.size(), 1);
+
+        // Remote live_ink clears automatically when peer's op arrives
+        QSignalSpy remoteInkSpy(&session, &ILiveSession::remoteLiveInkChanged);
+        LiveInkChunk peerChunk;
+        peerChunk.userId = QStringLiteral("u_bob");
+        peerChunk.reset = true;
+        peerChunk.points = {InkPoint{1.f, 2.f, 0.5f}};
+        session.applyServerMessage(LiveInkMsg{peerChunk});
+        QCOMPARE(remoteInkSpy.count(), 1);
+
+        LiveOp bobOp;
+        bobOp.seq = 10;
+        bobOp.userId = QStringLiteral("u_bob");
+        const auto bobObj = wbtest::emoji({99, 99});
+        bobOp.changes = {LiveChangeBlob{bobObj->id, encodeObject(*bobObj)}};
+        session.applyServerMessage(LiveOpMsg{bobOp});
+        QCOMPARE(remoteInkSpy.count(), 2);
+        const auto clearedArg = remoteInkSpy.at(1).at(1).value<std::optional<LiveInk>>();
+        QVERIFY(!clearedArg.has_value());
     }
 };
 

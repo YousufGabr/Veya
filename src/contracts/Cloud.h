@@ -1,8 +1,10 @@
 // Implemented by module "cloud" (P13 fake, P15 real).
 #pragma once
+#include "Ink.h"
 #include "Storage.h"
 #include <QImage>
 #include <QObject>
+#include <QTransform>
 #include <QUrl>
 #include <functional>
 #include <memory>
@@ -173,6 +175,30 @@ struct LiveCursor {
     bool operator==(const LiveCursor&) const = default;
 };
 
+struct LiveInkChunk {
+    QString userId;
+    bool done = false;
+    bool reset = false;
+    QPointF origin;
+    Texture texture = Texture::Pen;
+    QRgb color = 0xff000000;
+    float thickness = 3.f;
+    QVector<InkPoint> points;
+    int stablePoints = 0;
+    bool operator==(const LiveInkChunk&) const = default;
+};
+
+enum class LivePreviewKind : quint8 { Clear = 0, Objects = 1, Lift = 2 };
+
+struct LivePreviewUpdate {
+    QString userId;
+    LivePreviewKind kind = LivePreviewKind::Clear;
+    QVector<QByteArray> objectCbors;
+    QVector<ObjectId> ids;
+    QTransform transform;
+    bool operator==(const LivePreviewUpdate&) const = default;
+};
+
 struct LiveLockState {
     ObjectId objectId;
     QString ownerUserId;
@@ -224,6 +250,13 @@ public:
 
     virtual void setRoomTitle(const QString& title) = 0;
     virtual void sendCursor(QPointF boardPos, ToolId tool) = 0;
+    virtual void sendLiveInk(const LiveInk& ink) { Q_UNUSED(ink); }
+    virtual void clearLiveInk() {}
+    virtual void sendLivePreview(const QVector<ObjectPtr>& objects) { Q_UNUSED(objects); }
+    virtual void sendLiveLift(const QSet<ObjectId>& ids, const QTransform& transform) {
+        Q_UNUSED(ids);
+        Q_UNUSED(transform);
+    }
     virtual void acquireLock(ObjectId id) = 0;
     virtual void releaseLock(ObjectId id) = 0;
     virtual void setReadOnly(bool readOnly) = 0;
@@ -247,6 +280,9 @@ signals:
     void roomInfoChanged();
     void peersChanged();
     void cursorsChanged();
+    void remoteLiveInkChanged(const QString& userId, const std::optional<wb::LiveInk>& ink);
+    void remotePreviewChanged(const QString& userId, const QVector<wb::ObjectPtr>& objects);
+    void remoteLiftChanged(const QString& userId, const QSet<wb::ObjectId>& ids, const QTransform& transform);
     void locksChanged();
     void liveHistoryChanged();
     void roomEnded(QString reason, qint64 assetGraceUntil);

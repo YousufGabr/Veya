@@ -964,6 +964,22 @@ public:
         m_room->broadcast(LiveCursorMsg{LiveCursor{m_peer.userId, boardPos, tool}}, this);
     }
 
+    void sendLiveInk(const LiveInkChunk& chunk) override {
+        if (!m_room || m_room->info.ended) return;
+        if (m_room->info.readOnly && !m_peer.isHost) return;
+        LiveInkChunk out = chunk;
+        out.userId = m_peer.userId;
+        m_room->broadcast(LiveInkMsg{std::move(out)}, this);
+    }
+
+    void sendLivePreview(const LivePreviewUpdate& preview) override {
+        if (!m_room || m_room->info.ended) return;
+        if (m_room->info.readOnly && !m_peer.isHost) return;
+        LivePreviewUpdate out = preview;
+        out.userId = m_peer.userId;
+        m_room->broadcast(LivePreviewMsg{std::move(out)}, this);
+    }
+
     void sendLockAcquire(ObjectId id) override {
         if (!m_room || m_room->info.ended) return;
         if (m_room->info.readOnly && !m_peer.isHost) {
