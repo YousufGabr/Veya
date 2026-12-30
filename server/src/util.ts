@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import type { z } from "zod";
-import type { AuthClaims } from "./auth";
+import type { AuthClaims, UserInfoFetcher } from "./auth";
 import type {
   CloudRepo,
   GroupDoc,
@@ -26,11 +26,48 @@ export interface AppBindings {
   Bindings: Env;
   Variables: {
     auth: AuthClaims;
+    accessToken: string;
     repo: CloudRepo;
+    getRepo: () => Promise<CloudRepo>;
+    fetchUserInfo: UserInfoFetcher;
     store: ObjectStore;
     limits: ServerLimits;
     rateLimiter: RateLimiter;
   };
+}
+
+export async function syncUserRoomsProfile(
+  env: Env,
+  userId: string,
+  displayName: string,
+  avatarUrl: string,
+): Promise<void> {
+  if (!env.USER_ROOMS || !userId || !displayName.trim()) return;
+  try {
+    const stub = env.USER_ROOMS.get(env.USER_ROOMS.idFromName(userId));
+    await stub.fetch("https://user-rooms.internal/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        displayName: displayName.trim().slice(0, 80),
+        avatarUrl: avatarUrl.trim().slice(0, 2048),
+      }),
+    });
+  } catch {
+    // Best-effort profile cache sync.
+  }
+}
+
+export async function clearUserRoomsProfile(env: Env, userId: string): Promise<void> {
+  if (!env.USER_ROOMS || !userId) return;
+  try {
+    const stub = env.USER_ROOMS.get(env.USER_ROOMS.idFromName(userId));
+    await stub.fetch("https://user-rooms.internal/profile", {
+      method: "DELETE",
+    });
+  } catch {
+    // Best-effort profile cache clear.
+  }
 }
 
 export type AppContext = Context<AppBindings>;

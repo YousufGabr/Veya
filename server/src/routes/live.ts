@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { DEFAULT_DISPLAY_NAME } from "../auth";
 import {
   ALLOWED_ASSET_MIMES,
   HttpError,
@@ -9,7 +10,14 @@ import {
   type CloudErrorCode,
 } from "../env";
 import { enforceRateLimit, RATE_LIMIT_RULES } from "../rateLimit";
-import { generateInviteCode, getClientIp, parseJsonBody, type AppBindings, type AppContext } from "../util";
+import {
+  generateInviteCode,
+  getClientIp,
+  parseJsonBody,
+  syncUserRoomsProfile,
+  type AppBindings,
+  type AppContext,
+} from "../util";
 
 export const liveRoutes = new Hono<AppBindings>();
 
@@ -234,6 +242,76 @@ liveRoutes.post("/rooms/:code/seed", async (c) => {
   return c.json(data);
 });
 
+async function resolveLiveProfile(
+  c: AppContext,
+  userRooms: DurableObjectNamespace,
+): Promise<{ displayName: string; avatarUrl: string }> {
+  const auth = c.get("auth");
+  try {
+    const stub = userRooms.get(userRooms.idFromName(auth.userId));
+    const res = await stub.fetch("https://user-rooms.internal/profile", {
+      method: "GET",
+    });
+    if (res.ok) {
+      const cached = (await res.json()) as {
+        displayName?: string | null;
+        avatarUrl?: string | null;
+      };
+      if (
+        typeof cached.displayName === "string" &&
+        cached.displayName.trim().length > 0 &&
+        cached.displayName.trim() !== DEFAULT_DISPLAY_NAME
+      ) {
+        return {
+          displayName: cached.displayName.trim().slice(0, 80),
+          avatarUrl: cached.avatarUrl || auth.avatarUrl,
+        };
+      }
+    }
+  } catch {
+    // Best-effort cache lookup; fall through.
+  }
+
+  if (auth.displayName !== DEFAULT_DISPLAY_NAME) {
+    await syncUserRoomsProfile(c.env, auth.userId, auth.displayName, auth.avatarUrl);
+    return { displayName: auth.displayName, avatarUrl: auth.avatarUrl };
+  }
+
+  let displayName = DEFAULT_DISPLAY_NAME;
+  let avatarUrl = auth.avatarUrl;
+
+  try {
+    const repo = await c.get("getRepo")();
+    const user = await repo.getUser(auth.userId);
+    if (user) {
+      if (user.displayName && user.displayName.trim().length > 0) {
+        displayName = user.displayName.trim().slice(0, 80);
+      }
+      if (user.avatarUrl) {
+        avatarUrl = user.avatarUrl;
+      }
+    }
+  } catch {
+    // Fall through to Clerk userinfo fallback.
+  }
+
+  if (displayName === DEFAULT_DISPLAY_NAME) {
+    const userInfo = await c.get("fetchUserInfo")(c.get("accessToken"), c.env);
+    if (userInfo?.displayName) {
+      displayName = userInfo.displayName;
+    }
+    if (!avatarUrl && userInfo?.avatarUrl) {
+      avatarUrl = userInfo.avatarUrl;
+    }
+  }
+
+  if (displayName !== DEFAULT_DISPLAY_NAME) {
+    await syncUserRoomsProfile(c.env, auth.userId, displayName, avatarUrl);
+  }
+
+  return { displayName, avatarUrl };
+}
+
 // WebSocket upgrade into LiveRoom DO
 liveRoutes.get("/rooms/:code/ws", async (c) => {
   const auth = c.get("auth");
@@ -243,7 +321,8 @@ liveRoutes.get("/rooms/:code/ws", async (c) => {
   enforceRateLimit(rateLimiter, `live:join:ip:${ip}`, RATE_LIMIT_RULES.liveRoomJoinIp);
 
   const code = normalizeRoomCode(c.req.param("code"));
-  const { liveRooms } = requireLiveBindings(c);
+  const { liveRooms, userRooms } = requireLiveBindings(c);
+  const profile = await resolveLiveProfile(c, userRooms);
   const roomStub = liveRooms.get(liveRooms.idFromName(code));
 
   const targetUrl = new URL("https://live-room.internal/ws");
@@ -256,8 +335,8 @@ liveRoutes.get("/rooms/:code/ws", async (c) => {
   const upgrade = c.req.header("upgrade");
   if (upgrade) headers.set("Upgrade", upgrade);
   headers.set("x-wb-user-id", auth.userId);
-  headers.set("x-wb-display-name", auth.displayName);
-  headers.set("x-wb-avatar-url", auth.avatarUrl);
+  headers.set("x-wb-display-name", profile.displayName);
+  headers.set("x-wb-avatar-url", profile.avatarUrl);
 
   return roomStub.fetch(targetUrl.toString(), {
     method: "GET",

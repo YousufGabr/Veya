@@ -1,5 +1,11 @@
 import { Hono } from "hono";
-import { ClerkTokenVerifier, extractBearerToken, type TokenVerifier } from "./auth";
+import {
+  ClerkTokenVerifier,
+  extractBearerToken,
+  fetchClerkUserInfo,
+  type TokenVerifier,
+  type UserInfoFetcher,
+} from "./auth";
 import { LiveRoom } from "./collab/LiveRoom";
 import { UserRooms } from "./collab/UserRooms";
 import { getMongoDb, MongoRepo, type CloudRepo } from "./db";
@@ -21,6 +27,7 @@ export interface AppDependencies {
   getRepo?: (env: Env) => Promise<CloudRepo>;
   getStore?: (env: Env) => ObjectStore;
   rateLimiter?: RateLimiter;
+  fetchUserInfo?: UserInfoFetcher;
 }
 
 const defaultVerifier = new ClerkTokenVerifier();
@@ -40,6 +47,7 @@ export function createApp(deps: AppDependencies = {}) {
   const getRepo = deps.getRepo ?? defaultGetRepo;
   const getStore = deps.getStore ?? defaultGetStore;
   const rateLimiter = deps.rateLimiter ?? defaultRateLimiter;
+  const fetchUserInfo = deps.fetchUserInfo ?? fetchClerkUserInfo;
 
   const app = new Hono<AppBindings>();
 
@@ -69,6 +77,9 @@ export function createApp(deps: AppDependencies = {}) {
     const isLiveRoute = c.req.path === "/v1/live" || c.req.path.startsWith("/v1/live/");
 
     c.set("auth", auth);
+    c.set("accessToken", token);
+    c.set("getRepo", () => getRepo(c.env));
+    c.set("fetchUserInfo", fetchUserInfo);
     c.set("limits", limits);
     c.set("rateLimiter", rateLimiter);
 
