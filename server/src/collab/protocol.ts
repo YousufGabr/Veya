@@ -46,6 +46,11 @@ export interface LivePeerInfo {
   isHost: boolean;
 }
 
+export interface LiveBannedUser {
+  userId: string;
+  displayName: string;
+}
+
 export interface LiveLockInfo {
   objectId: string;
   ownerUserId: string;
@@ -81,6 +86,7 @@ export type ClientMessage =
       t: "live_ink";
       done?: boolean;
       reset?: boolean;
+      from?: number;
       origin?: [number, number];
       texture?: number;
       color?: number;
@@ -100,6 +106,7 @@ export type ClientMessage =
       userId: string;
       done?: boolean;
       reset?: boolean;
+      from?: number;
       origin?: [number, number];
       texture?: number;
       color?: number;
@@ -131,7 +138,7 @@ export type ClientMessage =
     }
   | {
       t: "host_control";
-      action: "set_read_only" | "set_locked" | "kick_user" | "end_room";
+      action: "set_read_only" | "set_locked" | "kick_user" | "ban_user" | "unban_user" | "end_room";
       value?: boolean;
       userId?: string;
     }
@@ -179,6 +186,7 @@ export type ServerMessage =
       userId: string;
       done?: boolean;
       reset?: boolean;
+      from?: number;
       origin?: [number, number];
       texture?: number;
       color?: number;
@@ -219,6 +227,11 @@ export type ServerMessage =
       readOnly: boolean;
       locked: boolean;
       title: string;
+    }
+  | {
+      // Sent to the host only.
+      t: "ban_list";
+      users: LiveBannedUser[];
     }
   | {
       t: "room_ended";
@@ -461,6 +474,10 @@ export function decodeClientMessage(
         }
         msg.reset = decoded.reset;
       }
+      if (decoded.from !== undefined) {
+        // Index of the first point in this chunk; the receiver replaces everything from there on.
+        msg.from = asSafeNonNegInt(decoded.from, "from");
+      }
       if (decoded.origin !== undefined) {
         if (!Array.isArray(decoded.origin) || decoded.origin.length !== 2) {
           throw new ProtocolError("live_ink.origin must be [x, y]");
@@ -558,7 +575,7 @@ export function decodeClientMessage(
         }
         return { t: "host_control", action, value: decoded.value };
       }
-      if (action === "kick_user") {
+      if (action === "kick_user" || action === "ban_user" || action === "unban_user") {
         const userId = asNonEmptyString(decoded.userId, 128, "userId");
         return { t: "host_control", action, userId };
       }

@@ -851,7 +851,10 @@ struct FakeCloudService::FakeLiveRoom {
     QHash<ObjectId, ObjectPtr> objects;
     AssetMap assets;
     QHash<ObjectId, LiveLockState> locks;
-    QSet<QString> bannedUsers;
+    QVector<LiveBannedUser> bannedUsers;
+    bool isBanned(const QString& userId) const {
+        return std::any_of(bannedUsers.begin(), bannedUsers.end(), [&](const auto& b) { return b.userId == userId; });
+    }
 
     struct PeerConn {
         LivePeer peer;
@@ -1034,18 +1037,29 @@ public:
         } else if (action == LiveHostAction::SetLocked) {
             m_room->info.locked = value.value_or(false);
             m_room->broadcast(LiveRoomSettingsMsg{m_room->info.readOnly, m_room->info.locked, m_room->info.title});
-        } else if (action == LiveHostAction::KickUser) {
+        } else if (action == LiveHostAction::UnbanUser) {
+            m_room->bannedUsers.removeIf([&](const auto& b) { return b.userId == userId; });
+            emit serverMessageReceived(LiveBanListMsg{m_room->bannedUsers});
+        } else if (action == LiveHostAction::KickUser || action == LiveHostAction::BanUser) {
             if (userId.isEmpty() || userId == m_peer.userId) return;
-            m_room->bannedUsers.insert(userId);
+            const bool ban = action == LiveHostAction::BanUser;
+            if (ban && !m_room->isBanned(userId)) {
+                QString name;
+                for (const auto& c : m_room->conns) if (c.peer.userId == userId) name = c.peer.displayName;
+                m_room->bannedUsers.prepend({userId, name});
+            }
             for (qsizetype i = m_room->conns.size() - 1; i >= 0; --i) {
                 if (m_room->conns[i].peer.userId == userId) {
                     const auto kickedPeer = m_room->conns[i].peer;
                     const auto t = m_room->conns[i].transport;
                     m_room->conns.removeAt(i);
-                    if (t) emit t->closedWithError(LiveCloseForbidden, QStringLiteral("Removed by host"));
+                    if (t) emit t->closedWithError(LiveCloseForbidden, ban
+                        ? QStringLiteral("The host banned you from this room.")
+                        : QStringLiteral("The host removed you from this room. You can join again with the code."));
                     m_room->broadcast(LivePresenceMsg{false, kickedPeer});
                 }
             }
+            if (ban) emit serverMessageReceived(LiveBanListMsg{m_room->bannedUsers});
         } else if (action == LiveHostAction::EndRoom) {
             m_room->end(QStringLiteral("host_ended"), QDateTime::currentMSecsSinceEpoch() + 600'000);
         }
@@ -1128,8 +1142,8 @@ void FakeCloudService::joinLiveRoom(const QString& rawCode,
         return;
     }
     const bool isHost = (m_currentUserId == room->info.hostUserId);
-    if (room->bannedUsers.contains(m_currentUserId)) {
-        if (cb) cb(nullptr, makeErr(CloudErrorCode::Forbidden, QStringLiteral("You were removed from this room.")));
+    if (room->isBanned(m_currentUserId)) {
+        if (cb) cb(nullptr, makeErr(CloudErrorCode::Forbidden, QStringLiteral("The host banned you from this room.")));
         return;
     }
     if (room->info.locked && !isHost) {
@@ -1179,6 +1193,7 @@ void FakeCloudService::joinLiveRoom(const QString& rawCode,
 
     auto session = std::make_shared<LiveSession>(std::move(assetStore), std::move(transport));
     session->applyServerMessage(welcome);
+    if (isHost && !room->bannedUsers.isEmpty()) session->applyServerMessage(LiveBanListMsg{room->bannedUsers});
     room->broadcast(LivePresenceMsg{true, peer}, room->conns.last().transport.data());
     if (cb) cb(std::move(session), {});
 }

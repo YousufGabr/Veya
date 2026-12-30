@@ -168,6 +168,12 @@ struct LivePeer {
     bool operator==(const LivePeer&) const = default;
 };
 
+struct LiveBannedUser {
+    QString userId;
+    QString displayName;
+    bool operator==(const LiveBannedUser&) const = default;
+};
+
 struct LiveCursor {
     QString userId;
     QPointF boardPos;
@@ -184,6 +190,7 @@ struct LiveInkChunk {
     QRgb color = 0xff000000;
     float thickness = 3.f;
     QVector<InkPoint> points;
+    int from = -1;             // index of the first point; replaces everything from there on. -1: add at the end
     int stablePoints = 0;
     bool operator==(const LiveInkChunk&) const = default;
 };
@@ -243,6 +250,7 @@ public:
     virtual bool isEnded() const = 0;
     virtual QVector<LivePeer> peers() const = 0;
     virtual QVector<LiveCursor> remoteCursors() const = 0;
+    virtual QVector<LiveBannedUser> bannedUsers() const = 0;  // empty unless this user is the host
     virtual QVector<LiveLockState> locks() const = 0;
     virtual std::optional<LiveLockState> lockFor(ObjectId id) const = 0;
     virtual bool isLockedByOther(ObjectId id) const = 0;
@@ -261,7 +269,9 @@ public:
     virtual void releaseLock(ObjectId id) = 0;
     virtual void setReadOnly(bool readOnly) = 0;
     virtual void setLocked(bool locked) = 0;
-    virtual void kickPeer(const QString& userId) = 0;
+    virtual void kickPeer(const QString& userId) = 0;   // may join again
+    virtual void banPeer(const QString& userId) = 0;    // may not, until unbanned
+    virtual void unbanUser(const QString& userId) = 0;
     virtual void endRoom() = 0;
     virtual void leaveRoom() = 0;
 
@@ -281,6 +291,7 @@ signals:
     void roomInfoChanged();
     void peersChanged();
     void cursorsChanged();
+    void bannedUsersChanged();
     void remoteLiveInkChanged(const QString& userId, const std::optional<wb::LiveInk>& ink);
     void remotePreviewChanged(const QString& userId, const QVector<wb::ObjectPtr>& objects);
     void remoteLiftChanged(const QString& userId, const QSet<wb::ObjectId>& ids, const QTransform& transform);

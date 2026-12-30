@@ -36,6 +36,8 @@ BoardController::BoardController(Services& s, WindowEvents& e) : m_services(s), 
             }
         });
     }
+    connect(this, &BoardController::liveOverlaysChanged, this, &BoardController::liveCursorsChanged);
+    connect(this, &BoardController::liveChanged, this, &BoardController::liveBannedChanged);
     e.keys = [this](QKeyEvent& k) { return key(k); };
 }
 BoardController::~BoardController() { m_events.keys = nullptr; end(); }
@@ -160,7 +162,8 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
             emit livePeersChanged();
             emit liveOverlaysChanged();
         });
-        connect(m_live, &ILiveSession::cursorsChanged, this, &BoardController::liveOverlaysChanged);
+        connect(m_live, &ILiveSession::cursorsChanged, this, &BoardController::liveCursorsChanged);
+        connect(m_live, &ILiveSession::bannedUsersChanged, this, &BoardController::liveBannedChanged);
         connect(m_live, &ILiveSession::locksChanged, this, &BoardController::liveOverlaysChanged);
         connect(m_live, &ILiveSession::liveHistoryChanged, this, &BoardController::historyChanged);
         connect(m_live, &ILiveSession::notice, this, &BoardController::liveNotice);
@@ -707,6 +710,14 @@ QVariantList BoardController::liveCursors() const {
     return out;
 }
 
+QVariantList BoardController::liveBanned() const {
+    QVariantList out;
+    if (!m_live) return out;
+    for (const auto& u : m_live->bannedUsers())
+        out.append(QVariantMap{{QStringLiteral("userId"), u.userId}, {QStringLiteral("displayName"), u.displayName}});
+    return out;
+}
+
 QVariantList BoardController::liveLocks() const {
     if (!m_live || !m_canvas) return {};
     const QString me = m_live->localUserId();
@@ -746,6 +757,14 @@ void BoardController::setLiveLocked(bool locked) {
 
 void BoardController::kickLivePeer(const QString& userId) {
     if (m_live) m_live->kickPeer(userId);
+}
+
+void BoardController::banLivePeer(const QString& userId) {
+    if (m_live) m_live->banPeer(userId);
+}
+
+void BoardController::unbanLiveUser(const QString& userId) {
+    if (m_live) m_live->unbanUser(userId);
 }
 
 void BoardController::endLiveRoom() {

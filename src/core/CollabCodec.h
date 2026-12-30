@@ -22,6 +22,7 @@ inline constexpr qsizetype MaxLiveInkBytes = 60'000;
 inline constexpr qsizetype MaxLivePreviewObjects = 50;
 inline constexpr qsizetype MaxLivePreviewTotalBytes = 131'072;
 inline constexpr qsizetype MaxLivePreviewIds = 500;
+inline constexpr qsizetype MaxLiveBannedUsers = 1000;
 
 // ---- Server -> Client decoded message types ----
 
@@ -80,6 +81,10 @@ struct LiveRoomSettingsMsg {
     QString title;
 };
 
+struct LiveBanListMsg {        // only the host gets it
+    QVector<LiveBannedUser> users;
+};
+
 struct LiveRoomEndedMsg {
     QString reason;  // "host_ended" | "expired"
     qint64 assetGraceUntil = 0;
@@ -109,6 +114,7 @@ using LiveServerMsg = std::variant<
     LivePresenceMsg,
     LiveLockStateMsg,
     LiveRoomSettingsMsg,
+    LiveBanListMsg,
     LiveRoomEndedMsg,
     LiveAssetReadyMsg,
     LiveErrorMsg,
@@ -118,6 +124,8 @@ enum class LiveHostAction : quint8 {
     SetReadOnly,
     SetLocked,
     KickUser,
+    BanUser,
+    UnbanUser,
     EndRoom
 };
 

@@ -230,13 +230,13 @@ QCborMap encodeLiveInkFields(const LiveInkChunk& c) {
         m.insert(QStringLiteral("done"), true);
         return m;
     }
-    if (c.reset) {
-        m.insert(QStringLiteral("reset"), true);
-        m.insert(QStringLiteral("origin"), QCborArray{c.origin.x(), c.origin.y()});
-        m.insert(QStringLiteral("texture"), int(c.texture));
-        m.insert(QStringLiteral("color"), qint64(quint32(c.color)));
-        m.insert(QStringLiteral("thickness"), double(c.thickness));
-    }
+    if (c.reset) m.insert(QStringLiteral("reset"), true);
+    if (c.from >= 0) m.insert(QStringLiteral("from"), c.from);
+    // In every chunk, for those who join during the stroke.
+    m.insert(QStringLiteral("origin"), QCborArray{c.origin.x(), c.origin.y()});
+    m.insert(QStringLiteral("texture"), int(c.texture));
+    m.insert(QStringLiteral("color"), qint64(quint32(c.color)));
+    m.insert(QStringLiteral("thickness"), double(c.thickness));
     QByteArray pts(c.points.size() * 12, Qt::Uninitialized);
     char* dst = pts.data();
     for (const InkPoint& p : c.points) {
@@ -277,6 +277,9 @@ LiveInkChunk decodeLiveInkFields(const QCborMap& m) {
     }
     if (m.contains(QLatin1String("reset")) && !m.value(QLatin1String("reset")).isUndefined()) {
         c.reset = boolField(m, "reset");
+    }
+    if (m.contains(QLatin1String("from")) && !m.value(QLatin1String("from")).isUndefined()) {
+        c.from = int(intField(m, "from", 0, INT32_MAX));
     }
     if (m.contains(QLatin1String("origin")) && !m.value(QLatin1String("origin")).isUndefined()) {
         const QCborValue ov = m.value(QLatin1String("origin"));
@@ -458,6 +461,14 @@ QByteArray encodeLiveHostControl(LiveHostAction action,
             m.insert(QStringLiteral("action"), QStringLiteral("kick_user"));
             m.insert(QStringLiteral("userId"), userId);
             break;
+        case LiveHostAction::BanUser:
+            m.insert(QStringLiteral("action"), QStringLiteral("ban_user"));
+            m.insert(QStringLiteral("userId"), userId);
+            break;
+        case LiveHostAction::UnbanUser:
+            m.insert(QStringLiteral("action"), QStringLiteral("unban_user"));
+            m.insert(QStringLiteral("userId"), userId);
+            break;
         case LiveHostAction::EndRoom:
             m.insert(QStringLiteral("action"), QStringLiteral("end_room"));
             break;
@@ -543,6 +554,16 @@ QByteArray encodeLiveServerMessage(const LiveServerMsg& msg) {
             m.insert(QStringLiteral("readOnly"), v.readOnly);
             m.insert(QStringLiteral("locked"), v.locked);
             m.insert(QStringLiteral("title"), v.title);
+        } else if constexpr (std::is_same_v<T, LiveBanListMsg>) {
+            m.insert(QStringLiteral("t"), QStringLiteral("ban_list"));
+            QCborArray users;
+            for (const auto& u : v.users) {
+                QCborMap um;
+                um.insert(QStringLiteral("userId"), u.userId);
+                um.insert(QStringLiteral("displayName"), u.displayName);
+                users.append(um);
+            }
+            m.insert(QStringLiteral("users"), users);
         } else if constexpr (std::is_same_v<T, LiveRoomEndedMsg>) {
             m.insert(QStringLiteral("t"), QStringLiteral("room_ended"));
             m.insert(QStringLiteral("reason"), v.reason);
@@ -689,6 +710,21 @@ Result<LiveServerMsg> decodeLiveServerMessage(const QByteArray& bytes, qsizetype
             s.locked = boolField(m, "locked");
             s.title = strField(m, "title", MaxLiveTitleChars, true);
             return {LiveServerMsg{std::move(s)}, {}};
+        }
+
+        if (t == QLatin1String("ban_list")) {
+            const QCborValue uv = m.value(QLatin1String("users"));
+            if (!uv.isArray()) throw Bad{"users"};
+            const QCborArray arr = uv.toArray();
+            if (arr.size() > MaxLiveBannedUsers) throw Bad{"users"};
+            LiveBanListMsg b;
+            b.users.reserve(arr.size());
+            for (const QCborValue& item : arr) {
+                if (!item.isMap()) throw Bad{"users[]"};
+                const QCborMap um = item.toMap();
+                b.users.append({strField(um, "userId", 128), strField(um, "displayName", 128, true)});
+            }
+            return {LiveServerMsg{std::move(b)}, {}};
         }
 
         if (t == QLatin1String("room_ended")) {

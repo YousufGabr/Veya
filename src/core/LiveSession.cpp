@@ -8,10 +8,10 @@ namespace {
 
 constexpr int LockRenewIntervalMs = 10'000;
 constexpr int LockPruneIntervalMs = 3'000;
-constexpr int LiveGestureThrottleMs = 80;
+constexpr int LiveGestureThrottleMs = 50;
+constexpr int MotionStepMs = 8;             // the canvas and the interface draw at most once per frame anyway
 constexpr int OpCoalesceMs = 150;
 constexpr qint64 RemoteGestureStaleMs = 6'000;
-constexpr qsizetype MaxRemoteInkPoints = 50'000;
 constexpr qsizetype MaxInkPointsPerChunk = MaxLiveInkBytes / 12;
 
 QByteArray encodeThumbPng(const QImage& img) {
@@ -68,6 +68,11 @@ LiveSession::LiveSession(std::shared_ptr<ILiveAssetStore> assetStore,
     m_livePreviewTimer.setSingleShot(true);
     connect(&m_livePreviewTimer, &QTimer::timeout, this, &LiveSession::flushPendingPreview);
 
+    m_motionClock.start();
+    m_motionTimer.setTimerType(Qt::PreciseTimer);
+    m_motionTimer.setInterval(MotionStepMs);
+    connect(&m_motionTimer, &QTimer::timeout, this, &LiveSession::playMotion);
+
     m_opCoalesceTimer.setSingleShot(true);
     connect(&m_opCoalesceTimer, &QTimer::timeout, this, &LiveSession::flushPendingMergedOp);
 }
@@ -79,6 +84,7 @@ LiveSession::~LiveSession() {
     m_liveInkTimer.stop();
     m_livePreviewTimer.stop();
     m_opCoalesceTimer.stop();
+    m_motionTimer.stop();
     if (m_transport) {
         m_transport->disconnect(this);
         m_transport->disconnectTransport();
@@ -148,11 +154,10 @@ QVector<LivePeer> LiveSession::peers() const {
 }
 
 QVector<LiveCursor> LiveSession::remoteCursors() const {
-    QVector<LiveCursor> out;
-    out.reserve(m_cursors.size());
-    for (const auto& c : m_cursors) out.append(c);
-    return out;
+    return m_motion.cursors();
 }
+
+QVector<LiveBannedUser> LiveSession::bannedUsers() const { return m_banned; }
 
 QVector<LiveLockState> LiveSession::locks() const {
     QVector<LiveLockState> out;
@@ -202,6 +207,7 @@ void LiveSession::setRoomTitle(const QString& rawTitle) {
 
 void LiveSession::sendCursor(QPointF boardPos, ToolId tool) {
     if (m_info.ended || !m_transport || !hasOtherPeers()) return;
+    if (m_localInkActive) return;           // the others show the pointer at the end of the ink
     m_transport->sendCursor(boardPos, tool);
 }
 
@@ -212,11 +218,12 @@ void LiveSession::sendLiveInk(const LiveInk& ink) {
         && m_pendingLocalInk.stroke.texture == ink.stroke.texture
         && m_pendingLocalInk.stroke.color == ink.stroke.color
         && m_pendingLocalInk.stroke.thickness == ink.stroke.thickness
-        && ink.stroke.points.size() >= m_localInkSentPoints;
+        && ink.stablePoints >= m_localInkSentStable
+        && ink.stroke.points.size() >= m_localInkSentStable;
     if (!sameStroke) {
         m_localInkActive = true;
         m_localInkResetPending = true;
-        m_localInkSentPoints = 0;
+        m_localInkSentStable = m_localInkSentPoints = 0;
     }
     m_pendingLocalInk = ink;
     m_hasPendingLocalInk = true;
@@ -234,7 +241,7 @@ void LiveSession::clearLiveInk() {
     if (!m_localInkActive) return;
     m_localInkActive = false;
     m_localInkResetPending = false;
-    m_localInkSentPoints = 0;
+    m_localInkSentStable = m_localInkSentPoints = 0;
     m_pendingLocalInk = {};
     if (!m_info.ended && m_transport && hasOtherPeers()) {
         LiveInkChunk doneChunk;
@@ -249,32 +256,28 @@ void LiveSession::flushPendingLiveInk() {
         m_hasPendingLocalInk = false;
         return;
     }
-    const qsizetype totalPoints = m_pendingLocalInk.stroke.points.size();
-    if (totalPoints <= m_localInkSentPoints && !m_localInkResetPending) {
-        m_hasPendingLocalInk = false;
-        return;
-    }
-    qsizetype count = totalPoints - m_localInkSentPoints;
-    if (count > MaxInkPointsPerChunk) {
-        count = MaxInkPointsPerChunk;
-    }
+    // Without the predicted points, which are only a guess for the screen of the one who draws. From the first
+    // point that was not final last time, because the end of the stroke has been calculated again since.
+    const qsizetype totalPoints = std::max<qsizetype>(m_pendingLocalInk.stablePoints,
+        m_pendingLocalInk.stroke.points.size() - m_pendingLocalInk.predictedPoints);
+    const qsizetype from = m_localInkSentStable;
+    const qsizetype count = std::min(totalPoints - from, MaxInkPointsPerChunk);
     if (count <= 0) {
         m_hasPendingLocalInk = false;
         return;
     }
 
     LiveInkChunk chunk;
-    chunk.reset = m_localInkResetPending;
-    if (chunk.reset) {
-        chunk.origin = m_pendingLocalInk.origin;
-        chunk.texture = m_pendingLocalInk.stroke.texture;
-        chunk.color = m_pendingLocalInk.stroke.color;
-        chunk.thickness = m_pendingLocalInk.stroke.thickness;
-        m_localInkResetPending = false;
-    }
-    chunk.points = m_pendingLocalInk.stroke.points.sliced(m_localInkSentPoints, count);
-    m_localInkSentPoints += count;
-    chunk.stablePoints = int(std::min<qsizetype>(m_pendingLocalInk.stablePoints, m_localInkSentPoints));
+    chunk.reset = std::exchange(m_localInkResetPending, false);
+    chunk.origin = m_pendingLocalInk.origin;
+    chunk.texture = m_pendingLocalInk.stroke.texture;
+    chunk.color = m_pendingLocalInk.stroke.color;
+    chunk.thickness = m_pendingLocalInk.stroke.thickness;
+    chunk.from = int(from);
+    chunk.points = m_pendingLocalInk.stroke.points.sliced(from, count);
+    m_localInkSentPoints = from + count;
+    m_localInkSentStable = std::min<qsizetype>(m_pendingLocalInk.stablePoints, m_localInkSentPoints);
+    chunk.stablePoints = int(m_localInkSentStable);
 
     m_liveInkElapsed.restart();
     m_transport->sendLiveInk(chunk);
@@ -405,6 +408,16 @@ void LiveSession::setLocked(bool locked) {
 void LiveSession::kickPeer(const QString& userId) {
     if (!isHost() || m_info.ended || userId.isEmpty() || !m_transport) return;
     m_transport->sendHostControl(LiveHostAction::KickUser, std::nullopt, userId);
+}
+
+void LiveSession::banPeer(const QString& userId) {
+    if (!isHost() || m_info.ended || userId.isEmpty() || !m_transport) return;
+    m_transport->sendHostControl(LiveHostAction::BanUser, std::nullopt, userId);
+}
+
+void LiveSession::unbanUser(const QString& userId) {
+    if (!isHost() || m_info.ended || userId.isEmpty() || !m_transport) return;
+    m_transport->sendHostControl(LiveHostAction::UnbanUser, std::nullopt, userId);
 }
 
 void LiveSession::endRoom() {
@@ -582,25 +595,36 @@ void LiveSession::flushPendingMergedOp() {
 
 void LiveSession::clearRemoteGesturesFor(const QString& userId) {
     m_remoteGestureUpdatedAt.remove(userId);
-    if (m_remoteLiveInks.remove(userId)) {
+    const bool drew = m_motion.hasInk(userId);
+    m_motion.endInk(userId, m_motionClock.elapsed());
+    m_motion.endLift(userId);
+    if (drew) {
         emit remoteLiveInkChanged(userId, std::nullopt);
+        playMotion();
     }
     emit remotePreviewChanged(userId, {});
     emit remoteLiftChanged(userId, {}, {});
 }
 
 void LiveSession::clearAllRemoteGestures() {
-    const QStringList inkUsers = m_remoteLiveInks.keys();
     const QStringList gestureUsers = m_remoteGestureUpdatedAt.keys();
-    m_remoteLiveInks.clear();
     m_remoteGestureUpdatedAt.clear();
-    for (const QString& uid : inkUsers) {
-        emit remoteLiveInkChanged(uid, std::nullopt);
-    }
+    m_motion.clear();
+    m_motionTimer.stop();
     for (const QString& uid : gestureUsers) {
+        emit remoteLiveInkChanged(uid, std::nullopt);
         emit remotePreviewChanged(uid, {});
         emit remoteLiftChanged(uid, {}, {});
     }
+}
+
+void LiveSession::playMotion() {
+    const LiveMotion::Frame f = m_motion.step(m_motionClock.elapsed());
+    if (!m_motion.moving()) m_motionTimer.stop();
+    else if (!m_motionTimer.isActive()) m_motionTimer.start();
+    for (const QString& uid : f.inks) emit remoteLiveInkChanged(uid, m_motion.ink(uid));
+    for (const QString& uid : f.lifts) emit remoteLiftChanged(uid, m_motion.liftedIds(uid), m_motion.lifted(uid));
+    if (f.cursors) emit cursorsChanged();
 }
 
 void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
@@ -617,37 +641,27 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
             handleRemoteOp(v.op);
         } else if constexpr (std::is_same_v<T, LiveCursorMsg>) {
             if (v.cursor.userId != m_localUserId) {
-                m_cursors.insert(v.cursor.userId, v.cursor);
-                emit cursorsChanged();
+                m_motion.cursor(v.cursor, m_motionClock.elapsed());
+                playMotion();
             }
         } else if constexpr (std::is_same_v<T, LiveInkMsg>) {
             const QString& uid = v.chunk.userId;
             if (uid == m_localUserId) return;
             if (v.chunk.done) {
-                m_remoteLiveInks.remove(uid);
                 m_remoteGestureUpdatedAt.remove(uid);
+                m_motion.endInk(uid, m_motionClock.elapsed());
                 emit remoteLiveInkChanged(uid, std::nullopt);
             } else {
-                LiveInk& ink = m_remoteLiveInks[uid];
-                if (v.chunk.reset || ink.stroke.points.isEmpty()) {
-                    ink = {};
-                    ink.origin = v.chunk.origin;
-                    ink.stroke.texture = v.chunk.texture;
-                    ink.stroke.color = v.chunk.color;
-                    ink.stroke.thickness = v.chunk.thickness;
-                }
-                if (ink.stroke.points.size() + v.chunk.points.size() <= MaxRemoteInkPoints) {
-                    ink.stroke.points.append(v.chunk.points);
-                }
-                ink.stablePoints = std::min<qsizetype>(v.chunk.stablePoints, ink.stroke.points.size());
+                m_motion.ink(v.chunk, m_motionClock.elapsed());
                 m_remoteGestureUpdatedAt.insert(uid, QDateTime::currentMSecsSinceEpoch());
-                emit remoteLiveInkChanged(uid, ink);
             }
+            playMotion();
         } else if constexpr (std::is_same_v<T, LivePreviewMsg>) {
             const QString& uid = v.preview.userId;
             if (uid == m_localUserId) return;
             if (v.preview.kind == LivePreviewKind::Clear) {
                 m_remoteGestureUpdatedAt.remove(uid);
+                m_motion.endLift(uid);
                 emit remotePreviewChanged(uid, {});
                 emit remoteLiftChanged(uid, {}, {});
             } else if (v.preview.kind == LivePreviewKind::Objects) {
@@ -660,6 +674,7 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
                 }
                 if (!decoded.isEmpty()) {
                     m_remoteGestureUpdatedAt.insert(uid, QDateTime::currentMSecsSinceEpoch());
+                    m_motion.endLift(uid);
                     emit remoteLiftChanged(uid, {}, {});
                     emit remotePreviewChanged(uid, decoded);
                 }
@@ -670,7 +685,8 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
                 if (!idSet.isEmpty()) {
                     m_remoteGestureUpdatedAt.insert(uid, QDateTime::currentMSecsSinceEpoch());
                     emit remotePreviewChanged(uid, {});
-                    emit remoteLiftChanged(uid, idSet, v.preview.transform);
+                    m_motion.lift(uid, idSet, v.preview.transform, m_motionClock.elapsed());
+                    playMotion();
                 }
             }
         } else if constexpr (std::is_same_v<T, LivePresenceMsg>) {
@@ -679,7 +695,8 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
             } else {
                 m_peers.remove(v.peer.userId);
                 clearRemoteGesturesFor(v.peer.userId);
-                if (m_cursors.remove(v.peer.userId)) emit cursorsChanged();
+                m_motion.remove(v.peer.userId);
+                emit cursorsChanged();
             }
             emit peersChanged();
         } else if constexpr (std::is_same_v<T, LiveLockStateMsg>) {
@@ -701,13 +718,17 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
             if (titleDif) emit titleChanged();
             emit roomInfoChanged();
             emit liveHistoryChanged();
+        } else if constexpr (std::is_same_v<T, LiveBanListMsg>) {
+            if (m_banned != v.users) {
+                m_banned = v.users;
+                emit bannedUsersChanged();
+            }
         } else if constexpr (std::is_same_v<T, LiveRoomEndedMsg>) {
             m_info.ended = true;
             m_info.readOnly = true;
             m_info.assetGraceUntil = v.assetGraceUntil;
             m_locks.clear();
             m_heldLocks.clear();
-            m_cursors.clear();
             m_pendingOpCommands.clear();
             m_pendingOpPrevTitles.clear();
             m_lockRenewTimer.stop();
@@ -760,6 +781,10 @@ void LiveSession::handleWelcome(const LiveWelcomeMsg& w) {
     m_info.locked = w.locked;
     m_info.ended = false;
     m_lastSeq = w.seq;
+    if (!m_banned.isEmpty()) {              // the server sends the list again if there is one
+        m_banned.clear();
+        emit bannedUsersChanged();
+    }
 
     if (m_assetStore && !w.assets.isEmpty()) {
         m_assetStore->registerRemoteAssets(w.assets);
@@ -813,9 +838,6 @@ void LiveSession::handleWelcome(const LiveWelcomeMsg& w) {
 
 void LiveSession::handleRemoteOp(const LiveOp& op) {
     if (op.seq > m_lastSeq) m_lastSeq = op.seq;
-    if (!op.userId.isEmpty() && op.userId != m_localUserId) {
-        clearRemoteGesturesFor(op.userId);
-    }
     if (m_assetStore && !op.addedAssets.isEmpty()) {
         m_assetStore->registerRemoteAssets(op.addedAssets);
     }
@@ -828,6 +850,8 @@ void LiveSession::handleRemoteOp(const LiveOp& op) {
     if (cmd && (!cmd.value->changes.isEmpty() || cmd.value->style.has_value())) {
         m_document.applyRemote(*cmd.value);
     }
+    // After the document, so that the canvas keeps the live ink until the finished stroke is ready.
+    if (!op.userId.isEmpty() && op.userId != m_localUserId) clearRemoteGesturesFor(op.userId);
 }
 
 void LiveSession::handleClosedWithError(int closeCode, const QString& reason) {

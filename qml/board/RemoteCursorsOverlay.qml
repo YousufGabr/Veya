@@ -10,15 +10,17 @@ Item {
     enabled: false
     clip: true
 
+    // The positions already come at screen rate (LiveMotion). The number as the model keeps the items: with the
+    // list itself, each movement would build all of them again.
+    readonly property var cursors: Board.liveCursors
+
     Repeater {
-        model: Board.liveCursors
+        model: overlay.cursors.length
         delegate: Item {
-            required property var modelData
+            required property int index
+            readonly property var modelData: overlay.cursors[index] ?? { x: 0, y: 0, color: "transparent", displayName: "" }
             x: modelData.x
             y: modelData.y
-
-            Behavior on x { enabled: !App.reducedMotion; NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
-            Behavior on y { enabled: !App.reducedMotion; NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
 
             // Cursor dot / pointer marker
             Rectangle {

@@ -95,7 +95,11 @@ void Canvas::setSession(IBoardSession* s) {
             });
             connect(live, &ILiveSession::remoteLiveInkChanged, this, [this](const QString& userId, const std::optional<LiveInk>& ink) {
                 if (!ink || ink->stroke.points.isEmpty()) {
-                    if (m_remoteLives.remove(userId)) refresh();
+                    if (const auto ended = m_remoteLives.take(userId)) {
+                        // Stays until the finished stroke is on the screen, as with the user's own ink.
+                        if (m_shown.serial != m_wanted.serial) m_ghosts.push_back({ended, m_wanted.serial});
+                        refresh();
+                    }
                     return;
                 }
                 auto& ls = m_remoteLives[userId];

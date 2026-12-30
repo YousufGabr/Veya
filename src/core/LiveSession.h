@@ -2,6 +2,7 @@
 #pragma once
 #include "Cloud.h"
 #include "CollabCodec.h"
+#include "LiveMotion.h"
 #include "LiveUndo.h"
 #include <QElapsedTimer>
 #include <QHash>
@@ -87,6 +88,7 @@ public:
     bool isEnded() const override;
     QVector<LivePeer> peers() const override;
     QVector<LiveCursor> remoteCursors() const override;
+    QVector<LiveBannedUser> bannedUsers() const override;
     QVector<LiveLockState> locks() const override;
     std::optional<LiveLockState> lockFor(ObjectId id) const override;
     bool isLockedByOther(ObjectId id) const override;
@@ -103,6 +105,8 @@ public:
     void setReadOnly(bool readOnly) override;
     void setLocked(bool locked) override;
     void kickPeer(const QString& userId) override;
+    void banPeer(const QString& userId) override;
+    void unbanUser(const QString& userId) override;
     void endRoom() override;
     void leaveRoom() override;
 
@@ -125,6 +129,7 @@ private:
     void flushPendingPreview();
     void clearRemoteGesturesFor(const QString& userId);
     void clearAllRemoteGestures();
+    void playMotion();
     bool hasOtherPeers() const { return m_peers.size() > 1; }
     void handleWelcome(const LiveWelcomeMsg& msg);
     void handleRemoteOp(const LiveOp& op);
@@ -148,7 +153,7 @@ private:
     qint64 m_lastSeq = 0;
 
     QHash<QString, LivePeer> m_peers;
-    QHash<QString, LiveCursor> m_cursors;
+    QVector<LiveBannedUser> m_banned;
     QHash<ObjectId, LiveLockState> m_locks;
     QSet<ObjectId> m_heldLocks;
     QHash<QString, Command> m_pendingOpCommands;
@@ -156,16 +161,17 @@ private:
     QTimer m_lockRenewTimer;
     QTimer m_lockPruneTimer;
 
-    // Outgoing live ink throttling (~80 ms, incremental delta points)
+    // Outgoing live ink throttling (~50 ms; each chunk replaces the part of the stroke that still changed)
     QElapsedTimer m_liveInkElapsed;
     QTimer m_liveInkTimer;
     bool m_localInkActive = false;
     bool m_localInkResetPending = false;
     bool m_hasPendingLocalInk = false;
+    qsizetype m_localInkSentStable = 0;   // the others have these points for good
     qsizetype m_localInkSentPoints = 0;
     LiveInk m_pendingLocalInk;
 
-    // Outgoing live preview/lift throttling (~80 ms)
+    // Outgoing live preview/lift throttling (~50 ms)
     QElapsedTimer m_livePreviewElapsed;
     QTimer m_livePreviewTimer;
     bool m_localPreviewActive = false;
@@ -177,8 +183,12 @@ private:
     bool m_hasPendingMergedCmd = false;
     Command m_pendingMergedCmd;
 
-    // Remote live gesture state + staleness safety cleanup
-    QHash<QString, LiveInk> m_remoteLiveInks;
+    // What the others do, played at screen rate. The timer only runs while something moves.
+    LiveMotion m_motion;
+    QElapsedTimer m_motionClock;
+    QTimer m_motionTimer;
+
+    // Staleness safety cleanup of remote gestures
     QHash<QString, qint64> m_remoteGestureUpdatedAt;
 };
 

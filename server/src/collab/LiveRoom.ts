@@ -17,6 +17,7 @@ import {
   MAX_TITLE_CHARS,
   ProtocolError,
   type LiveAssetMeta,
+  type LiveBannedUser,
   type LiveLockInfo,
   type LiveObjectBlob,
   type LiveOpEntry,
@@ -29,6 +30,7 @@ const LOCK_TTL_MS = 15_000;
 const MAX_RETAINED_OPS = 500;
 const MAX_RETAINED_CLIENT_OPS = 2000;
 const MAX_SEED_OBJECTS = 20_000;
+const MAX_LISTED_BANS = 200;
 
 const PEER_COLORS: readonly number[] = [
   0xff2563eb, // blue
@@ -207,6 +209,13 @@ export class LiveRoom {
         banned_at INTEGER NOT NULL
       )
     `);
+    // Apart from banned_users, so that rooms created before names were kept go on working.
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS banned_names (
+        user_id      TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL
+      )
+    `);
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS room_members (
         user_id   TEXT PRIMARY KEY,
@@ -268,6 +277,70 @@ export class LiveRoom {
       .exec("SELECT 1 AS ok FROM banned_users WHERE user_id = ?", userId)
       .toArray();
     return rows.length > 0;
+  }
+
+  private listBanned(): LiveBannedUser[] {
+    return this.sql
+      .exec(
+        `SELECT b.user_id AS user_id, n.display_name AS display_name
+         FROM banned_users b LEFT JOIN banned_names n ON n.user_id = b.user_id
+         ORDER BY b.banned_at DESC LIMIT ?`,
+        MAX_LISTED_BANS,
+      )
+      .toArray()
+      .map((r) => ({
+        userId: String(r.user_id),
+        displayName: r.display_name ? String(r.display_name) : "Whiteboard User",
+      }));
+  }
+
+  /** The host learns after each welcome who is banned; without bans there is nothing to send. */
+  private sendBanListToHost(ws: WebSocketLike, att: PeerAttachment): void {
+    if (!att.isHost) return;
+    const users = this.listBanned();
+    if (users.length > 0) this.sendTo(ws, { t: "ban_list", users });
+  }
+
+  /** Disconnects a user, frees their locks and ends their membership. A ban is recorded by the caller. */
+  private removeUser(userId: string, reason: string): void {
+    this.sql.exec("DELETE FROM room_members WHERE user_id = ?", userId);
+    const heldLocks = this.sql
+      .exec("SELECT object_id FROM locks WHERE user_id = ?", userId)
+      .toArray();
+    if (heldLocks.length > 0) {
+      this.sql.exec("DELETE FROM locks WHERE user_id = ?", userId);
+      for (const row of heldLocks) {
+        this.broadcast({
+          t: "lock_state",
+          objectId: String(row.object_id),
+          ownerUserId: "",
+          ownerName: "",
+          granted: false,
+          expiresAt: 0,
+        });
+      }
+    }
+    for (const sock of this.ctx.getWebSockets()) {
+      const att = sock.deserializeAttachment() as PeerAttachment | null;
+      if (!att || att.replaced || att.userId !== userId) continue;
+      sock.serializeAttachment({ ...att, replaced: true });
+      try {
+        sock.close(LIVE_CLOSE_CODES.FORBIDDEN, reason);
+      } catch {
+        // Ignore close errors.
+      }
+      this.broadcast({
+        t: "presence",
+        event: "left",
+        peer: {
+          userId: att.userId,
+          displayName: att.displayName,
+          avatarUrl: att.avatarUrl,
+          color: att.color,
+          isHost: att.isHost,
+        },
+      });
+    }
   }
 
   private isMember(userId: string): boolean {
@@ -854,7 +927,7 @@ export class LiveRoom {
       const isHost = userId === hostUserId;
 
       if (this.isBanned(userId)) {
-        return this.rejectWsWithCode(LIVE_CLOSE_CODES.FORBIDDEN, "You were removed from this room");
+        return this.rejectWsWithCode(LIVE_CLOSE_CODES.FORBIDDEN, "The host banned you from this room.");
       }
       if (this.isLocked() && !isHost) {
         return this.rejectWsWithCode(LIVE_CLOSE_CODES.FORBIDDEN, "This room is locked");
@@ -920,6 +993,7 @@ export class LiveRoom {
       const lastSeq = this.getMetaInt("last_seq", 0);
       const welcome = this.buildWelcomeMessage(attachment, sinceSeq, lastSeq, now);
       this.sendTo(server, welcome);
+      this.sendBanListToHost(server, attachment);
 
       if (!replacedSocket) {
         this.broadcast(
@@ -1086,6 +1160,7 @@ export class LiveRoom {
           now,
         );
         this.sendTo(ws, welcome);
+        this.sendBanListToHost(ws, att);
         return;
       }
 
@@ -1359,63 +1434,42 @@ export class LiveRoom {
           return;
         }
 
-        if (msg.action === "kick_user") {
+        if (
+          msg.action === "kick_user" ||
+          msg.action === "ban_user" ||
+          msg.action === "unban_user"
+        ) {
           const targetId = msg.userId ?? "";
           if (!targetId || targetId === att.userId) {
             this.sendTo(ws, {
               t: "error",
               code: "invalid_data",
-              message: "Cannot kick the host",
+              message: "The host cannot be removed",
             });
             return;
           }
-          this.sql.exec(
-            "INSERT OR REPLACE INTO banned_users (user_id, banned_at) VALUES (?, ?)",
-            targetId,
-            now,
-          );
-          this.sql.exec("DELETE FROM room_members WHERE user_id = ?", targetId);
-
-          // Release target locks
-          const heldLocks = this.sql
-            .exec("SELECT object_id FROM locks WHERE user_id = ?", targetId)
-            .toArray();
-          if (heldLocks.length > 0) {
-            this.sql.exec("DELETE FROM locks WHERE user_id = ?", targetId);
-            for (const row of heldLocks) {
-              this.broadcast({
-                t: "lock_state",
-                objectId: String(row.object_id),
-                ownerUserId: "",
-                ownerName: "",
-                granted: false,
-                expiresAt: 0,
-              });
-            }
+          if (msg.action === "kick_user") {
+            this.removeUser(targetId, "The host removed you from this room. You can join again with the code.");
+            return;
           }
-
-          // Disconnect target immediately
-          for (const sock of this.ctx.getWebSockets()) {
-            const sAtt = sock.deserializeAttachment() as PeerAttachment | null;
-            if (!sAtt || sAtt.replaced || sAtt.userId !== targetId) continue;
-            sock.serializeAttachment({ ...sAtt, replaced: true });
-            try {
-              sock.close(LIVE_CLOSE_CODES.FORBIDDEN, "Removed by host");
-            } catch {
-              // Ignore close errors.
-            }
-            this.broadcast({
-              t: "presence",
-              event: "left",
-              peer: {
-                userId: sAtt.userId,
-                displayName: sAtt.displayName,
-                avatarUrl: sAtt.avatarUrl,
-                color: sAtt.color,
-                isHost: sAtt.isHost,
-              },
-            });
+          if (msg.action === "ban_user") {
+            const name = this.activePeers().find((p) => p.userId === targetId)?.displayName ?? "";
+            this.sql.exec(
+              "INSERT OR REPLACE INTO banned_users (user_id, banned_at) VALUES (?, ?)",
+              targetId,
+              now,
+            );
+            this.sql.exec(
+              "INSERT OR REPLACE INTO banned_names (user_id, display_name) VALUES (?, ?)",
+              targetId,
+              name,
+            );
+            this.removeUser(targetId, "The host banned you from this room.");
+          } else {
+            this.sql.exec("DELETE FROM banned_users WHERE user_id = ?", targetId);
+            this.sql.exec("DELETE FROM banned_names WHERE user_id = ?", targetId);
           }
+          this.sendTo(ws, { t: "ban_list", users: this.listBanned() });
           return;
         }
 

@@ -64,8 +64,8 @@ private:
 
     QVector<LiveOp> m_outbox;
 
-    // Cursor throttling (~220 ms and > 4 screen px movement)
-    int m_cursorThrottleMs = 220;
+    // Cursor throttling (~50 ms and > 4 screen px movement)
+    int m_cursorThrottleMs = 50;
     double m_zoomHint = 1.0;
     QElapsedTimer m_cursorElapsed;
     QTimer m_cursorFlushTimer;

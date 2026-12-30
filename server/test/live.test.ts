@@ -355,7 +355,8 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     const conflict = bobWs2.drainMessages()[0];
     expect(conflict).toMatchObject({ t: "error", code: "conflict", clientOpId: "bob-conflict" });
 
-    // Host kicks & bans Bob -> Bob closed with 4003 and cannot rejoin
+    // Host only kicks Bob -> Bob closed with 4003, no ban list, and he can join again
+    aliceWs.drainMessages();
     await liveRoomsNs.sendFromClient(code, aliceWs, {
       t: "host_control",
       action: "kick_user",
@@ -363,6 +364,35 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     });
     expect(bobWs2.closed).toBe(true);
     expect(bobWs2.closeCode).toBe(LIVE_CLOSE_CODES.FORBIDDEN);
+    expect(new TextEncoder().encode(bobWs2.closeReason ?? "").length).toBeLessThanOrEqual(123);
+    const afterKick = aliceWs.drainMessages();
+    expect(afterKick.some((m) => m.t === "presence" && m.event === "left")).toBe(true);
+    expect(afterKick.some((m) => m.t === "ban_list")).toBe(false);
+    const bobWs3 = await connectWs(code, "bob");
+    expect(bobWs3.closed).toBe(false);
+
+    // Only the host can kick, ban or unban
+    bobWs3.drainMessages();
+    for (const action of ["kick_user", "ban_user", "unban_user"] as const) {
+      await liveRoomsNs.sendFromClient(code, bobWs3, { t: "host_control", action, userId: "user_alice" });
+      expect(bobWs3.drainMessages()[0]).toMatchObject({ t: "error", code: "forbidden" });
+    }
+    // ... and never themselves
+    aliceWs.drainMessages();
+    await liveRoomsNs.sendFromClient(code, aliceWs, { t: "host_control", action: "ban_user", userId: "user_alice" });
+    expect(aliceWs.drainMessages()[0]).toMatchObject({ t: "error", code: "invalid_data" });
+
+    // Host bans Bob -> Bob closed with 4003 and cannot rejoin
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "host_control",
+      action: "ban_user",
+      userId: "user_bob",
+    });
+    expect(bobWs3.closed).toBe(true);
+    expect(bobWs3.closeCode).toBe(LIVE_CLOSE_CODES.FORBIDDEN);
+    const banList = aliceWs.drainMessages().find((m) => m.t === "ban_list");
+    expect(banList).toMatchObject({ t: "ban_list", users: [{ userId: "user_bob" }] });
+    if (banList?.t === "ban_list") expect(banList.users[0]?.displayName).toBeTruthy();
 
     const bobRetry = await connectWs(code, "bob");
     expect(bobRetry.closed).toBe(true);
@@ -385,6 +415,21 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     expect(rejoinWelcome.t).toBe("welcome");
     expect(rejoinWelcome.hostUserId).toBe("user_alice");
     expect(rejoinWelcome.locked).toBe(true);
+
+    // The ban list comes again after a reconnect, and unbanning lets Bob back in
+    await liveRoomsNs.closeFromClient(code, aliceRejoin);
+    const aliceAgain = await connectWs(code, "alice");
+    expect(aliceAgain.drainMessages().map((m) => m.t)).toEqual(["welcome", "ban_list"]);
+    await liveRoomsNs.sendFromClient(code, aliceAgain, { t: "host_control", action: "set_locked", value: false });
+    aliceAgain.drainMessages();
+    await liveRoomsNs.sendFromClient(code, aliceAgain, {
+      t: "host_control",
+      action: "unban_user",
+      userId: "user_bob",
+    });
+    expect(aliceAgain.drainMessages()).toEqual([{ t: "ban_list", users: [] }]);
+    const bobBack = await connectWs(code, "bob");
+    expect(bobBack.closed).toBe(false);
   });
 
   it("handles asset upload, post-end 10-minute grace window, and B2 purge on cleanup alarm", async () => {
@@ -472,6 +517,7 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     await liveRoomsNs.sendFromClient(code, aliceWs, {
       t: "live_ink",
       reset: true,
+      from: 0,
       origin: [1, 2],
       texture: 1,
       color: 0xff112233,
@@ -484,6 +530,7 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     if (bobInk?.t === "live_ink") {
       expect(bobInk.userId).toBe("user_alice");
       expect(bobInk.reset).toBe(true);
+      expect(bobInk.from).toBe(0);
       expect(bobInk.points).toEqual(points);
     }
 

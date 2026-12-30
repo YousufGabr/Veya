@@ -196,6 +196,27 @@ private slots:
         QCOMPARE(inkMsg->chunk.texture, chunk.texture);
         QCOMPARE(inkMsg->chunk.color, chunk.color);
         QCOMPARE(inkMsg->chunk.points, chunk.points);
+        QCOMPARE(inkMsg->chunk.from, -1);                   // older apps do not send it
+        chunk.reset = false;
+        chunk.from = 7;
+        const auto decNext = decodeLiveServerMessage(encodeLiveServerMessage(LiveInkMsg{chunk}));
+        QVERIFY(decNext);
+        QCOMPARE(std::get<LiveInkMsg>(*decNext.value).chunk, chunk);   // with origin and style, for late joiners
+
+        // Kick, ban and unban, and the list the host gets
+        const auto action = [](LiveHostAction a) {
+            const QCborMap m = QCborValue::fromCbor(encodeLiveHostControl(a, std::nullopt, QStringLiteral("user_bob"))).toMap();
+            return m.value(QLatin1String("action")).toString() + u' ' + m.value(QLatin1String("userId")).toString();
+        };
+        QCOMPARE(action(LiveHostAction::KickUser), QStringLiteral("kick_user user_bob"));
+        QCOMPARE(action(LiveHostAction::BanUser), QStringLiteral("ban_user user_bob"));
+        QCOMPARE(action(LiveHostAction::UnbanUser), QStringLiteral("unban_user user_bob"));
+        const QVector<LiveBannedUser> banned{{QStringLiteral("user_bob"), QStringLiteral("Bob")}, {QStringLiteral("user_eve"), {}}};
+        const auto decBans = decodeLiveServerMessage(encodeLiveServerMessage(LiveBanListMsg{banned}));
+        QVERIFY(decBans);
+        QCOMPARE(std::get<LiveBanListMsg>(*decBans.value).users, banned);
+        QVERIFY(!decodeLiveServerMessage(QCborValue(QCborMap{{QStringLiteral("t"), QStringLiteral("ban_list")},
+                                                             {QStringLiteral("users"), 3}}).toCbor()));
 
         LiveInkChunk doneChunk;
         doneChunk.userId = QStringLiteral("user_alice");
@@ -308,8 +329,19 @@ private slots:
         QVERIFY(tx->inks[0].reset);
         QCOMPARE(tx->inks[0].points.size(), 2);
 
-        ink.stroke.points.append(InkPoint{8.f, 9.f, 0.6f});
+        QCOMPARE(tx->inks[0].from, 0);
+
+        // The first point is final, the second has been calculated again, and the last one is only predicted
+        ink.stablePoints = 1;
         session.sendLiveInk(ink);
+        ink.stroke.points[1] = InkPoint{5.f, 4.f, 0.5f};
+        ink.stroke.points.append(InkPoint{8.f, 9.f, 0.6f});
+        ink.stroke.points.append(InkPoint{99.f, 99.f, 0.6f});
+        ink.predictedPoints = 1;
+        session.sendLiveInk(ink);
+        // While ink is sent, the pointer needs no messages of its own
+        session.sendCursor(QPointF(18, 29), ToolId::Draw);
+        QCOMPARE(tx->cursors.size(), 1);
         QElapsedTimer t;
         t.start();
         while (tx->inks.size() < 2 && t.elapsed() < 500) {
@@ -317,10 +349,24 @@ private slots:
         }
         QCOMPARE(tx->inks.size(), 2);
         QVERIFY(!tx->inks[1].reset);
-        QCOMPARE(tx->inks[1].points.size(), 1);
-        session.clearLiveInk();
+        QCOMPARE(tx->inks[1].from, 0);
+        QCOMPARE(tx->inks[1].points.size(), 3);
+        QCOMPARE(tx->inks[1].stablePoints, 1);
+        ink.stablePoints = 2;
+        ink.predictedPoints = 0;
+        session.sendLiveInk(ink);
+        t.restart();
+        while (tx->inks.size() < 3 && t.elapsed() < 500) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
         QCOMPARE(tx->inks.size(), 3);
-        QVERIFY(tx->inks[2].done);
+        QCOMPARE(tx->inks[2].from, 1);
+        QCOMPARE(tx->inks[2].points.size(), 3);
+        session.clearLiveInk();
+        QCOMPARE(tx->inks.size(), 4);
+        QVERIFY(tx->inks[3].done);
+        session.sendCursor(QPointF(30, 30), ToolId::Draw);
+        QCOMPARE(tx->cursors.size(), 2);
 
         // Mergeable op coalescing: 3 rapid edits with same mergeKey produce 1 outgoing op
         const ObjectPtr o1 = wbtest::emoji({1, 1});

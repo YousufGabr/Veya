@@ -23,7 +23,8 @@ class BoardController final : public QObject {
     Q_PROPERTY(bool liveEnded READ liveEnded NOTIFY liveChanged)
     Q_PROPERTY(QString liveStatus READ liveStatus NOTIFY liveChanged)
     Q_PROPERTY(QVariantList livePeers READ livePeers NOTIFY livePeersChanged)
-    Q_PROPERTY(QVariantList liveCursors READ liveCursors NOTIFY liveOverlaysChanged)
+    Q_PROPERTY(QVariantList liveCursors READ liveCursors NOTIFY liveCursorsChanged)
+    Q_PROPERTY(QVariantList liveBanned READ liveBanned NOTIFY liveBannedChanged)
     Q_PROPERTY(QVariantList liveLocks READ liveLocks NOTIFY liveOverlaysChanged)
     Q_PROPERTY(bool liveCopying READ liveCopying NOTIFY liveChanged)
     Q_PROPERTY(QVariantList shareLinks READ shareLinks NOTIFY shareLinksChanged)
@@ -82,6 +83,7 @@ public:
     QString liveStatus() const;
     QVariantList livePeers() const;
     QVariantList liveCursors() const;
+    QVariantList liveBanned() const;
     QVariantList liveLocks() const;
     bool liveCopying() const { return m_liveCopying; }
     QVariantList shareLinks() const { return m_shareLinks; }
@@ -137,6 +139,8 @@ public:
     Q_INVOKABLE void setLiveReadOnly(bool readOnly);
     Q_INVOKABLE void setLiveLocked(bool locked);
     Q_INVOKABLE void kickLivePeer(const QString& userId);
+    Q_INVOKABLE void banLivePeer(const QString& userId);
+    Q_INVOKABLE void unbanLiveUser(const QString& userId);
     Q_INVOKABLE void endLiveRoom();
     Q_INVOKABLE void jumpToPeer(const QString& userId);
     Q_INVOKABLE void copyLiveRoomToLocal();
@@ -147,7 +151,9 @@ signals:
     void previewBoardChanged();
     void liveChanged();
     void livePeersChanged();
-    void liveOverlaysChanged();
+    void liveOverlaysChanged();                        // includes the pointers
+    void liveCursorsChanged();
+    void liveBannedChanged();
     void liveNotice(QString message);
     void liveExited(QString message);
     void liveCopiedToLocal(QString localBoardId, bool replaced);

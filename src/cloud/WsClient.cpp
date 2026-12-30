@@ -245,6 +245,7 @@ void WsClient::processHandshake() {
     }
 
     m_state = State::Open;
+    m_socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);  // small updates must not wait for each other
     emit connected();
 }
 

@@ -5,6 +5,7 @@
 #include "UiTest.h"
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
 #include <QSignalSpy>
 
 using namespace wb;
@@ -33,6 +34,8 @@ class MockUiLiveTransport final : public ILiveTransport {
 public:
     QVector<LiveOp> sentOps;
     QVector<LiveHostAction> sentHostActions;
+    QStringList hostTargets;
+    QVector<LiveBannedUser> banned;
     QVector<ObjectId> acquiredLocks;
     QVector<ObjectId> releasedLocks;
     bool readOnly = true;
@@ -47,14 +50,22 @@ public:
     void sendCursor(QPointF, ToolId) override {}
     void sendLockAcquire(ObjectId id) override { acquiredLocks.append(id); }
     void sendLockRelease(ObjectId id) override { releasedLocks.append(id); }
-    void sendHostControl(LiveHostAction action, std::optional<bool> value, const QString&) override {
+    void sendHostControl(LiveHostAction action, std::optional<bool> value, const QString& userId) override {
         sentHostActions.append(action);
+        hostTargets.append(userId);
         if (action == LiveHostAction::SetReadOnly) {
             readOnly = value.value_or(true);
             emit serverMessageReceived(LiveRoomSettingsMsg{readOnly, locked, title});
         } else if (action == LiveHostAction::SetLocked) {
             locked = value.value_or(false);
             emit serverMessageReceived(LiveRoomSettingsMsg{readOnly, locked, title});
+        } else if (action == LiveHostAction::KickUser || action == LiveHostAction::BanUser) {
+            emit serverMessageReceived(LivePresenceMsg{false, LivePeer{userId, QStringLiteral("Bob"), {}, 0xff16a34a, false}});
+            if (action == LiveHostAction::BanUser) banned.append({userId, QStringLiteral("Bob")});
+            if (action == LiveHostAction::BanUser) emit serverMessageReceived(LiveBanListMsg{banned});
+        } else if (action == LiveHostAction::UnbanUser) {
+            banned.removeIf([&](const auto& b) { return b.userId == userId; });
+            emit serverMessageReceived(LiveBanListMsg{banned});
         } else if (action == LiveHostAction::EndRoom) {
             emit serverMessageReceived(LiveRoomEndedMsg{QStringLiteral("host_ended"),
                                                         QDateTime::currentMSecsSinceEpoch() + 600'000});
@@ -161,6 +172,117 @@ private slots:
         const int boardsBefore = int(t.services.library->boards().size());
         QMetaObject::invokeMethod(boardObj, "copyLiveRoomToLocal");
         QTRY_COMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+        NO_WARNINGS;
+    }
+
+    void kickBanWithQuestionAndUnban() {
+        UiTest t;
+        QObject* boardObj = singleton(t, "Board");
+        auto* appCtrl = qobject_cast<AppController*>(singleton(t, "App"));
+        QVERIFY(boardObj && appCtrl);
+        auto transport = std::make_shared<MockUiLiveTransport>();
+        auto session = std::make_shared<LiveSession>(std::make_shared<MockUiLiveAssets>(), transport);
+        const LivePeer alice{QStringLiteral("user_alice"), QStringLiteral("Alice"), {}, 0xff2563eb, true};
+        const LivePeer bob{QStringLiteral("user_bob"), QStringLiteral("Bob"), {}, 0xff16a34a, false};
+        LiveWelcomeMsg w;
+        w.code = QStringLiteral("K1CK-2345");
+        w.sessionId = QStringLiteral("s_kick");
+        w.userId = w.hostUserId = alice.userId;
+        w.title = QStringLiteral("Kick Room");
+        w.styleCbor = encodeStyle(BoardStyle{0xffffffff, Pattern::Dots, 32});
+        w.readOnly = false;
+        w.peers = {alice, bob};
+        session->applyServerMessage(w);
+        appCtrl->openLiveSession(session);
+        QTRY_VERIFY(boardObj->property("isLiveRoom").toBool());
+        t.settle(200);
+
+        // Kick: at once, without a question, and no ban
+        QVERIFY(t.click(QStringLiteral("livePeersBtn")));
+        QVERIFY(t.opened(QStringLiteral("livePeersPopup")));
+        QCOMPARE(t.layoutProblems(), QString());
+        t.window->grabWindow().save(qEnvironmentVariable("WB_LIVE_SHOTS", QDir::tempPath()) + QStringLiteral("/live-peers.png"));
+        QVERIFY(t.click(QStringLiteral("kickPeerBtn_user_bob")));
+        QCOMPARE(transport->sentHostActions, QVector<LiveHostAction>{LiveHostAction::KickUser});
+        QCOMPARE(transport->hostTargets, QStringList{bob.userId});
+        QCOMPARE(boardObj->property("livePeers").toList().size(), 1);
+        QVERIFY(boardObj->property("liveBanned").toList().isEmpty());
+
+        // Ban: asks first, and "Cancel" does nothing
+        emit transport->serverMessageReceived(LivePresenceMsg{true, bob});
+        t.settle();
+        QVERIFY(t.click(QStringLiteral("banPeerBtn_user_bob")));
+        QVERIFY(t.opened(QStringLiteral("banConfirmDialog")));
+        QCOMPARE(t.layoutProblems(), QString());
+        t.window->grabWindow().save(qEnvironmentVariable("WB_LIVE_SHOTS", QDir::tempPath()) + QStringLiteral("/live-ban-question.png"));
+        QCOMPARE(transport->sentHostActions.size(), 1);
+        QVERIFY(t.click(QStringLiteral("cancelBan")));
+        QTRY_VERIFY(!t.popup(QStringLiteral("banConfirmDialog"))->property("visible").toBool());
+        QCOMPARE(transport->sentHostActions.size(), 1);
+
+        QVERIFY(t.click(QStringLiteral("livePeersBtn")));
+        QVERIFY(t.opened(QStringLiteral("livePeersPopup")));
+        QVERIFY(t.click(QStringLiteral("banPeerBtn_user_bob")));
+        QVERIFY(t.opened(QStringLiteral("banConfirmDialog")));
+        QVERIFY(t.click(QStringLiteral("confirmBan")));
+        QTRY_VERIFY(!t.popup(QStringLiteral("banConfirmDialog"))->property("visible").toBool());
+        QCOMPARE(transport->sentHostActions.last(), LiveHostAction::BanUser);
+        QCOMPARE(transport->hostTargets.last(), bob.userId);
+        QCOMPARE(boardObj->property("liveBanned").toList().size(), 1);
+
+        // Unban from the list under the participants
+        QVERIFY(t.click(QStringLiteral("livePeersBtn")));
+        QVERIFY(t.opened(QStringLiteral("livePeersPopup")));
+        QCOMPARE(t.layoutProblems(), QString());
+        t.window->grabWindow().save(qEnvironmentVariable("WB_LIVE_SHOTS", QDir::tempPath()) + QStringLiteral("/live-banned.png"));
+        QVERIFY(t.click(QStringLiteral("unbanBtn_user_bob")));
+        QCOMPARE(transport->sentHostActions.last(), LiveHostAction::UnbanUser);
+        QVERIFY(boardObj->property("liveBanned").toList().isEmpty());
+        NO_WARNINGS;
+    }
+
+    void pointerFollowsInkAndIsNotRebuilt() {
+        UiTest t;
+        QObject* boardObj = singleton(t, "Board");
+        auto* appCtrl = qobject_cast<AppController*>(singleton(t, "App"));
+        QVERIFY(boardObj && appCtrl);
+        auto transport = std::make_shared<MockUiLiveTransport>();
+        auto session = std::make_shared<LiveSession>(std::make_shared<MockUiLiveAssets>(), transport);
+        const QString bob = QStringLiteral("user_bob");
+        LiveWelcomeMsg w;
+        w.code = QStringLiteral("M0VE-2345");
+        w.sessionId = QStringLiteral("s_move");
+        w.userId = w.hostUserId = QStringLiteral("user_alice");
+        w.title = QStringLiteral("Moving Room");
+        w.styleCbor = encodeStyle(BoardStyle{0xffffffff, Pattern::Dots, 32});
+        w.readOnly = false;
+        w.peers = {LivePeer{w.userId, QStringLiteral("Alice"), {}, 0xff2563eb, true},
+                   LivePeer{bob, QStringLiteral("Bob"), {}, 0xff16a34a, false}};
+        session->applyServerMessage(w);
+        appCtrl->openLiveSession(session);
+        QTRY_VERIFY(boardObj->property("isLiveRoom").toBool());
+        emit transport->serverMessageReceived(LiveCursorMsg{LiveCursor{bob, {0, 0}, ToolId::Draw}});
+        t.settle(100);
+        QQuickItem* overlay = t.find(QStringLiteral("remoteCursorsOverlay"));
+        QVERIFY(overlay);
+        const auto pointer = [&]() -> QQuickItem* {
+            for (QQuickItem* i : overlay->childItems()) if (!i->inherits("QQuickRepeater")) return i;
+            return nullptr;
+        };
+        const QPointer<QQuickItem> first = pointer();
+        QVERIFY(first);
+        const double x0 = first->x();
+
+        // Bob draws: only ink arrives, and his pointer goes along
+        LiveInkChunk c;
+        c.userId = bob;
+        c.reset = true;
+        c.from = 0;
+        for (int i = 0; i <= 20; ++i) c.points << InkPoint{float(i * 5), 0.f, 0.5f};
+        emit transport->serverMessageReceived(LiveInkMsg{c});
+        const double zoom = t.canvas()->view().zoom;
+        QTRY_VERIFY(first && std::abs(first->x() - (x0 + 100 * zoom)) < 0.5);
+        QCOMPARE(pointer(), first.data());                  // still the same item
         NO_WARNINGS;
     }
 

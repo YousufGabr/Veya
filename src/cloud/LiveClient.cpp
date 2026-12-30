@@ -243,7 +243,7 @@ void LiveClient::sendCursor(QPointF boardPos, ToolId tool) {
 
 void LiveClient::sendLiveInk(const LiveInkChunk& chunk) {
     if (m_disconnectedByUser || m_roomEnded || !m_ws || !m_ws->isOpen()) return;
-    if (!chunk.done) {
+    if (!chunk.done) {                      // the others take the pointer from the end of the ink
         m_hasPendingCursor = false;
         m_cursorFlushTimer.stop();
         m_cursorElapsed.restart();
@@ -253,11 +253,6 @@ void LiveClient::sendLiveInk(const LiveInkChunk& chunk) {
 
 void LiveClient::sendLivePreview(const LivePreviewUpdate& preview) {
     if (m_disconnectedByUser || m_roomEnded || !m_ws || !m_ws->isOpen()) return;
-    if (preview.kind != LivePreviewKind::Clear) {
-        m_hasPendingCursor = false;
-        m_cursorFlushTimer.stop();
-        m_cursorElapsed.restart();
-    }
     m_ws->sendBinary(encodeLivePreview(preview));
 }
 

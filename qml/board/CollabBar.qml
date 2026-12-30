@@ -130,7 +130,7 @@ Row {
         name: qsTr("Live Room")
 
         Column {
-            width: 268
+            width: 300
             spacing: 8
 
             Row {
@@ -185,7 +185,7 @@ Row {
                             }
 
                             WMenuRow {
-                                width: parent.width - 32 - (kickBtn.visible ? kickBtn.width + 8 : 0)
+                                width: parent.width - 32 - (kickBtn.visible ? kickBtn.width + banBtn.width + 16 : 0)
                                 height: 32
                                 anchors.verticalCenter: parent.verticalCenter
                                 enabled: !modelData.isMe
@@ -212,10 +212,79 @@ Row {
                                 visible: Board.isLiveHost && !modelData.isMe && !Board.liveEnded
                                 width: 28; height: 28
                                 anchors.verticalCenter: parent.verticalCenter
-                                iconName: "close"
-                                iconColor: Theme.danger
-                                hint: qsTr("Kick & ban from room")
+                                iconName: "kick"
+                                iconColor: Theme.accent
+                                hint: qsTr("Kick %1 (can join again)").arg(modelData.displayName)
                                 onClicked: Board.kickLivePeer(modelData.userId)
+                            }
+
+                            WIconButton {
+                                id: banBtn
+                                objectName: "banPeerBtn_" + modelData.userId
+                                visible: kickBtn.visible
+                                width: 28; height: 28
+                                anchors.verticalCenter: parent.verticalCenter
+                                iconName: "ban"
+                                iconColor: Theme.danger
+                                hint: qsTr("Ban %1").arg(modelData.displayName)
+                                onClicked: {
+                                    banConfirm.userId = modelData.userId
+                                    banConfirm.userName = modelData.displayName
+                                    peersPopup.close()
+                                    banConfirm.open()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Banned people, for the host
+            Column {
+                objectName: "liveBannedList"
+                visible: Board.isLiveHost && !Board.liveEnded && Board.liveBanned.length > 0
+                width: parent.width
+                spacing: 4
+
+                Rectangle { width: parent.width; height: 1; color: Theme.line }
+                WLabel {
+                    text: qsTr("Banned (%1)").arg(Board.liveBanned.length)
+                    font.weight: Font.DemiBold
+                }
+                Flickable {
+                    width: parent.width
+                    height: Math.min(contentHeight, 4 * 34)
+                    contentHeight: bannedRows.height
+                    clip: contentHeight > height
+                    interactive: contentHeight > height
+                    boundsBehavior: Flickable.StopAtBounds
+                    Column {
+                        id: bannedRows
+                        width: parent.width
+                        Repeater {
+                            model: Board.liveBanned
+                            delegate: Item {
+                                id: bannedRow
+                                required property var modelData
+                                width: parent.width
+                                height: 34
+                                Text {
+                                    anchors { left: parent.left; right: unbanBtn.left; leftMargin: 4; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                                    text: bannedRow.modelData.displayName || qsTr("Whiteboard User")
+                                    color: Theme.text
+                                    font.pixelSize: Theme.fontSize
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                }
+                                WButton {
+                                    id: unbanBtn
+                                    objectName: "unbanBtn_" + bannedRow.modelData.userId
+                                    anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                                    height: 28
+                                    text: qsTr("Unban")
+                                    Accessible.name: qsTr("Unban %1").arg(bannedRow.modelData.displayName)
+                                    onClicked: Board.unbanLiveUser(bannedRow.modelData.userId)
+                                }
                             }
                         }
                     }
@@ -274,5 +343,29 @@ Row {
                 }
             }
         }
+    }
+
+    WDialog {
+        id: banConfirm
+        objectName: "banConfirmDialog"
+        property string userId
+        property string userName
+        title: qsTr("Ban “%1”?").arg(userName)
+        WLabel {
+            width: parent.width
+            text: qsTr("They leave the room now and cannot join again. You can unban them later under Participants.")
+        }
+        buttons: [
+            WButton { objectName: "cancelBan"; text: qsTr("Cancel"); onClicked: banConfirm.close() },
+            WButton {
+                objectName: "confirmBan"
+                danger: true
+                text: qsTr("Ban")
+                onClicked: {
+                    banConfirm.close()
+                    Board.banLivePeer(banConfirm.userId)
+                }
+            }
+        ]
     }
 }
