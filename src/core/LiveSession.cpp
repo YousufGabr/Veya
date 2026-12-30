@@ -8,7 +8,7 @@ namespace {
 
 constexpr int LockRenewIntervalMs = 10'000;
 constexpr int LockPruneIntervalMs = 3'000;
-constexpr int LiveGestureThrottleMs = 50;
+constexpr int LiveGestureThrottleMs = 100;
 constexpr int MotionStepMs = 8;             // the canvas and the interface draw at most once per frame anyway
 constexpr int OpCoalesceMs = 150;
 constexpr qint64 RemoteGestureStaleMs = 6'000;

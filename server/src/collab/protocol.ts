@@ -18,6 +18,7 @@ export const MAX_OBJECT_CBOR_BYTES = 256 * 1024;
 export const MAX_ID_CHARS = 64;
 export const MAX_COORD_ABS = 1e9;
 export const MAX_LIVE_INK_BYTES = 60_000;
+export const MAX_CURSOR_PATH_BYTES = 512; // up to 32 little-endian float64 (x, y) pairs
 export const MAX_PREVIEW_OBJECTS = 50;
 export const MAX_PREVIEW_TOTAL_BYTES = 131_072;
 export const MAX_PREVIEW_IDS = 500;
@@ -135,6 +136,7 @@ export type ClientMessage =
       x: number;
       y: number;
       tool: number;
+      path?: Uint8Array;
     }
   | {
       t: "lock_acquire";
@@ -216,6 +218,7 @@ export type ServerMessage =
       x: number;
       y: number;
       tool: number;
+      path?: Uint8Array;
     }
   | {
       t: "presence";
@@ -633,7 +636,22 @@ export function decodeClientMessage(
       const y = asFiniteNumber(decoded.y, -MAX_COORD_ABS, MAX_COORD_ABS, "y");
       const tool = asSafeNonNegInt(decoded.tool, "tool");
       if (tool > 20) throw new ProtocolError("tool out of range");
-      return { t: "cursor", x, y, tool };
+      const msg: Extract<ClientMessage, { t: "cursor" }> = { t: "cursor", x, y, tool };
+      if (decoded.path !== undefined) {
+        const path = asBytes(decoded.path, MAX_CURSOR_PATH_BYTES, "path");
+        if (path.byteLength === 0 || path.byteLength % 16 !== 0) {
+          throw new ProtocolError("cursor.path must be a non-empty multiple of 16 bytes");
+        }
+        const view = new DataView(path.buffer, path.byteOffset, path.byteLength);
+        for (let off = 0; off < path.byteLength; off += 8) {
+          const v = view.getFloat64(off, true);
+          if (!Number.isFinite(v) || Math.abs(v) > MAX_COORD_ABS) {
+            throw new ProtocolError("cursor.path coordinate out of range");
+          }
+        }
+        msg.path = path;
+      }
+      return msg;
     }
 
     case "lock_acquire": {

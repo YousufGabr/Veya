@@ -64,14 +64,15 @@ private:
 
     QVector<LiveOp> m_outbox;
 
-    // Cursor throttling (~50 ms and > 4 screen px movement)
-    int m_cursorThrottleMs = 50;
+    // Cursor throttling (~100 ms with full path and > 4 screen px movement)
+    int m_cursorThrottleMs = 100;
     double m_zoomHint = 1.0;
     QElapsedTimer m_cursorElapsed;
     QTimer m_cursorFlushTimer;
     bool m_hasPendingCursor = false;
     QPointF m_pendingCursorPos;
     ToolId m_pendingCursorTool = ToolId::Select;
+    QVector<QPointF> m_pendingCursorPath;
     bool m_hasSentCursor = false;
     QPointF m_lastSentCursorPos;
     ToolId m_lastSentCursorTool = ToolId::Select;

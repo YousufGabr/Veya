@@ -425,12 +425,48 @@ QByteArray encodeLiveOp(const LiveOp& op) {
     return QCborValue(m).toCbor();
 }
 
-QByteArray encodeLiveCursor(QPointF boardPos, ToolId tool) {
+QByteArray encodeCursorPath(const QVector<QPointF>& path) {
+    const qsizetype n = std::min(path.size(), MaxLiveCursorPathPoints);
+    QByteArray out(n * 16, Qt::Uninitialized);
+    char* dst = out.data();
+    for (qsizetype i = 0; i < n; ++i) {
+        qToLittleEndian<double>(path[i].x(), dst);
+        qToLittleEndian<double>(path[i].y(), dst + 8);
+        dst += 16;
+    }
+    return out;
+}
+
+QVector<QPointF> decodeCursorPath(const QByteArray& bytes) {
+    if (bytes.isEmpty() || bytes.size() % 16 != 0 || bytes.size() > MaxLiveCursorPathBytes) {
+        throw Bad{"path"};
+    }
+    const qsizetype count = bytes.size() / 16;
+    QVector<QPointF> out;
+    out.reserve(count);
+    const char* src = bytes.constData();
+    for (qsizetype i = 0; i < count; ++i) {
+        const double x = qFromLittleEndian<double>(src);
+        const double y = qFromLittleEndian<double>(src + 8);
+        if (!std::isfinite(x) || !std::isfinite(y)
+            || std::abs(x) > MaxLiveCoord || std::abs(y) > MaxLiveCoord) {
+            throw Bad{"path"};
+        }
+        out.append(QPointF(x, y));
+        src += 16;
+    }
+    return out;
+}
+
+QByteArray encodeLiveCursor(QPointF boardPos, ToolId tool, const QVector<QPointF>& path) {
     QCborMap m;
     m.insert(QStringLiteral("t"), QStringLiteral("cursor"));
     m.insert(QStringLiteral("x"), boardPos.x());
     m.insert(QStringLiteral("y"), boardPos.y());
     m.insert(QStringLiteral("tool"), int(tool));
+    if (path.size() >= 2) {
+        m.insert(QStringLiteral("path"), encodeCursorPath(path));
+    }
     return QCborValue(m).toCbor();
 }
 
@@ -556,6 +592,9 @@ QByteArray encodeLiveServerMessage(const LiveServerMsg& msg) {
             m.insert(QStringLiteral("x"), v.cursor.boardPos.x());
             m.insert(QStringLiteral("y"), v.cursor.boardPos.y());
             m.insert(QStringLiteral("tool"), int(v.cursor.tool));
+            if (v.cursor.path.size() >= 2) {
+                m.insert(QStringLiteral("path"), encodeCursorPath(v.cursor.path));
+            }
         } else if constexpr (std::is_same_v<T, LiveInkMsg>) {
             m = encodeLiveInkFields(v.chunk);
             m.insert(QStringLiteral("t"), QStringLiteral("live_ink"));
@@ -705,6 +744,9 @@ Result<LiveServerMsg> decodeLiveServerMessage(const QByteArray& bytes, qsizetype
                 finiteField(m, "y", -MaxLiveCoord, MaxLiveCoord));
             const qint64 tool = intField(m, "tool", 0, int(ToolId::Arrow));
             c.cursor.tool = ToolId(tool);
+            if (m.contains(QLatin1String("path")) && !m.value(QLatin1String("path")).isUndefined()) {
+                c.cursor.path = decodeCursorPath(bytesField(m, "path", MaxLiveCursorPathBytes, false));
+            }
             return {LiveServerMsg{std::move(c)}, {}};
         }
 

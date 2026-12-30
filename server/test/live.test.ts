@@ -1056,4 +1056,64 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     });
     expect(aliceWs.drainMessages()[0]).toEqual({ t: "ack", clientOpId: "legacy-op-1", seq: 1 });
   });
+
+  it("validates and relays buffered cursor paths ephemerally", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Cursor Path Room",
+      readOnly: false,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+    const aliceWs = await connectWs(code, "alice");
+    const bobWs = await connectWs(code, "bob");
+    aliceWs.drainMessages();
+    bobWs.drainMessages();
+
+    const path = new Uint8Array(32); // 2 float64 (x, y) pairs
+    const dv = new DataView(path.buffer);
+    dv.setFloat64(0, 10, true);
+    dv.setFloat64(8, 20, true);
+    dv.setFloat64(16, 50, true);
+    dv.setFloat64(24, 60, true);
+
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "cursor",
+      x: 50,
+      y: 60,
+      tool: 0,
+      path,
+    });
+    const relayed = bobWs.drainMessages()[0];
+    expect(relayed).toEqual({
+      t: "cursor",
+      userId: "user_alice",
+      x: 50,
+      y: 60,
+      tool: 0,
+      path,
+    });
+
+    // Reject bad byte length, NaN, and oversized path (> 512 bytes)
+    expect(() =>
+      decodeClientMessage(
+        encodeClientMessage({ t: "cursor", x: 0, y: 0, tool: 0, path: new Uint8Array(10) }),
+        1024,
+      ),
+    ).toThrow(ProtocolError);
+
+    const nanPath = new Uint8Array(16);
+    new DataView(nanPath.buffer).setFloat64(0, Number.NaN, true);
+    expect(() =>
+      decodeClientMessage(
+        encodeClientMessage({ t: "cursor", x: 0, y: 0, tool: 0, path: nanPath }),
+        1024,
+      ),
+    ).toThrow(ProtocolError);
+
+    expect(() =>
+      decodeClientMessage(
+        encodeClientMessage({ t: "cursor", x: 0, y: 0, tool: 0, path: new Uint8Array(528) }),
+        2048,
+      ),
+    ).toThrow(ProtocolError);
+  });
 });

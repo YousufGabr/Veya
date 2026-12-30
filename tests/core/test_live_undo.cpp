@@ -557,6 +557,29 @@ private slots:
         QVERIFY(session.document().object(s1->id) != nullptr);
         QVERIFY(session.document().object(s2->id) == nullptr);
     }
+
+    void cursorPathCodecRoundTripAndValidation() {
+        LiveCursor c;
+        c.userId = QStringLiteral("user_alice");
+        c.boardPos = QPointF(50.5, 60.25);
+        c.tool = ToolId::Draw;
+        c.path = {QPointF(10.0, 20.0), QPointF(30.0, 20.0), QPointF(50.5, 60.25)};
+        const auto dec = decodeLiveServerMessage(encodeLiveServerMessage(LiveCursorMsg{c}));
+        QVERIFY(dec);
+        const auto* cm = std::get_if<LiveCursorMsg>(&*dec.value);
+        QVERIFY(cm != nullptr);
+        QCOMPARE(cm->cursor, c);
+
+        // Malformed cursor path (not multiple of 16 bytes) rejected
+        QCborMap bad;
+        bad.insert(QStringLiteral("t"), QStringLiteral("cursor"));
+        bad.insert(QStringLiteral("userId"), QStringLiteral("u1"));
+        bad.insert(QStringLiteral("x"), 1.0);
+        bad.insert(QStringLiteral("y"), 2.0);
+        bad.insert(QStringLiteral("tool"), 0);
+        bad.insert(QStringLiteral("path"), QByteArray(12, '\0'));
+        QVERIFY(!decodeLiveServerMessage(QCborValue(bad).toCbor()));
+    }
 };
 
 WB_TEST_MAIN(LiveUndoAndCodecTest)

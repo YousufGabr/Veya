@@ -182,6 +182,7 @@ struct LiveCursor {
     QString userId;
     QPointF boardPos;
     ToolId tool = ToolId::Select;
+    QVector<QPointF> path;
     bool operator==(const LiveCursor&) const = default;
 };
 

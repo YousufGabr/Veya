@@ -59,7 +59,7 @@ private slots:
         m.step(0);
         m.ink(chunk(bob, 0, 11, 5, true), 10);
         qsizetype before = 0;
-        for (qint64 now = 10; now < 120; now += 8) {
+        for (qint64 now = 10; now < 160; now += 8) {
             const auto f = m.step(now);
             const auto ink = m.ink(bob);
             QVERIFY(ink && ink->stroke.points.size() >= before && ink->stablePoints <= ink->stroke.points.size());
@@ -122,6 +122,22 @@ private slots:
         QCOMPARE(m.liftedIds(bob), ids);
         m.endLift(bob);
         QVERIFY(m.step(508).lifts.isEmpty());
+    }
+
+    void cursorFollowsCurvedPathAt100ms() {
+        LiveMotion m;
+        // Initial position at (0, 0)
+        m.cursor({bob, {0, 0}, ToolId::Draw}, 0);
+        m.step(0);
+        // 100 ms later, send an L-shaped path (0,0) -> (50,0) -> (50,50)
+        m.cursor({bob, {50, 50}, ToolId::Draw, {{0, 0}, {50, 0}, {50, 50}}}, 100);
+        // At midpoint (~57.5 ms into the 115 ms glide), pointer must be at the corner (50, 0), not cutting to (25, 25)
+        m.step(158);
+        const QPointF mid = m.cursors().first().boardPos;
+        QVERIFY2(std::hypot(mid.x() - 50.0, mid.y() - 0.0) < 2.0,
+                 qPrintable(QStringLiteral("expected near (50, 0), got (%1, %2)").arg(mid.x()).arg(mid.y())));
+        m.step(400);
+        QCOMPARE(m.cursors().first().boardPos, QPointF(50, 50));
     }
 };
 

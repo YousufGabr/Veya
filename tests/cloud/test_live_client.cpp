@@ -330,6 +330,23 @@ private slots:
         QCOMPARE(srv.receivedClientMsgs.at(msgsBeforeCursor + 2).value(QLatin1String("t")).toString(),
                  QStringLiteral("live_preview"));
 
+        // 6b. At 100 ms throttle, intermediate cursor points are buffered into 1 message with packed "path"
+        client->setCursorThrottleMs(100);
+        client->setZoomHint(1.0);
+        QTest::qWait(120);
+        const int beforeBatch = srv.receivedClientMsgs.size();
+        // First call flushes immediately (sets 100 ms timer); next 3 moves buffer into 1 single batched frame
+        client->sendCursor(QPointF(0, 0), ToolId::Draw);
+        client->sendCursor(QPointF(20, 0), ToolId::Draw);
+        client->sendCursor(QPointF(40, 0), ToolId::Draw);
+        client->sendCursor(QPointF(40, 40), ToolId::Draw);
+        QVERIFY(waitUntil([&] { return srv.receivedClientMsgs.size() >= beforeBatch + 2; }, 500));
+        QTest::qWait(30);
+        QCOMPARE(srv.receivedClientMsgs.size(), beforeBatch + 2);
+        const QCborMap batchedCursor = srv.receivedClientMsgs.at(beforeBatch + 1);
+        QCOMPARE(batchedCursor.value(QLatin1String("t")).toString(), QStringLiteral("cursor"));
+        QCOMPARE(batchedCursor.value(QLatin1String("path")).toByteArray().size(), 3 * 16);
+
         // 7. Host ends room -> session becomes ended & local read-only, keeping document intact
         QSignalSpy endedSpy(session.get(), &ILiveSession::roomEnded);
         srv.sendServerMsg(LiveRoomEndedMsg{QStringLiteral("host_ended"), 1234567890});

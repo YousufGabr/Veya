@@ -19,6 +19,8 @@ inline constexpr qsizetype MaxLiveStyleBytes = 1024;
 inline constexpr qsizetype MaxLiveTitleChars = 120;
 inline constexpr qsizetype MaxLiveObjectCborBytes = 256 * 1024;
 inline constexpr qsizetype MaxLiveInkBytes = 60'000;
+inline constexpr qsizetype MaxLiveCursorPathPoints = 32;
+inline constexpr qsizetype MaxLiveCursorPathBytes = MaxLiveCursorPathPoints * 16;
 inline constexpr qsizetype MaxLivePreviewObjects = 50;
 inline constexpr qsizetype MaxLivePreviewTotalBytes = 131'072;
 inline constexpr qsizetype MaxLivePreviewIds = 500;
@@ -141,7 +143,7 @@ QByteArray encodeLiveHello(const QString& clientVersion,
                            std::optional<qint64> sinceSeq = std::nullopt,
                            const QString& deviceName = {});
 QByteArray encodeLiveOp(const LiveOp& op);
-QByteArray encodeLiveCursor(QPointF boardPos, ToolId tool);
+QByteArray encodeLiveCursor(QPointF boardPos, ToolId tool, const QVector<QPointF>& path = {});
 QByteArray encodeLiveInk(const LiveInkChunk& chunk);
 QByteArray encodeLivePreview(const LivePreviewUpdate& preview);
 QByteArray encodeLiveLockAcquire(ObjectId id);

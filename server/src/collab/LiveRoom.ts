@@ -1769,6 +1769,7 @@ export class LiveRoom {
             x: msg.x,
             y: msg.y,
             tool: msg.tool,
+            ...(msg.path ? { path: msg.path } : {}),
           },
           ws,
         );

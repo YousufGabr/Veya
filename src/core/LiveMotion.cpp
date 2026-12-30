@@ -5,8 +5,8 @@
 namespace wb {
 namespace {
 
-constexpr double UsualGapMs = 50, ShortestMs = 16, LongestMs = 120;
-constexpr double PauseMs = 250;                         // a longer gap says nothing about the rate
+constexpr double UsualGapMs = 100, ShortestMs = 16, LongestMs = 200;
+constexpr double PauseMs = 350;                         // a longer gap says nothing about the rate
 constexpr double Spare = 1.15;                          // a little late is smoother than a stop before each update
 constexpr qsizetype MaxInkPoints = 50'000;
 
@@ -41,17 +41,50 @@ QPointF LiveMotion::tip(const LiveInk& ink, double index) {
     return ink.origin + QPointF(p[i].x + (p[j].x - p[i].x) * t, p[i].y + (p[j].y - p[i].y) * t);
 }
 
+QPointF LiveMotion::alongPath(const QVector<QPointF>& path, double t) {
+    if (path.isEmpty()) return {};
+    if (path.size() == 1 || t <= 0.0) return path.first();
+    if (t >= 1.0) return path.last();
+    double total = 0.0;
+    for (qsizetype i = 1; i < path.size(); ++i) {
+        total += std::hypot(path[i].x() - path[i - 1].x(), path[i].y() - path[i - 1].y());
+    }
+    if (total <= 1e-6) return path.last();
+    double target = t * total;
+    for (qsizetype i = 1; i < path.size(); ++i) {
+        const QPointF a = path[i - 1], b = path[i];
+        const double seg = std::hypot(b.x() - a.x(), b.y() - a.y());
+        if (target <= seg && seg > 1e-9) {
+            const double u = target / seg;
+            return QPointF(a.x() + (b.x() - a.x()) * u, a.y() + (b.y() - a.y()) * u);
+        }
+        target -= seg;
+    }
+    return path.last();
+}
+
 void LiveMotion::cursor(const LiveCursor& c, qint64 now) {
     Peer& p = m_peers[c.userId];
     if (p.ink) return;                                  // the pointer is where the ink ends
+    QVector<QPointF> pts;
+    const auto appendDistinct = [&pts](const QPointF& pt) {
+        if (pts.isEmpty() || std::hypot(pt.x() - pts.last().x(), pt.y() - pts.last().y()) > 1e-6) {
+            pts.append(pt);
+        }
+    };
     if (!p.cursor) {
-        p.cursor = c;
-        p.cursorFrom = c.boardPos;
+        const QPointF start = c.path.isEmpty() ? c.boardPos : c.path.first();
+        p.cursor = LiveCursor{c.userId, start, c.tool, {}};
+        appendDistinct(start);
     } else {
-        p.cursorFrom = p.cursor->boardPos;
         p.cursor->tool = c.tool;
+        appendDistinct(p.cursor->boardPos);
     }
-    p.cursorTo = c.boardPos;
+    if (!c.path.isEmpty()) {
+        for (const QPointF& pt : c.path) appendDistinct(pt);
+    }
+    appendDistinct(c.boardPos);
+    p.cursorPath = std::move(pts);
     p.cursorGlide.restart(now);
 }
 
@@ -86,9 +119,8 @@ void LiveMotion::endInk(const QString& userId, qint64 now) {
     it->ink.reset();
     it->inkNew = false;
     it->inkGlide = {};
-    if (!it->cursor) it->cursor = LiveCursor{userId, end, ToolId::Draw};
-    it->cursorFrom = it->cursor->boardPos;
-    it->cursorTo = end;
+    if (!it->cursor) it->cursor = LiveCursor{userId, end, ToolId::Draw, {}};
+    it->cursorPath = {it->cursor->boardPos, end};
     it->cursorGlide.restart(now);
 }
 
@@ -130,7 +162,7 @@ LiveMotion::Frame LiveMotion::step(qint64 now) {
             if (p.cursor != c) { p.cursor = c; f.cursors = true; }
             f.inks << it.key();
         } else if (p.cursor && p.cursorGlide.running) {
-            p.cursor->boardPos = p.cursorFrom + (p.cursorTo - p.cursorFrom) * p.cursorGlide.at(now);
+            p.cursor->boardPos = alongPath(p.cursorPath, p.cursorGlide.at(now));
             f.cursors = true;
         }
         if (!p.ids.isEmpty() && (p.liftNew || p.liftGlide.running)) {

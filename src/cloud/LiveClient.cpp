@@ -222,11 +222,26 @@ void LiveClient::setZoomHint(double zoom) {
 
 void LiveClient::sendCursor(QPointF boardPos, ToolId tool) {
     if (m_disconnectedByUser || m_roomEnded || !m_ws || !m_ws->isOpen()) return;
-    if (m_hasSentCursor && tool == m_lastSentCursorTool) {
-        const double dx = boardPos.x() - m_lastSentCursorPos.x();
-        const double dy = boardPos.y() - m_lastSentCursorPos.y();
+    const bool hasRef = !m_pendingCursorPath.isEmpty() || m_hasSentCursor;
+    const ToolId refTool = m_hasPendingCursor ? m_pendingCursorTool : m_lastSentCursorTool;
+    const QPointF refPos = !m_pendingCursorPath.isEmpty() ? m_pendingCursorPath.last() : m_lastSentCursorPos;
+    if (hasRef && tool == refTool) {
+        const double dx = boardPos.x() - refPos.x();
+        const double dy = boardPos.y() - refPos.y();
         const double minDeltaBoard = MinCursorDeltaPx / m_zoomHint;
         if (std::hypot(dx, dy) < minDeltaBoard) return;
+    }
+
+    m_pendingCursorPath.append(boardPos);
+    if (m_pendingCursorPath.size() > MaxLiveCursorPathPoints) {
+        QVector<QPointF> compacted;
+        compacted.reserve(MaxLiveCursorPathPoints);
+        const qsizetype lastIdx = m_pendingCursorPath.size() - 1;
+        for (qsizetype i = 0; i < MaxLiveCursorPathPoints; ++i) {
+            const qsizetype src = (i * lastIdx) / (MaxLiveCursorPathPoints - 1);
+            compacted.append(m_pendingCursorPath[src]);
+        }
+        m_pendingCursorPath = std::move(compacted);
     }
 
     m_pendingCursorPos = boardPos;
@@ -245,6 +260,7 @@ void LiveClient::sendLiveInk(const LiveInkChunk& chunk) {
     if (m_disconnectedByUser || m_roomEnded || !m_ws || !m_ws->isOpen()) return;
     if (!chunk.done) {                      // the others take the pointer from the end of the ink
         m_hasPendingCursor = false;
+        m_pendingCursorPath.clear();
         m_cursorFlushTimer.stop();
         m_cursorElapsed.restart();
     }
@@ -259,14 +275,16 @@ void LiveClient::sendLivePreview(const LivePreviewUpdate& preview) {
 void LiveClient::flushPendingCursor() {
     if (!m_hasPendingCursor || !m_ws || !m_ws->isOpen() || m_disconnectedByUser || m_roomEnded) {
         m_hasPendingCursor = false;
+        m_pendingCursorPath.clear();
         return;
     }
+    const QVector<QPointF> path = std::exchange(m_pendingCursorPath, {});
     m_hasPendingCursor = false;
     m_lastSentCursorPos = m_pendingCursorPos;
     m_lastSentCursorTool = m_pendingCursorTool;
     m_hasSentCursor = true;
     m_cursorElapsed.restart();
-    m_ws->sendBinary(encodeLiveCursor(m_pendingCursorPos, m_pendingCursorTool));
+    m_ws->sendBinary(encodeLiveCursor(m_pendingCursorPos, m_pendingCursorTool, path));
 }
 
 void LiveClient::sendLockAcquire(ObjectId id) {
@@ -292,6 +310,8 @@ void LiveClient::disconnectTransport() {
     m_pingTimer.stop();
     m_reconnectTimer.stop();
     m_cursorFlushTimer.stop();
+    m_hasPendingCursor = false;
+    m_pendingCursorPath.clear();
     if (m_ws) {
         m_ws->close(1000, QStringLiteral("Left room"));
     }

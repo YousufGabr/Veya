@@ -1,5 +1,5 @@
-// Plays what the others in a live room do at screen rate. The network brings about 20 updates a second; between
-// two of them the pointer, the ink and moved objects glide to the newest known state. Nothing is guessed ahead.
+// Plays what the others in a live room do at screen rate. The network brings about 10 updates a second; between
+// two of them the pointer (following its buffered path), the ink and moved objects glide to the newest known state. Nothing is guessed ahead.
 #pragma once
 #include "Cloud.h"
 #include <QHash>
@@ -36,14 +36,14 @@ private:
     // Takes about as long as the updates are apart, so that one ends when the next begins.
     struct Glide {
         qint64 start = 0, arrived = -1;
-        double apart = 50, length = 0;                  // ms
+        double apart = 100, length = 0;                 // ms
         bool running = false;
         void restart(qint64 now);
         double at(qint64 now);                          // 0 to 1
     };
     struct Peer {
         std::optional<LiveCursor> cursor;               // as shown
-        QPointF cursorFrom, cursorTo;
+        QVector<QPointF> cursorPath;
         Glide cursorGlide;
         std::optional<LiveInk> ink;                     // as received
         qsizetype inkBase = 0;                          // index in the sender's stroke of the first point here
@@ -56,6 +56,7 @@ private:
         Glide liftGlide;
     };
     static QPointF tip(const LiveInk&, double index);
+    static QPointF alongPath(const QVector<QPointF>& path, double t);
     QHash<QString, Peer> m_peers;
 };
 
