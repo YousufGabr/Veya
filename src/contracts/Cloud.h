@@ -273,7 +273,8 @@ public:
 
     virtual void ensureAllAssetsLoaded(std::function<void(CloudError)> cb) = 0;
     virtual void copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
-                             std::function<void(QUuid localId, CloudError)> cb) = 0;
+                             std::function<void(QUuid localId, CloudError)> cb,
+                             QUuid replaceLocalId = {}) = 0;
 
 signals:
     void connectionStateChanged();
@@ -342,7 +343,13 @@ public:
     // The copy keeps the background, but gets the default pens of this user.
     virtual void copyToLocal(const QString& gid, const QString& bid, IBoardLibrary&,
                              std::function<void(double)> progress,
-                             std::function<void(QUuid localId, CloudError)>) = 0;
+                             std::function<void(QUuid localId, CloudError)>,
+                             QUuid replaceLocalId = {}) = 0;
+    virtual QUuid copiedLocalBoardId(const QString& sourceKey) const { Q_UNUSED(sourceKey); return {}; }
+    virtual void recordCopiedLocalBoard(const QString& sourceKey, QUuid localBoardId) {
+        Q_UNUSED(sourceKey);
+        Q_UNUSED(localBoardId);
+    }
     virtual void deleteSharedBoard(const QString& gid, const QString& bid, std::function<void(CloudError)>) = 0;
     virtual QVector<BoardShareLink> linksForBoard(QUuid localBoardId) const = 0;
 

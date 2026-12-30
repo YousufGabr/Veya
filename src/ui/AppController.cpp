@@ -39,8 +39,9 @@ AppController::AppController(Services& s, WindowEvents& e, BoardController& b)
         if (m_board.isLiveRoom()) showHome();
         if (!msg.isEmpty()) say(msg);
     });
-    connect(&b, &BoardController::liveCopiedToLocal, this, [this](const QString& idStr) {
-        say(tr("Saved copy to My Boards."), tr("Open"), [this, idStr] { openLocalBoard(idStr); });
+    connect(&b, &BoardController::liveCopiedToLocal, this, [this](const QString& idStr, bool replaced) {
+        say(replaced ? tr("Replaced copy in My Boards.") : tr("Saved copy to My Boards."),
+            tr("Open"), [this, idStr] { openLocalBoard(idStr); });
     });
 }
 AppController::~AppController() = default;

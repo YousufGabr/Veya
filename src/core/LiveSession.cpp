@@ -471,11 +471,12 @@ void LiveSession::ensureAllAssetsLoaded(std::function<void(CloudError)> cb) {
 }
 
 void LiveSession::copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
-                              std::function<void(QUuid localId, CloudError)> cb) {
+                              std::function<void(QUuid localId, CloudError)> cb,
+                              QUuid replaceLocalId) {
     flushPendingMergedOp();
     const QPointer<LiveSession> guard(this);
     const QPointer<IBoardLibrary> libGuard(&library);
-    ensureAllAssetsLoaded([guard, libGuard, thumbnail, cb = std::move(cb)](CloudError err) mutable {
+    ensureAllAssetsLoaded([guard, libGuard, thumbnail, replaceLocalId, cb = std::move(cb)](CloudError err) mutable {
         if (err) {
             if (cb) cb(QUuid(), err);
             return;
@@ -485,7 +486,7 @@ void LiveSession::copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
             return;
         }
         BoardSnapshot snap = guard->m_document.snapshot();
-        snap.boardId = QUuid::createUuid();
+        snap.boardId = replaceLocalId.isNull() ? QUuid::createUuid() : replaceLocalId;
         snap.title = guard->m_info.title.isEmpty() ? QStringLiteral("Live Room") : guard->m_info.title;
         snap.pens.clear();  // IBoardLibrary::add fills the user's default pen preset
         snap.view = guard->m_viewport;
@@ -495,12 +496,14 @@ void LiveSession::copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
 
         const AssetMap allAssets = guard->m_assetStore ? guard->m_assetStore->allLoadedAssets() : AssetMap{};
         const QByteArray thumbPng = encodeThumbPng(thumbnail);
-        const auto added = libGuard->add(snap, allAssets, thumbPng);
-        if (!added) {
-            if (cb) cb(QUuid(), {CloudErrorCode::ServerError, added.error});
+        const auto saved = replaceLocalId.isNull()
+            ? libGuard->add(snap, allAssets, thumbPng)
+            : libGuard->replace(replaceLocalId, snap, allAssets, thumbPng);
+        if (!saved) {
+            if (cb) cb(QUuid(), {CloudErrorCode::ServerError, saved.error});
             return;
         }
-        if (cb) cb(*added.value, {});
+        if (cb) cb(*saved.value, {});
     });
 }
 

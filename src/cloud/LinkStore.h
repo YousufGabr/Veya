@@ -22,12 +22,17 @@ public:
     QVector<QUuid> removeByGroupId(const QString& groupId);
     QVector<QUuid> clear();
 
+    QUuid copiedBoardId(const QString& sourceKey) const;
+    void setCopiedBoardId(const QString& sourceKey, QUuid localBoardId);
+    void removeCopiedSource(const QString& sourceKey);
+
 private:
     void load();
     bool save() const;
 
     QString m_filePath;
     QHash<QUuid, QVector<BoardShareLink>> m_links;
+    QHash<QString, QUuid> m_copies;  // sourceKey ("shared:<bid>" or "live:<code>") -> localBoardId
 };
 
 }  // namespace wb

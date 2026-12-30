@@ -165,6 +165,7 @@ CloudConfig CloudConfig::fromEnvironment() {
     const QString envApi = qEnvironmentVariable("WB_API_URL");
     cfg.apiBaseUrl = trimTrailingSlash(envApi.isEmpty() ? QStringLiteral(WB_CLOUD_API_URL) : envApi);
     cfg.clerk = ClerkConfig::fromEnvironment();
+    cfg.linkStorePath = qEnvironmentVariable("WB_CLOUD_LINKS_PATH");
     return cfg;
 }
 
@@ -1083,7 +1084,8 @@ void CloudService::openPreview(const QString& gid, const QString& bid,
 
 void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLibrary& library,
                                std::function<void(double)> progress,
-                               std::function<void(QUuid, CloudError)> cb) {
+                               std::function<void(QUuid, CloudError)> cb,
+                               QUuid replaceLocalId) {
     QPointer<IBoardLibrary> libPtr(&library);
     if (progress) progress(0.05);
     sendApiJson(
@@ -1091,7 +1093,7 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
         QStringLiteral("/v1/groups/%1/boards/%2/download").arg(encodeSegment(gid), encodeSegment(bid)),
         {},
         std::nullopt,
-        [this, libPtr, progress = std::move(progress), cb = std::move(cb)](QJsonObject resp, int, CloudError err) mutable {
+        [this, bid, replaceLocalId, libPtr, progress = std::move(progress), cb = std::move(cb)](QJsonObject resp, int, CloudError err) mutable {
             if (err) {
                 if (cb) cb({}, err);
                 return;
@@ -1137,7 +1139,7 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
                 [progress](double p) {
                     if (progress) progress(0.05 + 0.90 * qBound(0.0, p, 1.0));
                 },
-                [self, libPtr, thumbUrl, progress, cb = std::move(cb)](BoardSnapshot snap, AssetMap verifiedAssets, CloudError dlErr) mutable {
+                [self, bid, replaceLocalId, libPtr, thumbUrl, progress, cb = std::move(cb)](BoardSnapshot snap, AssetMap verifiedAssets, CloudError dlErr) mutable {
                     if (dlErr) {
                         if (cb) cb({}, dlErr);
                         return;
@@ -1146,25 +1148,29 @@ void CloudService::copyToLocal(const QString& gid, const QString& bid, IBoardLib
                         if (cb) cb({}, {CloudErrorCode::Cancelled, QStringLiteral("Board library is no longer available.")});
                         return;
                     }
-                    // Clear boardId so IBoardLibrary::add assigns a fresh independent local UUIDv7.
-                    snap.boardId = QUuid{};
+                    snap.boardId = replaceLocalId;     // null -> IBoardLibrary::add assigns a fresh independent local UUIDv7
                     snap.pens.clear();                 // the library then takes the default pens of this user
                     const qint64 now = QDateTime::currentMSecsSinceEpoch();
                     snap.created = now;
                     snap.modified = now;
 
-                    auto finishAdd = [libPtr, snap = std::move(snap), verifiedAssets = std::move(verifiedAssets), progress, cb](const QByteArray& thumbBytes) mutable {
+                    auto finishAdd = [self, bid, replaceLocalId, libPtr, snap = std::move(snap), verifiedAssets = std::move(verifiedAssets), progress, cb](const QByteArray& thumbBytes) mutable {
                         if (!libPtr) {
                             if (cb) cb({}, {CloudErrorCode::Cancelled, QStringLiteral("Board library is no longer available.")});
                             return;
                         }
-                        const auto added = libPtr->add(snap, verifiedAssets, thumbBytes);
-                        if (!added) {
-                            if (cb) cb({}, {CloudErrorCode::ServerError, added.error});
+                        const auto saved = replaceLocalId.isNull()
+                            ? libPtr->add(snap, verifiedAssets, thumbBytes)
+                            : libPtr->replace(replaceLocalId, snap, verifiedAssets, thumbBytes);
+                        if (!saved) {
+                            if (cb) cb({}, {CloudErrorCode::ServerError, saved.error});
                             return;
                         }
+                        if (self) {
+                            self->recordCopiedLocalBoard(QStringLiteral("shared:%1").arg(bid), *saved.value);
+                        }
                         if (progress) progress(1.0);
-                        if (cb) cb(*added.value, {});
+                        if (cb) cb(*saved.value, {});
                     };
 
                     if (!self || !thumbUrl.isValid()) {
@@ -1215,6 +1221,14 @@ void CloudService::deleteSharedBoard(const QString& gid, const QString& bid, std
                     }
                     if (cb) cb(err);
                 });
+}
+
+QUuid CloudService::copiedLocalBoardId(const QString& sourceKey) const {
+    return m_links->copiedBoardId(sourceKey);
+}
+
+void CloudService::recordCopiedLocalBoard(const QString& sourceKey, QUuid localBoardId) {
+    m_links->setCopiedBoardId(sourceKey, localBoardId);
 }
 
 QVector<BoardShareLink> CloudService::linksForBoard(QUuid localBoardId) const {

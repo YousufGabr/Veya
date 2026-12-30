@@ -751,6 +751,54 @@ private slots:
         QCOMPARE(int(frames), 0);
         NO_WARNINGS;
     }
+
+    void copySharedBoardConflictPrompt() {
+        UiTest t;
+        QVERIFY(t.cloud != nullptr);
+        t.cloud->seedUser(QStringLiteral("usr_copy"), QStringLiteral("Copy User"));
+        t.cloud->signInAs(QStringLiteral("usr_copy"));
+        const CloudGroup g = t.cloud->seedGroup(QStringLiteral("Copy Group"), QStringLiteral("usr_copy"));
+        const auto srcId = t.library->add(sampleBoard(t.services, QStringLiteral("Shared Original")), {});
+        QVERIFY(srcId);
+
+        QObject* cloud = singleton(t, "Cloud");
+        QVERIFY(QMetaObject::invokeMethod(cloud, "refreshGroups"));
+        QVERIFY(QMetaObject::invokeMethod(cloud, "shareLocalBoard",
+                                          Q_ARG(QString, srcId.value->toString(QUuid::WithoutBraces)),
+                                          Q_ARG(QStringList, QStringList{g.id})));
+        QTRY_VERIFY(!t.cloud->linksForBoard(*srcId.value).isEmpty());
+        const QString sharedBid = t.cloud->linksForBoard(*srcId.value).first().sharedBoardId;
+
+        const int boardsBefore = int(t.services.library->boards().size());
+        // First copy proceeds directly
+        QVERIFY(QMetaObject::invokeMethod(cloud, "copySharedBoard", Q_ARG(QString, g.id), Q_ARG(QString, sharedBid)));
+        QTRY_COMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+        const QUuid firstCopyId = t.services.library->boards().first().id;
+
+        // Second copy prompts
+        QVERIFY(QMetaObject::invokeMethod(cloud, "copySharedBoard", Q_ARG(QString, g.id), Q_ARG(QString, sharedBid)));
+        QVERIFY(t.opened(QStringLiteral("copyConflictDialog")));
+        QCOMPARE(t.layoutProblems(), QString());
+
+        // Cancel
+        QVERIFY(t.click(QStringLiteral("copyConflictCancel")));
+        QCOMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+
+        // Replace keeps count & id
+        QVERIFY(QMetaObject::invokeMethod(cloud, "copySharedBoard", Q_ARG(QString, g.id), Q_ARG(QString, sharedBid)));
+        QVERIFY(t.opened(QStringLiteral("copyConflictDialog")));
+        QVERIFY(t.click(QStringLiteral("copyConflictReplace")));
+        t.settle(150);
+        QCOMPARE(int(t.services.library->boards().size()), boardsBefore + 1);
+        QCOMPARE(t.services.library->boards().first().id, firstCopyId);
+
+        // Create another copy increments count
+        QVERIFY(QMetaObject::invokeMethod(cloud, "copySharedBoard", Q_ARG(QString, g.id), Q_ARG(QString, sharedBid)));
+        QVERIFY(t.opened(QStringLiteral("copyConflictDialog")));
+        QVERIFY(t.click(QStringLiteral("copyConflictNew")));
+        QTRY_COMPARE(int(t.services.library->boards().size()), boardsBefore + 2);
+        NO_WARNINGS;
+    }
 #endif
 };
 

@@ -48,4 +48,5 @@ T.ApplicationWindow {
     }
     FilePicker { id: files }
     ProblemDialog { files: files }
+    CopyConflictDialog {}
 }

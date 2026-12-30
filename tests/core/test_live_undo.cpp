@@ -356,6 +356,77 @@ private slots:
         const auto clearedArg = remoteInkSpy.at(1).at(1).value<std::optional<LiveInk>>();
         QVERIFY(!clearedArg.has_value());
     }
+
+    void copyToLocalSupportsReplaceInPlace() {
+        class StubAssetStore final : public ILiveAssetStore {
+        public:
+            AssetHash put(const QByteArray&, const QString&) override { return {}; }
+            QByteArray get(const AssetHash&) const override { return {}; }
+            QString mime(const AssetHash&) const override { return {}; }
+            void registerRemoteAssets(const QVector<ShareAssetMeta>&) override {}
+            void fetchAllMissing(std::function<void(CloudError)> cb) override { if (cb) cb({}); }
+            AssetMap allLoadedAssets() const override { return {}; }
+            QVector<ShareAssetMeta> takeNewlyAddedMetas() override { return {}; }
+        };
+        class RecordingLibrary final : public IBoardLibrary {
+        public:
+            QString folder() const override { return {}; }
+            QVector<BoardInfo> boards() const override { return {}; }
+            Result<QUuid> create(const QString&, const BoardStyle&, const QVector<PenProfile>&) override { return {}; }
+            Result<QUuid> add(const BoardSnapshot& s, const AssetMap&, const QByteArray&) override {
+                ++addCalls;
+                lastSnap = s;
+                return {s.boardId, {}};
+            }
+            Result<QUuid> replace(QUuid id, const BoardSnapshot& s, const AssetMap&, const QByteArray&) override {
+                ++replaceCalls;
+                lastReplacedId = id;
+                lastSnap = s;
+                return {id, {}};
+            }
+            OpenResult open(QUuid) override { return {}; }
+            Result<QUuid> openFile(const QString&) override { return {}; }
+            bool rename(QUuid, const QString&) override { return false; }
+            void remove(QUuid) override {}
+            void undoRemove(QUuid) override {}
+            void setFolder(const QString&, bool) override {}
+            std::optional<qint64> newestBackup(QUuid) const override { return {}; }
+            Result<QUuid> restoreBackup(QUuid) override { return {}; }
+            void shutdown() override {}
+            int addCalls = 0;
+            int replaceCalls = 0;
+            QUuid lastReplacedId;
+            BoardSnapshot lastSnap;
+        };
+
+        auto store = std::make_shared<StubAssetStore>();
+        LiveSession session(store, nullptr);
+        LiveWelcomeMsg w;
+        w.code = QStringLiteral("WXYZ-6789");
+        w.sessionId = QStringLiteral("s_copy");
+        w.userId = QStringLiteral("u_alice");
+        w.hostUserId = QStringLiteral("u_alice");
+        w.title = QStringLiteral("Live Copy Room");
+        w.readOnly = false;
+        w.peers = {LivePeer{QStringLiteral("u_alice"), QStringLiteral("Alice"), {}, 0xff0000ff, true}};
+        session.applyServerMessage(w);
+
+        RecordingLibrary lib;
+        QUuid firstId;
+        session.copyToLocal(lib, {}, [&](QUuid id, CloudError err) { QVERIFY(!err); firstId = id; });
+        QCOMPARE(lib.addCalls, 1);
+        QCOMPARE(lib.replaceCalls, 0);
+        QVERIFY(!firstId.isNull());
+
+        const QUuid targetId = QUuid::createUuid();
+        QUuid replacedId;
+        session.copyToLocal(lib, {}, [&](QUuid id, CloudError err) { QVERIFY(!err); replacedId = id; }, targetId);
+        QCOMPARE(lib.addCalls, 1);
+        QCOMPARE(lib.replaceCalls, 1);
+        QCOMPARE(lib.lastReplacedId, targetId);
+        QCOMPARE(replacedId, targetId);
+        QCOMPARE(lib.lastSnap.boardId, targetId);
+    }
 };
 
 WB_TEST_MAIN(LiveUndoAndCodecTest)

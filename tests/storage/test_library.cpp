@@ -1,5 +1,6 @@
 // The list of boards, removing, a second copy of the app, settings.
 #include "StorageTest.h"
+#include <QBuffer>
 using namespace wb;
 using namespace wbtest;
 class T : public QObject {
@@ -161,6 +162,49 @@ private slots:
         assets.insert(QByteArray(32, 'x'), {"wrong", QStringLiteral("image/png")});
         QVERIFY(!a.library.add(b, assets));
         QCOMPARE(a.library.boards().size(), 3);
+    }
+    void replacing() {
+        Place p;
+        App a(p);
+        AssetMap assets;
+        auto b = oneOfEach(assets);
+        const QUuid id = a.add(b, assets);
+        QCOMPARE(a.library.boards().size(), 1);
+        const QString oldPath = a.info(id).path;
+
+        // Open board cannot be replaced
+        {
+            const auto open = a.open(id);
+            QVERIFY(open);
+            QVERIFY(!a.library.replace(id, handwriting(2), {}));
+        }
+
+        // Replace preserves id, updates title, objects, and thumbnail
+        BoardSnapshot replacement = handwriting(5);
+        replacement.title = QStringLiteral("Replaced board");
+        QImage img(16, 16, QImage::Format_ARGB32);
+        img.fill(Qt::red);
+        QByteArray png;
+        QBuffer buf(&png);
+        QVERIFY(buf.open(QIODevice::WriteOnly) && img.save(&buf, "PNG"));
+        const auto res = a.library.replace(id, replacement, {}, png);
+        QVERIFY2(res, qPrintable(res.error));
+        QCOMPARE(*res.value, id);
+        QCOMPARE(a.library.boards().size(), 1);
+        QCOMPARE(a.info(id).title, QStringLiteral("Replaced board"));
+        QVERIFY(!a.info(id).thumbnail.isEmpty());
+        QVERIFY(!QFileInfo::exists(oldPath + QStringLiteral("-wal")));
+        QVERIFY(!QFileInfo::exists(oldPath + QStringLiteral("-shm")));
+        {
+            const auto s = a.open(id);
+            QVERIFY(s);
+            QCOMPARE(s->document().count(), 5);
+        }
+
+        // Missing or removed id fails
+        QVERIFY(!a.library.replace(newId(), replacement, {}));
+        a.library.remove(id);
+        QVERIFY(!a.library.replace(id, replacement, {}));
     }
     void openingFiles() {                                                // by a double-click in Explorer
         Place p, other;

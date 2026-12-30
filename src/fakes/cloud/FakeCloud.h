@@ -82,7 +82,10 @@ public:
                      std::function<void(std::shared_ptr<IBoardSession>, SharedBoard, CloudError)>) override;
     void copyToLocal(const QString& gid, const QString& bid, IBoardLibrary&,
                      std::function<void(double)> progress,
-                     std::function<void(QUuid localId, CloudError)>) override;
+                     std::function<void(QUuid localId, CloudError)>,
+                     QUuid replaceLocalId = {}) override;
+    QUuid copiedLocalBoardId(const QString& sourceKey) const override;
+    void recordCopiedLocalBoard(const QString& sourceKey, QUuid localBoardId) override;
     void deleteSharedBoard(const QString& gid, const QString& bid, std::function<void(CloudError)>) override;
     QVector<BoardShareLink> linksForBoard(QUuid localBoardId) const override;
 
@@ -168,6 +171,7 @@ private:
     QHash<QString, InviteEntry> m_invites;  // normalized code -> invite
     QHash<QString, StoredBoard> m_boards;   // sharedBoardId -> board
     QHash<QUuid, QVector<BoardShareLink>> m_links;
+    QHash<QString, QHash<QString, QUuid>> m_copies;  // userId -> (sourceKey -> localBoardId)
     QHash<QString, std::shared_ptr<FakeLiveRoom>> m_liveRooms;  // normalized code -> live room
     int m_maxActiveLiveRoomsPerUser = 3;
 };

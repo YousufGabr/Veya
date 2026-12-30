@@ -881,16 +881,36 @@ void CloudController::copyPreviewToLocal() {
 
 void CloudController::copySharedBoard(const QString& gid, const QString& bid) {
     if (!m_cloud || !signedIn() || gid.isEmpty() || bid.isEmpty() || m_transferActive) return;
-    beginTransfer(QStringLiteral("copy"), bid, tr("Copying to My Boards…"));
+    const QUuid existingId = m_cloud->copiedLocalBoardId(QStringLiteral("shared:%1").arg(bid));
+    if (!existingId.isNull()) {
+        const BoardInfo info = localBoard(existingId);
+        if (!info.id.isNull()) {
+            emit copyConflictDetected(gid, bid, info.id.toString(QUuid::WithoutBraces), info.title);
+            return;
+        }
+    }
+    performCopySharedBoard(gid, bid, {});
+}
+
+void CloudController::copySharedBoardResolved(const QString& gid, const QString& bid,
+                                              bool replaceExisting, const QString& existingLocalId) {
+    if (!m_cloud || !signedIn() || gid.isEmpty() || bid.isEmpty() || m_transferActive) return;
+    performCopySharedBoard(gid, bid, replaceExisting ? QUuid::fromString(existingLocalId) : QUuid{});
+}
+
+void CloudController::performCopySharedBoard(const QString& gid, const QString& bid, QUuid replaceLocalId) {
+    const bool replaced = !replaceLocalId.isNull();
+    const QString label = replaced ? tr("Replacing copy in My Boards…") : tr("Copying to My Boards…");
+    beginTransfer(QStringLiteral("copy"), bid, label);
     const int run = m_transferRun;
     QPointer<CloudController> self(this);
     m_cloud->copyToLocal(
         gid, bid, *m_services.library,
-        [self, run](double p) {
+        [self, run, label](double p) {
             if (!self || run != self->m_transferRun) return;
-            self->setTransfer(true, p, tr("Copying to My Boards…"));
+            self->setTransfer(true, p, label);
         },
-        [self, run](QUuid localId, CloudError err) {
+        [self, run, replaced](QUuid localId, CloudError err) {
             if (!self) return;
             if (run == self->m_transferRun) self->setTransfer(false, 0.0, {});
             if (err || localId.isNull()) {
@@ -898,11 +918,13 @@ void CloudController::copySharedBoard(const QString& gid, const QString& bid) {
                 return;
             }
             const QString idStr = localId.toString(QUuid::WithoutBraces);
-            self->m_app.say(tr("Copied to My Boards."), tr("Open"), [self, idStr]() {
+            self->m_app.say(replaced ? tr("Replaced copy in My Boards.") : tr("Copied to My Boards."),
+                            tr("Open"), [self, idStr]() {
                 if (self) self->m_app.openLocalBoard(idStr);
             });
             emit self->boardCopied(idStr);
-        });
+        },
+        replaceLocalId);
 }
 
 // ---- Live Collaboration Rooms

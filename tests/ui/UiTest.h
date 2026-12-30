@@ -59,6 +59,7 @@ public:
     }
     Result<QUuid> create(const QString& t, const BoardStyle& s, const QVector<PenProfile>& p) override { return real.create(t, s, p); }
     Result<QUuid> add(const BoardSnapshot& s, const AssetMap& a, const QByteArray& thumb = {}) override { return real.add(s, a, thumb); }
+    Result<QUuid> replace(QUuid id, const BoardSnapshot& s, const AssetMap& a, const QByteArray& thumb = {}) override { return real.replace(id, s, a, thumb); }
     OpenResult open(QUuid id) override {
         if (openDelayMs) QThread::msleep(ulong(openDelayMs));
         if (problem != OpenProblem::None) return {nullptr, problem, problemText};
@@ -171,6 +172,8 @@ public:
 
 struct UiTest {
     QTemporaryDir dir;                     // every test starts without boards and settings, also with the real storage
+    bool hadLinksPath = false;
+    QByteArray prevLinksPath;
     Services services;
     TestLibrary* library = nullptr;
     TestText* text = nullptr;
@@ -192,7 +195,11 @@ struct UiTest {
         s.library = library = s.make<TestLibrary>(*s.library);
         installInk(s); installRecognize(s); installText(s);
         s.textEditing = text = s.make<TestText>();
-        installContent(s); installRender(s); installEdit(s); installExport(s); installInput(s); installCloud(s);
+        installContent(s); installRender(s); installEdit(s); installExport(s); installInput(s);
+        hadLinksPath = qEnvironmentVariableIsSet("WB_CLOUD_LINKS_PATH");
+        prevLinksPath = qgetenv("WB_CLOUD_LINKS_PATH");
+        qputenv("WB_CLOUD_LINKS_PATH", dir.filePath(QStringLiteral("cloud-links.json")).toUtf8());
+        installCloud(s);
         s.exporter = exporter = s.make<TestExporter>(*s.exporter);
         s.router = router = s.make<TestRouter>(*s.router);
 #ifndef WB_REAL_CLOUD
@@ -203,7 +210,14 @@ struct UiTest {
         if (!early.isEmpty()) router->tell(early);
         start(size);
     }
-    ~UiTest() { engine.reset(); library->shutdown(); Modules::clear(); qInstallMessageHandler(g_previous); }
+    ~UiTest() {
+        engine.reset();
+        library->shutdown();
+        Modules::clear();
+        if (hadLinksPath) qputenv("WB_CLOUD_LINKS_PATH", prevLinksPath);
+        else qunsetenv("WB_CLOUD_LINKS_PATH");
+        qInstallMessageHandler(g_previous);
+    }
 
     void start(QSize size) {
         engine = std::make_unique<QQmlApplicationEngine>();

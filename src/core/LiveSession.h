@@ -114,7 +114,8 @@ public:
 
     void ensureAllAssetsLoaded(std::function<void(CloudError)> cb) override;
     void copyToLocal(IBoardLibrary& library, const QImage& thumbnail,
-                     std::function<void(QUuid localId, CloudError)> cb) override;
+                     std::function<void(QUuid localId, CloudError)> cb,
+                     QUuid replaceLocalId = {}) override;
 
 private:
     void onLocalDocumentChanged(const Command& delta);
