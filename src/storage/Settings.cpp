@@ -19,6 +19,7 @@ const QStringList Policies{"handwriting", "everything", "never"};
 const QStringList EraseModes{"normal", "object"};
 const QStringList Inputs{"automatic", "ink", "wintab"};
 const QStringList Actions{"select", "erase", "pan", "undo", "none"};
+const QStringList Sensitivities{"low", "normal", "high"};
 const QStringList Themes{"system", "light", "dark"};
 const QStringList Textures{"pen", "ink", "pencil", "highlighter"};
 const QStringList Patterns{"none", "dots", "grid", "lines"};
@@ -36,14 +37,16 @@ std::optional<QRgb> toColor(const QJsonValue& v) {
 QString idName(QUuid id) { return id.toString(QUuid::WithoutBraces); }
 bool within(double v, double lo, double hi) { return std::isfinite(v) && v >= lo && v <= hi; }
 
-bool isValid(const BackgroundPreset& p) { return within(p.style.spacing, 4, 1000); }
+bool isValid(const BackgroundPreset& p) { return within(p.style.spacing, 4, 1000) && within(p.style.opacity, 0, 1); }
 bool isValid(const PenPreset& p) {
     if (p.pens.isEmpty() || p.pens.size() > MaxPens) return false;
     return std::all_of(p.pens.begin(), p.pens.end(), [](const PenProfile& x) { return within(x.thickness, 0.001, 10000); });
 }
 QJsonObject toJson(const BackgroundPreset& p) {
-    return {{"id", idName(p.id)}, {"name", p.name}, {"background", colorName(p.style.background)},
-            {"pattern", name(p.style.pattern, Patterns)}, {"spacing", double(p.style.spacing)}};
+    QJsonObject o{{"id", idName(p.id)}, {"name", p.name}, {"background", colorName(p.style.background)},
+                  {"pattern", name(p.style.pattern, Patterns)}, {"spacing", double(p.style.spacing)}};
+    if (p.style.opacity > 0) o["opacity"] = double(p.style.opacity);
+    return o;
 }
 QJsonObject toJson(const PenPreset& p) {
     QJsonArray pens;
@@ -58,6 +61,7 @@ bool fromJson(const QJsonObject& o, BackgroundPreset& p) {
     p.style.background = toColor(o["background"]).value_or(p.style.background);
     read(o["pattern"], Patterns, p.style.pattern);
     p.style.spacing = float(o["spacing"].toDouble(32));
+    p.style.opacity = float(o["opacity"].toDouble(0));
     return true;
 }
 bool fromJson(const QJsonObject& o, PenPreset& p) {
@@ -170,6 +174,7 @@ void Settings::load() {
     read(m_file["mouseTool"], Tools, m_mouseTool);
     read(m_file["tabletTool"], Tools, m_tabletTool);
     m_scribbleToErase = m_file["scribbleToErase"].toBool(m_scribbleToErase);
+    read(m_file["scribbleSensitivity"], Sensitivities, m_scribbleSensitivity);
     m_exportPattern = m_file["exportPattern"].toBool(m_exportPattern);
     read(m_file["thicknessPolicy"], Policies, m_thicknessPolicy);
     read(m_file["theme"], Themes, m_theme);
@@ -205,6 +210,7 @@ bool Settings::save() {
     o["mouseTool"] = name(m_mouseTool, Tools);
     o["tabletTool"] = name(m_tabletTool, Tools);
     o["scribbleToErase"] = m_scribbleToErase;
+    o["scribbleSensitivity"] = name(m_scribbleSensitivity, Sensitivities);
     o["exportPattern"] = m_exportPattern;
     o["thicknessPolicy"] = name(m_thicknessPolicy, Policies);
     o["theme"] = name(m_theme, Themes);

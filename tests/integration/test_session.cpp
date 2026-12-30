@@ -167,7 +167,7 @@ private slots:
         QCOMPARE(contents(d), full);
 
         // ---- export
-        for (const auto& [f, name] : {std::pair(ExportFormat::Png, "a.png"), {ExportFormat::Jpg, "a.jpg"}, {ExportFormat::Svg, "a.svg"}, {ExportFormat::Pdf, "a.pdf"}}) {
+        for (const auto& [f, name] : {std::pair(ExportFormat::Png, "a.png"), {ExportFormat::Jpg, "a.jpg"}, {ExportFormat::Svg, "a.svg"}, {ExportFormat::Pdf, "a.pdf"}, {ExportFormat::Eps, "a.eps"}}) {
             QSignalSpy done(s.exporter, &IExporter::finished), failed(s.exporter, &IExporter::failed);
             s.exporter->start(a->board->session()->snapshot(), a->board->session()->assets(), {f, dir.filePath(QString::fromLatin1(name)), 1, false});
             QTRY_VERIFY_WITH_TIMEOUT(!done.isEmpty() || !failed.isEmpty(), 30000);

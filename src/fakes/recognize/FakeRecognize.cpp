@@ -13,7 +13,7 @@ struct Shapes final : IShapeRecognizer {
     RecognizedShape adjust(const RecognizedShape& s, QPointF, QPointF, bool) const override { return s; }
 };
 struct Scribble final : IScribbleDetector {
-    std::optional<QVector<ObjectId>> detect(const Object&, const Document&) const override { return {}; }
+    std::optional<QVector<ObjectId>> detect(const Object&, const Document&, ScribbleSensitivity) const override { return {}; }
 };
 }  // namespace
 void installRecognize(Services& s) {

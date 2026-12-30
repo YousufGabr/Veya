@@ -16,7 +16,7 @@ namespace wb::exporting {
 inline constexpr double UnitsPerInch = 96;            // one board unit is 0.75 points
 inline constexpr int MaxPixelsPerSide = 16384;
 inline constexpr double MaxPixels = 1e8;
-inline constexpr double MaxPdfPoints = 14400;         // 200 inches, the limit of Acrobat
+inline constexpr double MaxPdfPoints = 14400;         // 200 inches, the limit of Acrobat; Illustrator has nearly the same
 inline constexpr qsizetype GrainPoints = 3'000'000;   // pencil grain per file
 
 struct Job {
@@ -27,7 +27,7 @@ struct Job {
     ExportOptions options;
     ExportPlan plan;
     EmojiTable textEmoji;                 // emojis typed inside text
-    QHash<QString, QByteArray> emojiSvg;  // the files of all emojis needed, by code. For SVG and PDF
+    QHash<QString, QByteArray> emojiSvg;  // the files of all emojis needed, by code. For SVG, PDF and EPS
     std::atomic<bool> cancelled{false};
     std::atomic<double> fraction{0};
 
@@ -41,6 +41,16 @@ ExportPlan makePlan(const BoardSnapshot&, const ExportOptions&);
 QString writeRaster(Job&, QIODevice&);
 QString writeSvg(Job&, QIODevice&);
 QString writePdf(Job&, QIODevice&);
+QString writeEps(Job&, QIODevice&);
+
+inline QByteArray num(double v, int decimals = 3) {    // without needless zeros
+    QByteArray s = QByteArray::number(v, 'f', decimals);
+    if (s.contains('.')) {
+        while (s.endsWith('0')) s.chop(1);
+        if (s.endsWith('.')) s.chop(1);
+    }
+    return s == "-0" ? QByteArray("0") : s;
+}
 
 // Calls f(0) to f(n - 1) on the job's threads and waits.
 template <class F> void parallel(Job& job, qsizetype n, F f) {

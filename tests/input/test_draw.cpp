@@ -13,6 +13,7 @@ struct Plan {
     std::optional<PreviousLine> previous;
     bool keepProportions = false;
     std::optional<QVector<ObjectId>> scribble;
+    ScribbleSensitivity sensitivity = ScribbleSensitivity::Low;    // asked for last
 };
 struct Hold final : IHoldDetector {
     void reset() override { at = -1; }
@@ -43,7 +44,7 @@ struct Shapes final : IShapeRecognizer {
 };
 struct Scribble final : IScribbleDetector {
     explicit Scribble(Plan& x) : p(x) {}
-    std::optional<QVector<ObjectId>> detect(const Object&, const Document&) const override { return p.scribble; }
+    std::optional<QVector<ObjectId>> detect(const Object&, const Document&, ScribbleSensitivity s) const override { p.sensitivity = s; return p.scribble; }
     Plan& p;
 };
 struct Board : TestBoard {
@@ -198,6 +199,7 @@ private slots:
         for (const auto& o : before) QVERIFY(b.doc().object(o->id));
         b.doc().undo();                                           // then the scribble
         QCOMPARE(b.doc().count(), 3);
+        QCOMPARE(b.plan.sensitivity, ScribbleSensitivity::Normal);
         b.services.settings->setScribbleToErase(false);
         b.draw({-60, -10}, {60, 50});
         QCOMPARE(b.doc().count(), 4);

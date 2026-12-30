@@ -18,14 +18,6 @@ constexpr double Tolerance = 0.02;                    // board units
 constexpr double PdfPageScale = 300 / UnitsPerInch;   // pixels per unit
 constexpr double MaxPictureSide = 10000;
 
-QByteArray num(double v, int decimals = 3) {
-    QByteArray s = QByteArray::number(v, 'f', decimals);
-    if (s.contains('.')) {
-        while (s.endsWith('0')) s.chop(1);
-        if (s.endsWith('.')) s.chop(1);
-    }
-    return s == "-0" ? QByteArray("0") : s;
-}
 QByteArray color(QRgb c) { return QColor(c).name().toLatin1(); }
 
 QByteArray escaped(const QString& s) {

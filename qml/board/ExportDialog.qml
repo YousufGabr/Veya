@@ -21,7 +21,7 @@ WDialog {
             objectName: "exportFormat"
             width: parent.width
             name: qsTr("Format")
-            options: [{ value: "png", text: "PNG" }, { value: "jpg", text: "JPG" }, { value: "svg", text: "SVG" }, { value: "pdf", text: "PDF" }]
+            options: [{ value: "png", text: "PNG" }, { value: "jpg", text: "JPG" }, { value: "svg", text: "SVG" }, { value: "pdf", text: "PDF" }, { value: "eps", text: "EPS" }]
             value: Exports.format
             onChosen: v => Exports.format = v
         }

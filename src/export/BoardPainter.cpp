@@ -35,8 +35,7 @@ QVector<ShadowStep> shadowOf(const NoteData& n) {
 double shadowStepOpacity() { return 1 - std::pow(1 - ShadowOpacity, 1.0 / ShadowSteps); }
 
 PatternLook patternLook(const BoardStyle& s) {
-    // The same as on the canvas at 100 %, where dots are stronger than lines.
-    const int alpha = qRound((isDark(s.background) ? 50 : 40) * (s.pattern == Pattern::Dots ? 1.6 : 1));
+    const int alpha = qRound(255 * patternOpacity(s));         // the same as on the canvas at 100 %
     return {isDark(s.background) ? QColor(255, 255, 255, alpha) : QColor(0, 0, 0, alpha)};
 }
 
@@ -120,7 +119,7 @@ void BoardPainter::background(QPainter& p, const QRectF& area, bool pattern) con
     if (!pattern || m_style.pattern == Pattern::None || s <= 0) return;
     // Only pictures can be too small for the pattern; a PDF can be enlarged.
     const bool pixels = p.device()->devType() == QInternal::Image;
-    if (pixels && s * std::abs(t.m22()) < MinPatternPixels) return;
+    if (pixels && s * std::hypot(t.m21(), t.m22()) < MinPatternPixels) return;
     const PatternLook look = patternLook(m_style);
     p.save();
     const double left = std::ceil(area.left() / s) * s, top = std::ceil(area.top() / s) * s;   // multiples from the board's origin
@@ -185,7 +184,7 @@ void BoardPainter::drawText(QPainter& p, const Object& o) const {
     }
 }
 
-void BoardPainter::draw(QPainter& p, const Object& o, const QPainterPath& ink, bool blend) const {
+void BoardPainter::draw(QPainter& p, const Object& o, const QPainterPath& ink, bool blend, bool shadow) const {
     p.save();
     p.setTransform(worldTransform(o), true);
     if (const auto look = inkLook(o)) {
@@ -195,7 +194,7 @@ void BoardPainter::draw(QPainter& p, const Object& o, const QPainterPath& ink, b
     } else if (o.type() == ObjectType::TextBox || o.type() == ObjectType::Note) {
         if (const auto* n = o.as<NoteData>()) {
             const QColor shade = QColor::fromRgbF(0, 0, 0, float(shadowStepOpacity()));
-            for (const auto& s : shadowOf(*n)) {
+            for (const auto& s : shadow ? shadowOf(*n) : QVector<ShadowStep>()) {
                 QPainterPath path;
                 path.addRoundedRect(s.rect, s.radius, s.radius);
                 p.fillPath(path, shade);

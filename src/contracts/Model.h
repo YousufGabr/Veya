@@ -38,6 +38,7 @@ enum class EraseMode : quint8 { Normal, Object };
 enum class ThicknessPolicy : quint8 { HandwritingOnly, Everything, Never };
 enum class ToolId : quint8 { Select, Draw, Erase, Pan, Text, Note, Emoji, Shape, Arrow };
 enum class PenAction : quint8 { Select, Erase, Pan, Undo, None };
+enum class ScribbleSensitivity : quint8 { Low, Normal, High };   // how easily a scribble erases
 enum class ThemeMode : quint8 { System, Light, Dark };   // colors of the interface
 enum class TabletInput : quint8 { Automatic, WindowsInk, WinTab };
 
@@ -129,6 +130,7 @@ struct BoardStyle {
     QRgb background = 0xffffffff;
     Pattern pattern = Pattern::None;
     float spacing = 32;
+    float opacity = 0;         // of the pattern, up to 1. 0 = automatic: faint, depending on background and pattern
     bool operator==(const BoardStyle&) const = default;
 };
 struct Viewport {
@@ -171,6 +173,7 @@ bool isErasable(ObjectType, EraseMode);              // Image and PdfPage: alway
 QVector<QPolygonF> arrowHeads(const ShapeData&);     // filled outlines, local coordinates; the first point is the tip
 double maxWidthFactor(Texture);                      // widest line = thickness * this
 bool isDark(QRgb background);                        // highlighter: lighten instead of darken
+double patternOpacity(const BoardStyle&);             // above 0 to 1, with "automatic" worked out
 // The color a highlighter is drawn with. On dark boards bright colors are toned down, or light writing under them could
 // not be read. The canvas does the same in cover.glsl.
 QRgb highlighterOn(QRgb color, bool darkBoard);

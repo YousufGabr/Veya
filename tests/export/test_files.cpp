@@ -13,16 +13,17 @@
 #undef near
 #undef far
 using namespace exportkit;
-static const ExportFormat all[]{ExportFormat::Png, ExportFormat::Jpg, ExportFormat::Svg, ExportFormat::Pdf};
-static const char* const names[]{"a.png", "a.jpg", "a.svg", "a.pdf"};
+static const ExportFormat all[]{ExportFormat::Png, ExportFormat::Jpg, ExportFormat::Svg, ExportFormat::Pdf, ExportFormat::Eps};
+static const char* const names[]{"a.png", "a.jpg", "a.svg", "a.pdf", "a.eps"};
 
 class T : public QObject {
     Q_OBJECT
     Bench m;
     QStringList folder() const { return QDir(m.dir.path()).entryList(QDir::Files | QDir::Hidden); }
-    // Any of the four formats as a picture with 1 pixel per unit.
+    // Any of the formats as a picture with 1 pixel per unit.
     QImage look(const QString& path, ExportFormat f, QSizeF area) {
         if (f == ExportFormat::Svg) return drawSvg(path, area, 1);
+        if (f == ExportFormat::Eps) return drawEps(path, area, 1);
         if (f == ExportFormat::Pdf) {
             const QByteArray d = read(path);
             const QSizeF page = readPdf(d).size;
@@ -36,7 +37,7 @@ private slots:
     void backgroundAndPattern_data() {
         QTest::addColumn<int>("format");
         QTest::addColumn<int>("pattern");
-        for (int f = 0; f < 4; ++f) for (int p = 0; p < 4; ++p) QTest::addRow("%s %d", names[f], p) << f << p;
+        for (int f = 0; f < 5; ++f) for (int p = 0; p < 4; ++p) QTest::addRow("%s %d", names[f], p) << f << p;
     }
     void backgroundAndPattern() {
         QFETCH(int, format);
@@ -49,7 +50,7 @@ private slots:
         for (const bool chosen : {false, true}) {
             QCOMPARE(m.run(b, {all[format], path, 1, chosen}), QString());
             const QImage i = look(path, all[format], area.size());
-            if (i.isNull()) QSKIP("Microsoft Edge is missing, so the SVG file was not drawn");
+            if (i.isNull()) QSKIP("The program that draws this format is missing");
             const auto at = [&](double x, double y) { return i.pixelColor((QPointF(x, y) - area.topLeft()).toPoint()); };
             // Brightest value near a point of the pattern, compared with the plain background.
             const auto marked = [&](double x, double y) {
@@ -64,10 +65,84 @@ private slots:
             QCOMPARE(marked(120, 60 + 1), chosen && pattern == 2);             // on a vertical line
         }
     }
+    void patternOpacity() {
+        BoardSnapshot b;
+        b.objects = {put(wbtest::stroke({110, 100}, {130, 100}))};
+        const QRectF area = m.services.exporter->plan(b, {}).area;
+        for (const float opacity : {0.f, 0.05f, 0.5f, 1.f}) {
+            b.style = {0xffffffff, Pattern::Lines, 40, opacity};
+            for (int f = 0; f < 5; ++f) {
+                const QString path = m.file(names[f]);
+                QCOMPARE(m.run(b, {all[f], path, 4, true}), QString());
+                const QImage i = f < 2 ? QImage(path) : f == 2 ? drawSvg(path, area.size(), 4) : f == 4 ? drawEps(path, area.size(), 4)
+                    : drawPdf(read(path), {}, 4 / 0.75, (area.size() * 4).toSize());
+                if (i.isNull()) continue;
+                int darkest = 255;
+                for (int y = -6; y <= 6; ++y) darkest = std::min(darkest, i.pixelColor(((QPointF(100, 80) - area.topLeft()) * 4).toPoint() + QPoint(0, y)).red());
+                const double wanted = 255 * (1 - (opacity > 0 ? opacity : 40 / 255.0));
+                QVERIFY2(std::abs(darkest - wanted) < 9, qPrintable(QStringLiteral("%1 %2: %3").arg(QLatin1StringView(names[f])).arg(opacity).arg(darkest)));
+            }
+        }
+    }
+    void epsIsVector() {
+        const QString path = m.file("a.eps");
+        const auto pictures = [&](const BoardSnapshot& b, bool pattern = false) {
+            const QString error = m.run(b, {ExportFormat::Eps, path, 1, pattern});
+            if (!error.isEmpty()) { qWarning().noquote() << error; return -1; }
+            const QByteArray d = read(path);
+            for (const auto& line : d.split('\n')) if (line.size() > 255) return -2;
+            if (std::any_of(d.begin(), d.end(), [](char c) { return uchar(c) > 126; })) return -3;
+            return int(d.count(" I\n") + d.count(" J\n"));
+        };
+        const auto marker = [](double y, QRgb c) { return put(wbtest::stroke({-150, y}, {150, 200}, Texture::Highlighter, 30, c)); };
+        BoardSnapshot b;
+        b.title = QStringLiteral("Brackets ) and \\");
+        b.objects = {put(wbtest::note({0, 0}, QStringLiteral("note"))), put(wbtest::emoji({300, 0})),
+                     put(text({0, 200}, 300, {{QStringLiteral("Words \U0001F600"), {}, 30, false, true, true, 0xff000000}}))};
+        QCOMPARE(pictures(b), 0);
+        QVERIFY(read(path).startsWith("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 "));
+        QVERIFY(read(path).contains("%%Title: (Brackets \\) and \\\\)\n"));
+        for (int k = 0; k < 40; ++k) b.objects << marker(190 + k / 4.0, 0xffffe600);
+        QCOMPARE(pictures(b), 0);              // one color many times costs next to nothing
+        QVERIFY(read(path).size() < 5'000'000);
+        for (int k = 0; k < 14; ++k) b.objects << marker(190 + k, qRgb(120 + k * 9, 110 + k * 7, k * 6));
+        const int given = pictures(b);         // many colors on top of each other would repeat too much
+        QVERIFY2(given > 0 && given < 14 && read(path).size() < 60'000'000, qPrintable(QStringLiteral("%1 pictures, %2 bytes").arg(given).arg(read(path).size())));
+        const QRectF area = m.services.exporter->plan(b, {}).area;
+        if (const QImage i = drawEps(path, area.size(), 1); !i.isNull()) QVERIFY(wbtest::compare(i, m.reference(b, area, 1), 64).changed < 0.02);
+
+        b.objects = {put(wbtest::stroke({-100, 106}, {100, 106})), put(wbtest::note({0, 0}, QStringLiteral("note")), 0)};
+        QCOMPARE(pictures(b), 1);              // a shadow over a line
+        b.objects = {put(wbtest::stroke({-50, 0}, {50, 0})), put(wbtest::note({0, 0}, QStringLiteral("note")), 0)};
+        QCOMPARE(pictures(b), 0);              // the line is completely covered
+        b.style.pattern = Pattern::Grid;
+        QCOMPARE(pictures(b, true), 1);
+        b.title = QStringLiteral("\u0645\u0631\u062d\u0628\u0627");
+        QCOMPARE(pictures(b), 0);
+        QVERIFY(!read(path).contains("%%Title"));
+    }
+    void epsEmojis() {
+        BoardSnapshot b;
+        auto codes = m.content.codes();
+        codes.sort();
+        for (qsizetype i = 0; i < codes.size(); ++i) b.objects << put(wbtest::emoji(QPointF(i % 40, i / 40) * 64, codes[i]));
+        const QString path = m.file("a.eps");
+        QCOMPARE(m.run(b, {ExportFormat::Eps, path, 1, false}), QString());
+        qInfo() << read(path).count(" I\n") << "of" << codes.size() << "are pictures," << read(path).size() << "bytes";
+        QVERIFY(read(path).count(" I\n") < 60);
+        const QRectF area = m.services.exporter->plan(b, {}).area;
+        const QImage seen = drawEps(path, area.size(), 1), expected = m.reference(b, area, 1);
+        if (seen.isNull()) QSKIP("Ghostscript is missing");
+        for (qsizetype i = 0; i < codes.size(); ++i) {
+            const QRect r((b.objects[i]->origin - area.topLeft() - QPointF(32, 32)).toPoint(), QSize(64, 64));
+            const auto d = wbtest::compare(seen.copy(r), expected.copy(r), 90);
+            QVERIFY2(d.changed < 0.08, qPrintable(QStringLiteral("%1: %2").arg(codes[i]).arg(d.changed)));
+        }
+    }
     void highlighterIsReadable_data() {
         QTest::addColumn<int>("format");
         QTest::addColumn<bool>("dark");
-        for (int f = 0; f < 4; ++f) for (const bool d : {false, true}) QTest::addRow("%s %s", names[f], d ? "dark" : "light") << f << d;
+        for (int f = 0; f < 5; ++f) for (const bool d : {false, true}) QTest::addRow("%s %s", names[f], d ? "dark" : "light") << f << d;
     }
     void highlighterIsReadable() {
         QFETCH(int, format);
@@ -81,7 +156,7 @@ private slots:
         const QSizeF area = m.services.exporter->plan(b, {}).area.size();
         QCOMPARE(m.run(b, {all[format], path, 1, false}), QString());
         const QImage i = look(path, all[format], area);
-        if (i.isNull()) QSKIP("Microsoft Edge is missing, so the SVG file was not drawn");
+        if (i.isNull()) QSKIP("The program that draws this format is missing");
         int words = 0, color = 0, other = 0;
         const QColor c(highlighterOn(marker, dark));
         for (int y = 0; y < i.height(); ++y) for (int x = 0; x < i.width() / 2; ++x) {
@@ -96,11 +171,11 @@ private slots:
         b.objects = {put(wbtest::note({0, 0}, QStringLiteral("note")), 0)};
         QRectF area = m.services.exporter->plan(b, {}).area;
         QCOMPARE(area, QRectF(-107.75, -104.75, 215.5, 215.5).adjusted(-48, -48, 48, 48));
-        for (int f = 0; f < 4; ++f) {
+        for (int f = 0; f < 5; ++f) {
             const QString path = m.file(names[f]);
             QCOMPARE(m.run(b, {all[f], path, 1, false}), QString());
             const QImage i = look(path, all[f], area.size());
-            if (i.isNull()) QSKIP("Microsoft Edge is missing, so the SVG file was not drawn");
+            if (i.isNull()) QSKIP("The program that draws this format is missing");
             i.save(keep(QStringLiteral("shadow-%1.png").arg(f)));
             const auto grey = [&](double x, double y) { return i.pixelColor((QPointF(x, y) - area.topLeft()).toPoint()).red(); };
             // Below the paper: nearly 22 % right at its edge, half of it 4 units further, nothing outside. Above: much less.
@@ -117,12 +192,15 @@ private slots:
     void largeBoards() {
         BoardSnapshot b;
         for (int i = 0; i < 50; ++i) b.objects << put(wbtest::stroke({i * 2000.0, 0}, {i * 2000.0 + 1500, 30000}, Texture::Pen, 60));
-        for (const auto f : {ExportFormat::Png, ExportFormat::Jpg, ExportFormat::Pdf}) {
+        for (const auto f : {ExportFormat::Png, ExportFormat::Jpg, ExportFormat::Pdf, ExportFormat::Eps}) {
             const ExportOptions o{f, m.file(names[int(f)]), 4, false};
             const ExportPlan p = m.services.exporter->plan(b, o);
             QVERIFY(p.reduced && !p.note.isEmpty());
             QCOMPARE(m.run(b, o), QString());
-            if (f == ExportFormat::Pdf) {
+            if (f == ExportFormat::Eps) {
+                const auto box = read(o.path).left(200).split('\n').at(1).split(' ');
+                QCOMPARE(std::max(box.at(3).toInt(), box.at(4).toInt()), 14400);
+            } else if (f == ExportFormat::Pdf) {
                 const auto facts = readPdf(read(o.path));
                 QVERIFY(std::max(facts.size.width(), facts.size.height()) <= 14400);
                 QVERIFY(std::max(facts.size.width(), facts.size.height()) > 14390);
@@ -143,7 +221,7 @@ private slots:
         BoardSnapshot near, far;
         near.objects = {put(wbtest::shape(ShapeKind::Ellipse, {0, 0}, {100, 60})), put(text({0, 0}, 100, {{QStringLiteral("far"), {}, 30, false, false, false, 0xff000000}}))};
         for (const auto& o : near.objects) far.objects << moved(o, {1e7, -1e7});
-        for (int f = 0; f < 4; ++f) {
+        for (int f = 0; f < 5; ++f) {
             const QString p = m.file(names[f]);
             QCOMPARE(m.run(near, {all[f], p, 2, false}), QString());
             const QSizeF area = m.services.exporter->plan(near, {}).area.size();
@@ -159,8 +237,9 @@ private slots:
         auto& e = *m.services.exporter;
         QRandomGenerator r(3);
         int stopped = 0;
+        qint64 slowest[5] = {};
         for (int n = 0; n < 60; ++n) {
-            const int f = n % 4;
+            const int f = n % 5;
             const QString path = m.file(names[f]);
             const bool existing = r.bounded(2);
             if (existing) { QFile q(path); QVERIFY(q.open(QIODevice::WriteOnly)); q.write("old"); }
@@ -171,7 +250,9 @@ private slots:
             QElapsedTimer t;
             t.start();
             e.cancel();
-            QVERIFY2(t.elapsed() < 3000, qPrintable(QString::number(t.elapsed())));
+            const qint64 took = t.elapsed();
+            slowest[f] = std::max(slowest[f], took);
+            QVERIFY2(took < 3000, qPrintable(QStringLiteral("%1: %2 ms").arg(QLatin1StringView(names[f])).arg(took)));
             QVERIFY(!e.busy() && failed.isEmpty());
             if (done.isEmpty()) {
                 ++stopped;
@@ -182,13 +263,13 @@ private slots:
             } else QCOMPARE(folder().size(), 1);
             QFile::remove(path);
         }
-        qInfo() << stopped << "of 60 stopped before the end";
+        qInfo() << stopped << "of 60 stopped before the end, after at most" << slowest[0] << slowest[1] << slowest[2] << slowest[3] << slowest[4] << "ms";
         QVERIFY(stopped > 20);
     }
     void blockedFiles() {
         BoardSnapshot b;
         b.objects = {put(wbtest::stroke({0, 0}, {50, 0}))};
-        for (int f = 0; f < 4; ++f) {
+        for (int f = 0; f < 5; ++f) {
             const QString path = m.file(names[f]);
             { QFile q(path); QVERIFY(q.open(QIODevice::WriteOnly)); q.write("old"); }
             for (const DWORD share : {DWORD(FILE_SHARE_READ), DWORD(0), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE)}) {
@@ -216,7 +297,7 @@ private slots:
         BoardSnapshot b = wbtest::handwriting(6000);
         b.objects << put(wbtest::stroke({0, 0}, {900, 900}, Texture::Highlighter, 40, 0xffffe600));
         auto& e = *m.services.exporter;
-        for (int f = 0; f < 4; ++f) {
+        for (int f = 0; f < 5; ++f) {
             QElapsedTimer t;
             qint64 last = 0, longest = 0;
             double value = 0;
@@ -283,7 +364,7 @@ private slots:
         Object o;
         o.data = ImageData{m.assets.put(file, QStringLiteral("image/") + QString::fromLatin1(format)), {64, 48}, {64, 48}};
         b.objects << makeObject(o);
-        for (const auto kind : {ExportFormat::Svg, ExportFormat::Pdf, ExportFormat::Jpg, ExportFormat::Png}) {
+        for (const auto kind : {ExportFormat::Svg, ExportFormat::Pdf, ExportFormat::Eps, ExportFormat::Jpg, ExportFormat::Png}) {
             const QString path = m.file("hidden.out");
             QCOMPARE(m.run(b, {kind, path, 1, true}), QString());
             const QByteArray out = read(path);

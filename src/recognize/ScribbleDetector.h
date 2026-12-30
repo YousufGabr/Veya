@@ -1,6 +1,7 @@
 #pragma once
 #include "RecognizeGeometry.h"
 #include "Recognize.h"
+#include "RecognizeTuning.h"
 
 namespace wb {
 
@@ -11,13 +12,14 @@ struct Scribble {
     double size = 0;               // diagonal of its area
     QVector<QRectF> strips;        // bounds of the parts between a turn and the next but one
 
-    static std::optional<Scribble> from(const geo::Points& path);
+    static std::optional<Scribble> from(const geo::Points& path, const tuning::ScribbleLimits&);
     bool contains(QPointF) const;
 };
 
 class ScribbleDetector final : public IScribbleDetector {
 public:
-    std::optional<QVector<ObjectId>> detect(const Object& stroke, const Document&) const override;
+    std::optional<QVector<ObjectId>> detect(const Object& stroke, const Document&,
+                                            ScribbleSensitivity = ScribbleSensitivity::Normal) const override;
 };
 
 }  // namespace wb

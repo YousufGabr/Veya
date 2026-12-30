@@ -36,7 +36,8 @@ class IScribbleDetector {
 public:
     virtual ~IScribbleDetector() = default;
     // Ids to delete (never the scribble itself, never images or PDF pages), or nullopt.
-    virtual std::optional<QVector<ObjectId>> detect(const Object& stroke, const Document&) const = 0;
+    virtual std::optional<QVector<ObjectId>> detect(const Object& stroke, const Document&,
+                                                    ScribbleSensitivity = ScribbleSensitivity::Normal) const = 0;
 };
 
 }  // namespace wb

@@ -43,6 +43,12 @@ private slots:
         QVERIFY(shift.x() >= 0 && shift.x() < 0.5 && shift.y() >= 0 && shift.y() < 0.5);
         QVERIFY(check(drawPdf(data, shift, 2 / 0.75, reference.size()), reference, "pdf", 0.01, 48));
 
+        const QString eps = keep(tag + QStringLiteral("-export.eps"));
+        QCOMPARE(m.run(b, {ExportFormat::Eps, eps, 2, pattern}), QString());
+        const QImage printed = drawEps(eps, plan.area.size(), 2);
+        if (printed.isNull()) qWarning("Ghostscript is missing, so the EPS file was not drawn");
+        else QVERIFY(check(printed, reference, "eps", 0.015, 48));
+
         const QString svg = keep(tag + QStringLiteral("-export.svg"));
         QCOMPARE(m.run(b, {ExportFormat::Svg, svg, 2, pattern}), QString());
         const QImage seen = drawSvg(svg, plan.area.size(), 2);

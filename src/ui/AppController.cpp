@@ -156,8 +156,8 @@ int AppController::boardBackground() const {
     const BoardStyle now = m_board.session()->document().style();
     const ISettings& s = *m_services.settings;
     return matching(s.backgroundPresets(), m_usedBackground, s.defaultBackgroundPreset(), [&](const BackgroundPreset& p) {
-        // Without a pattern the spacing cannot be seen.
-        return p.style.background == now.background && p.style.pattern == now.pattern && (now.pattern == Pattern::None || p.style.spacing == now.spacing);
+        // Without a pattern its spacing and opacity cannot be seen.
+        return p.style.background == now.background && p.style.pattern == now.pattern && (now.pattern == Pattern::None || (p.style.spacing == now.spacing && p.style.opacity == now.opacity));
     });
 }
 int AppController::boardPens() const {

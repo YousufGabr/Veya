@@ -111,6 +111,10 @@ QRgb highlighterOn(QRgb c, bool darkBoard) {
     return qRgba(qRound(r * k * 255), qRound(g * k * 255), qRound(b * k * 255), qAlpha(c));
 }
 bool isDark(QRgb c) { return qRed(c) * 0.299 + qGreen(c) * 0.587 + qBlue(c) * 0.114 < 128; }
+double patternOpacity(const BoardStyle& s) {
+    if (s.opacity > 0) return std::min(1.0, double(s.opacity));
+    return (isDark(s.background) ? 50 : 40) / 255.0 * (s.pattern == Pattern::Dots ? 1.6 : 1);   // small dots need more than lines
+}
 
 QRectF localBounds(const Object& o) {
     QRectF r = dataRect(o);

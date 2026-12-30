@@ -91,17 +91,24 @@ inline constexpr double SnapLine = 2;
 inline constexpr double HoldLeastReach = 0.1;     // of the size: held nearer to the middle, the shape does not turn
 
 // ---- Scribble to erase
-inline constexpr int ScribbleReversals = 5;        // changes of direction along the main direction
-inline constexpr double ScribbleDensity = 4;       // drawn length / diagonal of its area
+struct ScribbleLimits {
+    int reversals;             // changes of direction along the main direction
+    double density;            // drawn length / diagonal of its area
+    double detour;             // drawn length / direct length of the typical sweep; loops are writing
+    double spacing;            // breadth per sweep / sweep length; wider is writing
+    double covered;            // of an older object inside the area
+};
+inline constexpr ScribbleLimits Scribbles[]{       // by ScribbleSensitivity
+    {6, 4.6, 1.045, 0.16, 0.7},
+    {5, 4, 1.045, 0.16, 0.6},
+    {4, 3, 1.05, 0.22, 0.45},
+};
 inline constexpr double ScribbleHysteresis = 0.3;  // of the typical sweep: smaller back-and-forth is trembling
 inline constexpr double SweepMin = 0.6;            // a sweep is similar if its length / the median lies between
 inline constexpr double SweepMax = 1.6;
 inline constexpr double SweepShare = 0.8;          // this share of the sweeps has to be similar
-inline constexpr double SweepDetour = 1.045;       // drawn length / direct length of the typical sweep; loops are writing
 inline constexpr double ScribbleMinBreadth = 0.1;  // breadth across the sweeps / sweep length; less is underlining
 inline constexpr double SweepTremble = 0.1;        // of the typical sweep: finer movements are left out of the drawn length
-inline constexpr double SweepSpacing = 0.16;       // breadth per sweep / sweep length; wider is writing
-inline constexpr double CoveredShare = 0.6;        // of an older object inside the area
 inline constexpr double ShadingEdge = 0.05;        // of the scribble's size: turns this near to a closed outline ...
 inline constexpr double ShadingShare = 0.6;        // ... for this share of the turns mean shading, not erasing
 

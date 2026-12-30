@@ -4,7 +4,7 @@
 
 namespace wb {
 
-enum class ExportFormat { Png, Jpg, Svg, Pdf };
+enum class ExportFormat { Png, Jpg, Svg, Pdf, Eps };
 struct ExportOptions {
     ExportFormat format = ExportFormat::Png;
     QString path;

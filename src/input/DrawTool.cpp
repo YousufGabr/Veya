@@ -245,7 +245,7 @@ void DrawTool::applyStroke(const ObjectPtr& stroke, ToolContext& c) {
     Document& doc = c.session.document();
     const ObjectPtr scribble = doc.object(stroke->id);
     if (!scribble) return;
-    const auto ids = m_services.scribble->detect(*scribble, doc);
+    const auto ids = m_services.scribble->detect(*scribble, doc, c.settings.scribbleSensitivity());
     if (!ids) return;
     auto* live = dynamic_cast<ILiveSession*>(&c.session);
     Command erase{label("Scribble to erase"), {}, {}, {}};

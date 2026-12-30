@@ -81,14 +81,14 @@ bool shades(const Scribble& s, const QVector<Points>& lines) {
 
 }  // namespace
 
-std::optional<Scribble> Scribble::from(const Points& raw) {
+std::optional<Scribble> Scribble::from(const Points& raw, const ScribbleLimits& limits) {
     Scribble s;
     const double size = diagonal(raw), step = size * 0.004;
     if (size <= 0 || !std::isfinite(size)) return {};
     for (const auto& q : raw) if (s.path.isEmpty() || dist(s.path.last(), q) > step) s.path << q;
-    if (s.path.size() < ScribbleReversals + 2) return {};
+    if (s.path.size() < limits.reversals + 2) return {};
     const double drawn = length(s.path);
-    if (drawn < ScribbleDensity * size) return {};
+    if (drawn < limits.density * size) return {};
     s.size = size;
 
     // Main direction: where most of the drawn length points to, forwards or backwards.
@@ -132,7 +132,7 @@ std::optional<Scribble> Scribble::from(const Points& raw) {
     };
     s.turns = turnsWith(size * 0.08);
     s.turns = turnsWith(std::max(size * 0.03, ScribbleHysteresis * typical(s.turns)));
-    if (s.turns.size() < ScribbleReversals + 2) return {};
+    if (s.turns.size() < limits.reversals + 2) return {};
     const double middle = typical(s.turns);
     int similar = 0;
     double direct = 0;
@@ -141,17 +141,17 @@ std::optional<Scribble> Scribble::from(const Points& raw) {
         similar += l >= SweepMin * middle && l <= SweepMax * middle;
         direct += dist(s.path[s.turns[i]], s.path[s.turns[i - 1]]);
     }
-    if (similar < SweepShare * double(s.turns.size() - 1) || similar < ScribbleReversals + 1) return {};
+    if (similar < SweepShare * double(s.turns.size() - 1) || similar < limits.reversals + 1) return {};
     double smooth = 0;
     QPointF at = s.path.first();
     for (const auto& q : s.path)
         if (const double l = dist(at, q); l >= SweepTremble * middle) { smooth += l; at = q; }
-    if (smooth > SweepDetour * direct) return {};
+    if (smooth > limits.detour * direct) return {};
 
     double least = INFINITY, most = -INFINITY;
     for (const auto& q : s.path) { const double v = cross(dir, q); least = std::min(least, v); most = std::max(most, v); }
     if (most - least < ScribbleMinBreadth * middle) return {};
-    if (most - least > SweepSpacing * middle * double(s.turns.size() - 1)) return {};
+    if (most - least > limits.spacing * middle * double(s.turns.size() - 1)) return {};
 
     for (qsizetype i = 2; i < s.turns.size(); ++i) {
         const auto r = std::minmax_element(s.path.begin() + s.turns[i - 2], s.path.begin() + s.turns[i] + 1,
@@ -179,10 +179,11 @@ bool Scribble::contains(QPointF q) const {
     return false;
 }
 
-std::optional<QVector<ObjectId>> ScribbleDetector::detect(const Object& stroke, const Document& doc) const {
+std::optional<QVector<ObjectId>> ScribbleDetector::detect(const Object& stroke, const Document& doc, ScribbleSensitivity sensitivity) const {
     const auto* data = stroke.as<StrokeData>();
     if (!data || data->texture == Texture::Highlighter) return {};
-    const auto s = Scribble::from(strokePath(stroke));
+    const ScribbleLimits& limits = Scribbles[size_t(sensitivity)];
+    const auto s = Scribble::from(strokePath(stroke), limits);
     if (!s) return {};
 
     QVector<ObjectId> out;
@@ -193,13 +194,15 @@ std::optional<QVector<ObjectId>> ScribbleDetector::detect(const Object& stroke, 
         if (o->id == stroke.id || !isErasable(o->type(), EraseMode::Object)) continue;
         if (!stroke.z.isEmpty() && std::pair(o->z, o->id) > std::pair(stroke.z, stroke.id)) continue;   // newer
         if (!isInk(o->type())) {
-            if (areaCovered(*s, *o) < CoveredShare) continue;
+            if (areaCovered(*s, *o) < limits.covered) continue;
             reason = true;
         } else {
             const auto lines = inkLines(*o);
-            if (inkCovered(*s, lines) < CoveredShare || shades(*s, lines)) continue;
+            if (inkCovered(*s, lines) < limits.covered || shades(*s, lines)) continue;
             // A second layer over older shading is shading too. It goes only together with something else.
-            reason = reason || o->type() != ObjectType::Stroke || !Scribble::from(lines.first());
+            // Strict limits for the new line must not make the older one look like something else.
+            const auto& older = Scribbles[size_t(std::max(sensitivity, ScribbleSensitivity::Normal))];
+            reason = reason || o->type() != ObjectType::Stroke || !Scribble::from(lines.first(), older);
         }
         out << o->id;
     }

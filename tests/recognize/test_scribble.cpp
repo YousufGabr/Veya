@@ -17,8 +17,8 @@ static ObjectPtr add(Document& d, Object o) {
     d.apply({{}, {{nullptr, p}}, {}, {}});
     return d.object(p->id);
 }
-static std::optional<QVector<ObjectId>> scribble(Document& d, const QVector<QPointF>& path, Texture t = Texture::Pen) {
-    return ScribbleDetector().detect(*add(d, strokeObject(path, t)), d);
+static std::optional<QVector<ObjectId>> scribble(Document& d, const QVector<QPointF>& path, Texture t = Texture::Pen, ScribbleSensitivity s = ScribbleSensitivity::Normal) {
+    return ScribbleDetector().detect(*add(d, strokeObject(path, t)), d, s);
 }
 struct Sheet {
     QImage image{1600, 1200, QImage::Format_RGB32};
@@ -112,6 +112,41 @@ private slots:
         qInfo("writing: %.2f %% of %d; underlining and shading: %.2f %% of %d", 100.0 * groupWrong[0] / groupAll[0], groupAll[0],
               100.0 * groupWrong[1] / groupAll[1], groupAll[1]);
         for (int g = 0; g < 2; ++g) QVERIFY(groupWrong[g] <= .01 * groupAll[g]);
+    }
+    // Quick scribbles of a few strokes, thorough ones, and what must stay, at every sensitivity.
+    void sensitivity() {
+        constexpr ScribbleSensitivity levels[]{ScribbleSensitivity::Low, ScribbleSensitivity::Normal, ScribbleSensitivity::High};
+        constexpr int each = 300;
+        double quick[3] = {}, thorough[3] = {}, writing[3] = {}, shading[3] = {};
+        for (int l = 0; l < 3; ++l) {
+            QRandomGenerator r(seed(120));
+            for (int i = 0; i < each; ++i) {
+                Document d;
+                const auto word = drawNegative(i % 2 ? Negative::LatinWord : Negative::ArabicWord, r).points;
+                const QRectF b = worldBounds(*add(d, strokeObject(word)));
+                thorough[l] += scribble(d, drawScribble(b, chanceAngle(r, b), r), Texture::Pen, levels[l]).has_value();
+                Document e;
+                add(e, strokeObject(word));
+                const int sweeps = 5 + r.bounded(2);
+                QVector<QPointF> path;                     // along the word, a little wider than it
+                for (int k = 0; k <= sweeps; ++k)
+                    path << b.center() + QPointF((k % 2 ? .55 : -.55) * b.width() * uniform(r, .9, 1.1), (k / double(sweeps) - .5) * b.height());
+                quick[l] += scribble(e, byHand(geo::resampled(path, 24 * sweeps), std::hypot(b.width(), b.height()), .005, .01, r, false), Texture::Pen, levels[l]).has_value();
+            }
+            for (int k = 0; k < int(Negative::Count); ++k) for (int i = 0; i < each; ++i) {
+                Document d;
+                const auto n = drawNegative(Negative(k), r);
+                add(d, strokeObject(n.below));
+                (k < int(Negative::Underline) ? writing : shading)[l] += scribble(d, n.points, Texture::Pen, levels[l]).has_value();
+            }
+            quick[l] /= each; thorough[l] /= each; writing[l] /= 4 * each; shading[l] /= (int(Negative::Count) - 4) * each;
+            qInfo("%s: quick %.1f %%, thorough %.1f %% erased; writing %.2f %%, underlining and shading %.2f %% taken for erasing",
+                  l == 0 ? "low" : l == 1 ? "normal" : "high", 100 * quick[l], 100 * thorough[l], 100 * writing[l], 100 * shading[l]);
+        }
+        QVERIFY(quick[2] > .85 && quick[2] > quick[1] + .2 && quick[1] >= quick[0]);
+        QVERIFY(thorough[0] > .85 && thorough[1] > .95 && thorough[2] > .95);
+        QVERIFY(writing[0] <= .001 && writing[1] <= .01 && writing[2] <= .02);
+        QVERIFY(shading[0] <= shading[1] && shading[1] <= .01 && shading[2] <= .05);
     }
     void sparesPicturesAndPages() {
         QRandomGenerator r(seed(90));

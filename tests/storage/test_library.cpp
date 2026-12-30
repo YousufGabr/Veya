@@ -270,14 +270,14 @@ private slots:
             auto& s = a.settings;
             s.setMouseTool(ToolId::Arrow); s.setPenButton2(PenAction::Undo); s.setTabletInput(TabletInput::WinTab);
             s.setEraseMode(EraseMode::Object); s.setThicknessPolicy(ThicknessPolicy::Never); s.setEraserSizePx(33.5f);
-            s.setScribbleToErase(false); s.setExportPattern(true); s.setTheme(ThemeMode::Dark);
+            s.setScribbleToErase(false); s.setScribbleSensitivity(ScribbleSensitivity::High); s.setExportPattern(true); s.setTheme(ThemeMode::Dark);
             s.setRecentColors({0xff010203, 0xffaabbcc}); s.setRecentEmoji({QStringLiteral("1f600")});
             s.setTextFormat({{}, QStringLiteral("Arial"), 31, true, false, true, 0xff000000});
             s.setNoteFormat({{}, QStringLiteral("Georgia"), 12, false, true, false, 0xff000000});
             s.setWindowPlace(QStringLiteral("1 2 800 600"));
             auto v = s.backgroundPresets();
             second = newId();
-            s.setBackgroundPresets(v << BackgroundPreset{second, QStringLiteral("Night"), {0xff101010, Pattern::Dots, 40}});
+            s.setBackgroundPresets(v << BackgroundPreset{second, QStringLiteral("Night"), {0xff101010, Pattern::Dots, 40, 0.5f}});
             s.setDefaultBackgroundPreset(second);
             auto w = s.penPresets();
             PenPreset n = w[0];
@@ -301,7 +301,7 @@ private slots:
         auto& s = a.settings;
         QVERIFY(s.mouseTool() == ToolId::Arrow && s.penButton2() == PenAction::Undo && s.tabletInput() == TabletInput::WinTab);
         QVERIFY(s.eraseMode() == EraseMode::Object && s.thicknessPolicy() == ThicknessPolicy::Never && s.eraserSizePx() == 33.5f);
-        QVERIFY(!s.scribbleToErase() && s.exportPattern() && s.theme() == ThemeMode::Dark);
+        QVERIFY(!s.scribbleToErase() && s.scribbleSensitivity() == ScribbleSensitivity::High && s.exportPattern() && s.theme() == ThemeMode::Dark);
         QCOMPARE(s.recentColors(), (QVector<QRgb>{0xff010203, 0xffaabbcc}));
         QCOMPARE(s.recentEmoji(), QStringList{QStringLiteral("1f600")});
         QCOMPARE(s.defaultBackgroundPreset(), second);
@@ -310,7 +310,7 @@ private slots:
         QCOMPARE(s.noteFormat(), (TextRun{{}, QStringLiteral("Georgia"), 12, false, true, false, 0xff000000}));
         QCOMPARE(s.windowPlace(), QStringLiteral("1 2 800 600"));
         const BackgroundPreset b = s.backgroundPresets()[1];
-        QVERIFY(b.name == u"Night" && b.style == (BoardStyle{0xff101010, Pattern::Dots, 40}));
+        QVERIFY(b.name == u"Night" && b.style == (BoardStyle{0xff101010, Pattern::Dots, 40, 0.5f}));
         const PenPreset n = s.penPresets()[1];
         QVERIFY(n.name == u"Fine" && n.pens[1].texture == Texture::Ink && n.pens[1].thickness == 1.3f);
     }

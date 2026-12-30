@@ -6,7 +6,7 @@
 namespace wb {
 class ExportController final : public QObject {
     Q_OBJECT
-    Q_PROPERTY(QString format READ format WRITE setFormat NOTIFY changed)  // "png", "jpg", "svg", "pdf"
+    Q_PROPERTY(QString format READ format WRITE setFormat NOTIFY changed)  // "png", "jpg", "svg", "pdf", "eps"
     Q_PROPERTY(int scale READ scale WRITE setScale NOTIFY changed)
     Q_PROPERTY(bool pattern READ pattern WRITE setPattern NOTIFY changed)
     Q_PROPERTY(bool possible READ possible NOTIFY changed)

@@ -24,7 +24,7 @@ SettingsController::SettingsController(ISettings& s)
       m_penPresets(s, {&ISettings::penPresets, &ISettings::setPenPresets, &ISettings::defaultPenPreset, &ISettings::setDefaultPenPreset}) {
     m_backgrounds.describe = [](const BackgroundPreset& p) -> QVariantMap {
         return {{QStringLiteral("background"), QColor(p.style.background)}, {QStringLiteral("pattern"), int(p.style.pattern)},
-                {QStringLiteral("spacing"), p.style.spacing}};
+                {QStringLiteral("spacing"), p.style.spacing}, {QStringLiteral("opacity"), patternOpacity(p.style)}};
     };
     m_penPresets.describe = [](const PenPreset& p) -> QVariantMap {
         QVariantList pens;
@@ -85,6 +85,8 @@ BoardStyle SettingsController::withStyle(BoardStyle s, const QVariantMap& v) {
         if (const QColor c = it->value<QColor>(); c.isValid()) s.background = c.rgb() | 0xff000000;
     if (const auto it = v.find(QStringLiteral("pattern")); it != v.end()) s.pattern = Pattern(std::clamp(it->toInt(), 0, 3));
     if (const auto it = v.find(QStringLiteral("spacing")); it != v.end()) s.spacing = std::clamp(it->toFloat(), 8.f, 200.f);
+    if (const auto it = v.find(QStringLiteral("opacity")); it != v.end())     // what is shown already may stay automatic
+        if (const double o = it->toDouble(); std::abs(o - patternOpacity(s)) > 0.005) s.opacity = float(std::clamp(o, 0.02, 1.0));
     return s;
 }
 void SettingsController::setBackground(const QVariantMap& v) {

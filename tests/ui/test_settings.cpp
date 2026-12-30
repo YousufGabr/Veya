@@ -259,6 +259,13 @@ private slots:
         QVERIFY(t.click("settings"));
         QVERIFY(t.click("scribble"));
         QVERIFY(!s.scribbleToErase());
+        auto* sensitivity = t.find("scribbleSensitivity");
+        QVERIFY(sensitivity && !sensitivity->isEnabled());
+        QVERIFY(t.click("scribble"));
+        QVERIFY(sensitivity->isEnabled());
+        const QRectF choices = t.rect(sensitivity);
+        t.clickAt({choices.left() + choices.width() * 5 / 6, choices.center().y()});
+        QCOMPARE(s.scribbleSensitivity(), ScribbleSensitivity::High);
         const auto page = [&] { return t.grab().pixelColor(4, t.window->height() - 4).lightness(); };
         QVERIFY(page() > 200);
         s.setTheme(ThemeMode::Dark);                                    // everything changes at once

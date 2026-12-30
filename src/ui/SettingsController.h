@@ -9,6 +9,7 @@ class SettingsController final : public QObject {
     Q_PROPERTY(QString mouseTool READ mouseTool WRITE setMouseTool NOTIFY changed)
     Q_PROPERTY(QString tabletTool READ tabletTool WRITE setTabletTool NOTIFY changed)
     Q_PROPERTY(bool scribbleToErase READ scribbleToErase WRITE setScribbleToErase NOTIFY changed)
+    Q_PROPERTY(int scribbleSensitivity READ scribbleSensitivity WRITE setScribbleSensitivity NOTIFY changed)
     Q_PROPERTY(bool exportPattern READ exportPattern WRITE setExportPattern NOTIFY changed)
     Q_PROPERTY(int thicknessPolicy READ thicknessPolicy WRITE setThicknessPolicy NOTIFY changed)
     Q_PROPERTY(int theme READ theme WRITE setTheme NOTIFY changed)
@@ -18,7 +19,7 @@ class SettingsController final : public QObject {
     Q_PROPERTY(int penButton1 READ penButton1 WRITE setPenButton1 NOTIFY changed)
     Q_PROPERTY(int penButton2 READ penButton2 WRITE setPenButton2 NOTIFY changed)
     Q_PROPERTY(QVariantList recentColors READ recentColors NOTIFY recentColorsChanged)
-    Q_PROPERTY(wb::PresetList* backgroundPresets READ backgroundPresets CONSTANT)  // background, pattern, spacing
+    Q_PROPERTY(wb::PresetList* backgroundPresets READ backgroundPresets CONSTANT)  // background, pattern, spacing, opacity
     Q_PROPERTY(wb::PresetList* penPresets READ penPresets CONSTANT)                // pens: color, texture
     Q_PROPERTY(wb::PenList* presetPens READ presetPens CONSTANT)                   // of the pen preset being edited
 public:
@@ -29,6 +30,8 @@ public:
     void setTabletTool(const QString&);
     bool scribbleToErase() const { return m_s.scribbleToErase(); }
     void setScribbleToErase(bool v) { m_s.setScribbleToErase(v); }
+    int scribbleSensitivity() const { return int(m_s.scribbleSensitivity()); }
+    void setScribbleSensitivity(int v) { m_s.setScribbleSensitivity(ScribbleSensitivity(std::clamp(v, 0, 2))); }
     bool exportPattern() const { return m_s.exportPattern(); }
     void setExportPattern(bool v) { m_s.setExportPattern(v); }
     int thicknessPolicy() const { return int(m_s.thicknessPolicy()); }
@@ -56,7 +59,7 @@ public:
     PresetList* backgroundPresets() { return &m_backgrounds; }
     PresetList* penPresets() { return &m_penPresets; }
     PenList* presetPens() { return &m_pens; }
-    Q_INVOKABLE void setBackground(const QVariantMap&);  // of the preset being edited: background, pattern, spacing
+    Q_INVOKABLE void setBackground(const QVariantMap&);  // of the preset being edited: background, pattern, spacing, opacity
     static BoardStyle withStyle(BoardStyle, const QVariantMap&);
 signals:
     void changed();

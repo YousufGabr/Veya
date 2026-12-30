@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QPainterPath>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QSvgRenderer>
 #include <QUrl>
 #include <cmath>
@@ -318,6 +319,30 @@ QImage drawSvg(const QString& path, QSizeF size, double scale) {
         if (p.state() != QProcess::NotRunning && !p.waitForFinished(3000)) { p.kill(); p.waitForFinished(5000); }
     }
     return result;
+}
+QImage drawEps(const QString& path, QSizeF size, double scale) {
+    QString program;
+    for (const char* n : {"gswin64c", "gs", "mgs"}) if (program.isEmpty()) program = QStandardPaths::findExecutable(QString::fromLatin1(n));
+    if (program.isEmpty()) return {};
+    QTemporaryDir d;
+    const QString shot = d.filePath(QStringLiteral("shot.png"));
+    QProcess p;
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    p.start(program, {QStringLiteral("-q"), QStringLiteral("-dSAFER"), QStringLiteral("-dBATCH"), QStringLiteral("-dNOPAUSE"), QStringLiteral("-dEPSCrop"),
+                      QStringLiteral("-sDEVICE=png16m"), QStringLiteral("-dGraphicsAlphaBits=4"), QStringLiteral("-dTextAlphaBits=4"),
+                      QStringLiteral("-r%1").arg(96 * scale), QStringLiteral("-sOutputFile=") + shot, path});
+    p.closeWriteChannel();
+    if (!p.waitForFinished(60000)) { p.kill(); p.waitForFinished(5000); }
+    const QByteArray said = p.readAll();
+    const QImage all(shot);
+    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0 || !said.trimmed().isEmpty() || all.isNull()) {
+        qWarning().noquote() << "Ghostscript:" << p.exitCode() << said.left(2000);
+        QImage wrong((size * scale).toSize(), QImage::Format_RGB32);          // an error in the file must not look like a missing program
+        wrong.fill(0xffff00ff);
+        return wrong;
+    }
+    const QSize wanted(int(size.width() * scale + 1e-6), int(size.height() * scale + 1e-6));
+    return all.copy(QRect(QPoint(0, std::max(0, all.height() - int(std::lround(size.height() * scale)))), wanted));   // the origin is at the bottom
 }
 QByteArray formPdf() {
     QByteArrayList o;

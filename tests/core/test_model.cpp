@@ -82,6 +82,16 @@ private slots:
     void stylesAndPens() {
         const BoardStyle s{0xff102030, Pattern::Grid, 40};
         QCOMPARE(*decodeStyle(encodeStyle(s)).value, s);
+        BoardStyle strong = s;
+        strong.opacity = 0.75f;
+        QCOMPARE(*decodeStyle(encodeStyle(strong)).value, strong);
+        QVERIFY(patternOpacity(s) > 0 && patternOpacity(s) < 0.3 && patternOpacity(strong) == 0.75);
+        // Automatic is not written, so boards that never used it keep their hash.
+        const QCborMap plain{{0, qint64(s.background)}, {1, 2}, {2, 40.0}};
+        QCOMPARE(encodeStyle(s), QCborValue(plain).toCbor());
+        QCborMap wrong = plain;
+        wrong[3] = 1.5;
+        QVERIFY(!decodeStyle(QCborValue(wrong).toCbor()));
         QVector<PenProfile> pens{{newId(), QStringLiteral("A"), Texture::Ink, 5, 0xff112233}};
         QCOMPARE(*decodePens(encodePens(pens)).value, pens);
         QVERIFY(!decodePens(encodePens({})));

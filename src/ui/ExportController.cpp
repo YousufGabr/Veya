@@ -11,7 +11,7 @@
 
 namespace wb {
 namespace {
-constexpr std::array<const char*, 4> names{"png", "jpg", "svg", "pdf"};
+constexpr std::array<const char*, 5> names{"png", "jpg", "svg", "pdf", "eps"};   // in the order of ExportFormat
 }
 QString safeFileName(const QString& title) {
     static const QRegularExpression bad(QStringLiteral("[<>:\"/\\\\|?*\\x00-\\x1f]"));
@@ -69,6 +69,7 @@ QString ExportController::filter() const {
     case ExportFormat::Jpg: return tr("JPG picture (*.jpg)");
     case ExportFormat::Svg: return tr("SVG drawing (*.svg)");
     case ExportFormat::Pdf: return tr("PDF document (*.pdf)");
+    case ExportFormat::Eps: return tr("EPS drawing (*.eps)");
     }
     return {};
 }

@@ -463,7 +463,7 @@ void Canvas::compose(const QRectF& area, int lod) {
         const auto offset = [&](double half, double centre) { return float(std::fmod((half - centre * m_view.zoom) * ratio, distance)); };
         const float pattern = strength > 0 ? float(style.pattern) : 0;
         const float dot = float(std::max(m_view.zoom, 0.9) * ratio), line = float(std::max(1, qRound(ratio)));
-        const float alpha = float(strength) * (dark ? 50.f : 40.f) / 255.f * (style.pattern == Pattern::Dots ? 1.6f : 1.f), light = dark ? alpha : 0.f;
+        const float alpha = float(strength * patternOpacity(style)), light = dark ? alpha : 0.f;
         const float a[4] = {float(1 / ratio), pattern, style.pattern == Pattern::Dots ? dot : line, float(distance)};
         const float b[4] = {qRed(style.background) / 255.f, qGreen(style.background) / 255.f, qBlue(style.background) / 255.f, 1};
         const float c[4] = {light, light, light, alpha};

@@ -279,12 +279,15 @@ Result<ObjectPtr> decodeObject(const QByteArray& bytes) {
 }
 
 QByteArray encodeStyle(const BoardStyle& s) {
-    return QCborValue(QCborMap{{0, qint64(s.background)}, {1, int(s.pattern)}, {2, double(s.spacing)}}).toCbor();
+    QCborMap m{{0, qint64(s.background)}, {1, int(s.pattern)}, {2, double(s.spacing)}};
+    if (s.opacity > 0) m[3] = double(s.opacity);   // left out if automatic: the bytes, and hashes of them, stay as they were
+    return QCborValue(m).toCbor();
 }
 Result<BoardStyle> decodeStyle(const QByteArray& b) {
     return guarded<BoardStyle>("board style", [&] {
         const QCborMap m = parseMap(b);
-        return BoardStyle{color(m[0]), Pattern(integer(m[1], 0, 3, "pattern")), float(num(m[2], 4, 1000, "spacing"))};
+        return BoardStyle{color(m[0]), Pattern(integer(m[1], 0, 3, "pattern")), float(num(m[2], 4, 1000, "spacing")),
+                          m.contains(3) ? float(num(m[3], 0, 1, "opacity")) : 0.f};
     });
 }
 QByteArray encodePens(const QVector<PenProfile>& v) {

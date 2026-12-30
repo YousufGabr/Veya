@@ -63,6 +63,7 @@ PdfFacts readPdf(const QByteArray&);
 int findInPdf(const QByteArray&, const QString&);      // how often it is found
 bool selectInPdf(const QByteArray&, const QString&, QVector<QRectF>* boxes = nullptr);
 QImage drawSvg(const QString& path, QSizeF size, double scale);  // Microsoft Edge without a window; null if it is missing
+QImage drawEps(const QString& path, QSizeF size, double scale);  // Ghostscript, also the one of MiKTeX; null if it is missing
 // A PDF page of 300 x 200 points with filled-in form fields and comments, with and without a prepared appearance.
 QByteArray formPdf();
 // The page as the canvas shows it: with fields and comments. 2 pixels per point.

@@ -45,6 +45,20 @@ Column {
         detail: qsTr("Scribble over something to delete it. One undo brings everything back.")
         WSwitch { objectName: "scribble"; name: qsTr("Scribble to erase"); checked: Prefs.scribbleToErase; onToggled: { Prefs.scribbleToErase = checked; checked = Qt.binding(() => Prefs.scribbleToErase) } }
     }
+    SettingRow {
+        title: qsTr("Scribble sensitivity")
+        detail: qsTr("High: a few quick strokes are enough. Low: only a long, dense scribble erases, so writing and shading are safer.")
+        enabled: Prefs.scribbleToErase
+        opacity: enabled ? 1 : 0.45
+        WSegments {
+            objectName: "scribbleSensitivity"
+            width: 270
+            name: qsTr("Scribble sensitivity")
+            options: [{ value: 0, text: qsTr("Low") }, { value: 1, text: qsTr("Normal") }, { value: 2, text: qsTr("High") }]
+            value: Prefs.scribbleSensitivity
+            onChosen: v => Prefs.scribbleSensitivity = v
+        }
+    }
     FilePicker { id: files }
     function ask(url) { dialog.folder = url; dialog.open() }
     WDialog {

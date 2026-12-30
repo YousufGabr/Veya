@@ -2,7 +2,7 @@ import QtQuick
 import Whiteboard.Ui
 import ".."
 
-// Color, pattern and spacing of a board or background preset. "edited" reports what changed.
+// Color, pattern, and the spacing and opacity of the pattern, of a board or background preset. "edited" reports what changed.
 Column {
     id: root
     property var style: ({})
@@ -41,6 +41,21 @@ Column {
             from: 12; to: 100; stepSize: 1
             value: root.style.spacing ?? 32
             onSettled: v => { root.edited({ spacing: v }); value = Qt.binding(() => root.style.spacing ?? 32) }
+        }
+        Item {
+            width: parent.width; height: 18
+            WLabel { text: qsTr("Opacity") }
+            WLabel { anchors.right: parent.right; subtle: true; text: qsTr("%1%").arg(Math.round(strength.value)) }
+        }
+        WSlider {
+            id: strength
+            objectName: "patternOpacity"
+            width: parent.width
+            name: qsTr("Opacity")
+            enabled: (root.style.pattern ?? 0) !== 0
+            from: 2; to: 100; stepSize: 1
+            value: (root.style.opacity ?? 0.16) * 100
+            onSettled: v => { root.edited({ opacity: v / 100 }); value = Qt.binding(() => (root.style.opacity ?? 0.16) * 100) }
         }
     }
 }

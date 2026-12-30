@@ -98,7 +98,8 @@ void FakeCanvas::paint(QPainter* p) {
     p->setTransform(view, true);
     const QRectF visible = view.inverted().mapRect(QRectF(0, 0, width(), height()));
     if (style.pattern != Pattern::None && style.spacing * m_view.zoom > 6) {
-        p->setPen(QPen(isDark(style.background) ? QColor(255, 255, 255, 50) : QColor(0, 0, 0, 40), 0));
+        const float dark = isDark(style.background) ? 1.f : 0.f;
+        p->setPen(QPen(QColor::fromRgbF(dark, dark, dark, float(patternOpacity(style))), 0));
         const double s = style.spacing;
         for (double y = std::floor(visible.top() / s) * s; y < visible.bottom(); y += s) {
             if (style.pattern != Pattern::Dots) p->drawLine(QPointF(visible.left(), y), QPointF(visible.right(), y));

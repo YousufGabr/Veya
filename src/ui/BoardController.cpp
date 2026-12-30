@@ -427,7 +427,8 @@ void BoardController::rename(const QString& t) {
 }
 QVariantMap BoardController::style() const {
     const BoardStyle s = m_session ? m_session->document().style() : BoardStyle();
-    return {{QStringLiteral("background"), QColor(s.background)}, {QStringLiteral("pattern"), int(s.pattern)}, {QStringLiteral("spacing"), s.spacing}};
+    return {{QStringLiteral("background"), QColor(s.background)}, {QStringLiteral("pattern"), int(s.pattern)}, {QStringLiteral("spacing"), s.spacing},
+            {QStringLiteral("opacity"), patternOpacity(s)}};
 }
 void BoardController::setStyle(const QVariantMap& v) {
     if (m_session) setStyle(SettingsController::withStyle(m_session->document().style(), v));

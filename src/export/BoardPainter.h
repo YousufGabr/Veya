@@ -1,4 +1,4 @@
-// Draws a board's objects into any QPainter: pictures directly, PDF through QPdfWriter.
+// Draws a board's objects into any QPainter: pictures directly, PDF through QPdfWriter, EPS through its own paint engine.
 #pragma once
 #include "ExportJob.h"
 #include <QPainter>
@@ -32,7 +32,7 @@ class BoardPainter {                                  // thread-safe after const
 public:
     // tolerance: board units an outline may differ from the true edge.
     BoardPainter(const Services&, IAssetStore&, const BoardSnapshot&, double tolerance);
-    // For PDF: no emoji becomes a picture, neither objects nor those typed inside text. svg: files by code.
+    // For PDF and EPS: no emoji becomes a picture, neither objects nor those typed inside text. svg: files by code.
     void setVectorEmoji(EmojiTable typed, const QHash<QString, QByteArray>& svg);
 
     void background(QPainter&, const QRectF& area, bool pattern) const;
@@ -41,8 +41,8 @@ public:
     // visible: leaves out rings that lie completely elsewhere. Empty = everything.
     static QPainterPath pathOf(const QVector<QPolygonF>&, const QRectF& visible = {});
     qsizetype grainPoints(const Object&) const;       // this object's share of the file's budget
-    // blend: highlighter with Darken or Lighten; otherwise the caller takes care of that.
-    void draw(QPainter&, const Object&, const QPainterPath& ink, bool blend) const;
+    // blend: highlighter with Darken or Lighten; otherwise the caller takes care of that. The same goes for a note's shadow.
+    void draw(QPainter&, const Object&, const QPainterPath& ink, bool blend, bool shadow = true) const;
     void draw(QPainter& p, const Object& o, bool blend) const { draw(p, o, inkPath(o), blend); }
 
 private:

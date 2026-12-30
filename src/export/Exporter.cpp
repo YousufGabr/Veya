@@ -24,9 +24,11 @@ ExportPlan makePlan(const BoardSnapshot& b, const ExportOptions& o) {
     ExportPlan p;
     p.area = r;
     if (o.format == ExportFormat::Svg) return p;
-    if (o.format == ExportFormat::Pdf) {
+    if (o.format == ExportFormat::Pdf || o.format == ExportFormat::Eps) {
         p.reduced = std::max(r.width(), r.height()) * 72 / UnitsPerInch > MaxPdfPoints;
-        if (p.reduced) p.note = Text::tr("The board is larger than a PDF page can be (200 inches). It is scaled down to fit and stays sharp.");
+        if (p.reduced) p.note = o.format == ExportFormat::Pdf
+            ? Text::tr("The board is larger than a PDF page can be (200 inches). It is scaled down to fit and stays sharp.")
+            : Text::tr("The board is larger than other programs can open as EPS (200 inches). It is scaled down to fit and stays sharp.");
         return p;
     }
     const double wanted = o.scale > 0 ? o.scale : 2;
@@ -68,7 +70,8 @@ QString writeFile(Job& job, std::atomic<int>& state) try {
     const auto failure = [&] { return Text::tr("The file could not be written: %1\n%2").arg(path, file.errorString()); };
     if (!file.open(QIODevice::WriteOnly)) return failure();
     const QString error = job.options.format == ExportFormat::Svg ? writeSvg(job, file)
-                        : job.options.format == ExportFormat::Pdf ? writePdf(job, file) : writeRaster(job, file);
+                        : job.options.format == ExportFormat::Pdf ? writePdf(job, file)
+                        : job.options.format == ExportFormat::Eps ? writeEps(job, file) : writeRaster(job, file);
     if (file.error() != QFileDevice::NoError) return failure();     // the cause, for example a full disk
     if (!error.isEmpty()) return error;
     int expected = Running;
@@ -99,9 +102,10 @@ public:
         if (p.area.isEmpty()) { emit failed(p.note); return; }
         m_job.reset(new Job{m_services, assets, m_pool, std::move(board), std::move(options), p, {}, {}});
         // The content module gives emoji files only to the main thread.
-        if (m_job->options.format == ExportFormat::Pdf) m_job->textEmoji = findTextEmoji(m_job->board.objects, *m_services.content);
+        const ExportFormat format = m_job->options.format;
+        if (format == ExportFormat::Pdf || format == ExportFormat::Eps) m_job->textEmoji = findTextEmoji(m_job->board.objects, *m_services.content);
         const auto load = [&](const QString& code) { if (!m_job->emojiSvg.contains(code)) m_job->emojiSvg.insert(code, m_services.content->emojiSvg(code)); };
-        if (m_job->options.format == ExportFormat::Svg || m_job->options.format == ExportFormat::Pdf)
+        if (format == ExportFormat::Svg || format == ExportFormat::Pdf || format == ExportFormat::Eps)
             for (const auto& o : std::as_const(m_job->board.objects)) if (const auto* e = o->as<EmojiData>()) load(e->code);
         for (const auto& code : std::as_const(m_job->textEmoji)) load(code);
         m_state = Running;

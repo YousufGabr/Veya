@@ -98,6 +98,7 @@ public:
     WB_SETTING(ToolId, mouseTool, MouseTool)                       // default Select
     WB_SETTING(ToolId, tabletTool, TabletTool)                     // default Draw
     WB_SETTING(bool, scribbleToErase, ScribbleToErase)             // default true
+    WB_SETTING(ScribbleSensitivity, scribbleSensitivity, ScribbleSensitivity)  // default Normal
     WB_SETTING(bool, exportPattern, ExportPattern)                 // default false
     WB_SETTING(ThicknessPolicy, thicknessPolicy, ThicknessPolicy)  // default HandwritingOnly
     WB_SETTING(EraseMode, eraseMode, EraseMode)                    // default Normal

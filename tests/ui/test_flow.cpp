@@ -335,6 +335,33 @@ private slots:
         QCOMPARE(int(t.doc().style().pattern), 0);
         NO_WARNINGS;
     }
+    void patternOpacity() {
+        UiTest t;
+        QVERIFY(t.openBoard(emptyBoard()));
+        QVERIFY(t.click("background"));
+        QVERIFY(!t.find("patternOpacity")->isEnabled());           // there is no pattern yet
+        t.doc().apply({{}, {}, std::pair(t.doc().style(), BoardStyle{0xffffffff, Pattern::Grid, 32}), {}});
+        t.settle();
+        auto* slider = t.find("patternOpacity");
+        QVERIFY(slider->isEnabled());
+        QCOMPARE(qRound(slider->property("value").toDouble()), 16);
+        const QRectF s = t.rect(slider);
+        const auto x = [&](double percent) { return s.left() + 13 + (s.width() - 26) * (percent - 2) / 98; };
+        const auto darkest = [&] {                                 // of the empty canvas
+            const QImage i = t.grab().copy(300, 300, 80, 80);
+            int least = 255;
+            for (int b = 0; b < i.height(); ++b) for (int a = 0; a < i.width(); ++a) least = std::min(least, i.pixelColor(a, b).red());
+            return least;
+        };
+        QVERIFY2(std::abs(darkest() - 215) < 6, qPrintable(QString::number(darkest())));
+        t.drag({x(16), s.center().y()}, {x(80), s.center().y()});
+        QVERIFY2(std::abs(darkest() - 255 * (1 - t.doc().style().opacity)) < 6, qPrintable(QString::number(darkest())));
+        QVERIFY2(std::abs(t.doc().style().opacity - 0.8f) < 0.03f, qPrintable(QString::number(t.doc().style().opacity)));
+        t.doc().undo();                                            // the drag is one step
+        QCOMPARE(t.doc().style().opacity, 0.f);
+        QCOMPARE(qRound(slider->property("value").toDouble()), 16);
+        NO_WARNINGS;
+    }
     // Hints and popups live in Qt's overlay; none of them may keep a press from the canvas.
     void pressBesideAHint() {
         UiTest t;
