@@ -130,7 +130,7 @@ Row {
         name: qsTr("Live Room")
 
         Column {
-            width: 300
+            width: 350
             spacing: 8
 
             Row {
@@ -142,7 +142,7 @@ Row {
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Rectangle {
-                    visible: Board.liveReadOnly
+                    visible: Board.isLiveHost ? Board.liveReadOnly : Board.readOnly
                     width: roTag.implicitWidth + 10; height: 20; radius: 10
                     color: Theme.accentSoft
                     anchors.verticalCenter: parent.verticalCenter
@@ -185,7 +185,8 @@ Row {
                             }
 
                             WMenuRow {
-                                width: parent.width - 32 - (kickBtn.visible ? kickBtn.width + banBtn.width + 16 : 0)
+                                width: parent.width - 32 - (accessBtn.visible ? accessBtn.width + 8 : viewOnlyText.visible ? viewOnlyText.width + 8 : 0)
+                                       - (kickBtn.visible ? kickBtn.width + banBtn.width + 16 : 0)
                                 height: 32
                                 anchors.verticalCenter: parent.verticalCenter
                                 enabled: !modelData.isMe
@@ -204,6 +205,32 @@ Row {
                                     verticalAlignment: Text.AlignVCenter
                                     textFormat: Text.PlainText
                                 }
+                            }
+
+                            // The host changes it with a click; the others only see who cannot edit.
+                            WButton {
+                                id: accessBtn
+                                objectName: "accessPeerBtn_" + modelData.userId
+                                visible: kickBtn.visible
+                                width: 82; height: 28
+                                leftPadding: 6; rightPadding: 6
+                                font.pixelSize: Theme.smallFont
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData.canEdit ? qsTr("Can edit") : qsTr("View only")
+                                hint: modelData.canEdit ? qsTr("Let %1 only view").arg(modelData.displayName)
+                                                        : qsTr("Let %1 edit").arg(modelData.displayName)
+                                Accessible.name: qsTr("%1: %2").arg(modelData.displayName).arg(text)
+                                onClicked: Board.setLivePeerReadOnly(modelData.userId, modelData.canEdit)
+                            }
+                            Text {
+                                id: viewOnlyText
+                                objectName: "viewOnlyPeer_" + modelData.userId
+                                visible: !accessBtn.visible && !modelData.canEdit
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("View only")
+                                color: Theme.subtle
+                                font.pixelSize: Theme.smallFont
+                                textFormat: Text.PlainText
                             }
 
                             WIconButton {
@@ -313,6 +340,13 @@ Row {
                         checked: Board.liveReadOnly
                         onToggled: Board.setLiveReadOnly(checked)
                     }
+                }
+                WLabel {
+                    objectName: "ownAccessHint"
+                    visible: Board.livePeers.some(p => p.ownAccess)
+                    width: parent.width
+                    subtle: true
+                    text: qsTr("People you set individually keep their own setting.")
                 }
 
                 Item {

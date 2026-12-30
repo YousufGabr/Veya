@@ -14,6 +14,7 @@ public:
     virtual AssetHash put(const QByteArray& data, const QString& mime) = 0;
     virtual QByteArray get(const AssetHash&) const = 0;  // empty if unknown
     virtual QString mime(const AssetHash&) const = 0;
+    virtual bool pending(const AssetHash&) const { return false; }  // not here yet, but still expected
 };
 
 enum class SaveState { Saved, Saving, Failing };

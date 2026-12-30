@@ -554,6 +554,7 @@ void TransferManager::fetchAsset(const AssetHash& hash, const QString& mime, qin
 
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setTransferTimeout(30'000);         // without any progress
     QNetworkReply* reply = m_nam->get(req);
     const QPointer<TransferManager> self(this);
 

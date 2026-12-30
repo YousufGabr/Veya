@@ -19,6 +19,7 @@ public:
     void paint(QPainter&, const Object&, IAssetStore&) override;
     QByteArray emojiSvg(const QString& code) const override;
     void release(IAssetStore&) override;
+    void assetChanged(const AssetHash&) override;
 
     const PictureCache& cache() const { return m_cache; }
     int jobsStarted() const { return m_started; }
@@ -54,6 +55,10 @@ private:
     void finished(const QByteArray& key);
     QImage make(const What&, int level, StoreUse&);         // from memory or decoded; whole picture
     void work(const Job&);
+    // Pictures made from a file that has arrived since "was" are not kept: they may show that it was missing.
+    quint64 changes(const What&) const;
+    void keep(const What&, quint64 was, StoreUse&, const std::function<void()>& add);
+    static QImage standIn(const What&, StoreUse&);
     static bool drop(StoreUse& s, const What& w) { return w.type != ObjectType::Emoji && s.closed(); }
 
     PictureCache m_cache;
@@ -61,6 +66,8 @@ private:
     QMutex m_storesMutex;
     QHash<IAssetStore*, std::shared_ptr<StoreUse>> m_stores;
     QHash<AssetHash, bool> m_svg;                           // which assets are SVG files
+    mutable QMutex m_changedMutex;
+    QHash<AssetHash, quint64> m_changed;                    // how often assetChanged() was called
     // Main thread only
     QHash<QByteArray, Job> m_jobs;
     std::map<quint64, QByteArray> m_queue;                  // newest last

@@ -18,6 +18,8 @@ public:
     // Exact, vector if possible, in local coordinates. Thread-safe; may wait for loading.
     virtual void paint(QPainter&, const Object&, IAssetStore&) = 0;
     virtual QByteArray emojiSvg(const QString& code) const = 0;  // empty if unknown
+    // The file of a picture has arrived, or is no longer expected: forget what was shown for it.
+    virtual void assetChanged(const AssetHash&) {}
     virtual void release(IAssetStore&) = 0;  // returns when nothing uses the store any more
 signals:
     void ready(wb::ObjectId id);

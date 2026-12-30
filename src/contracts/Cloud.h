@@ -159,12 +159,16 @@ struct LiveRoomInfo {
     bool operator==(const LiveRoomInfo&) const = default;
 };
 
+// What the host set for one person. Room: nothing, the room's view-only setting applies.
+enum class LiveAccess : quint8 { Room, Edit, View };
+
 struct LivePeer {
     QString userId;
     QString displayName;
     QUrl avatarUrl;
     QRgb color = 0xff2563eb;
     bool isHost = false;
+    LiveAccess access = LiveAccess::Room;
     bool operator==(const LivePeer&) const = default;
 };
 
@@ -249,6 +253,7 @@ public:
     virtual bool isHost() const = 0;
     virtual bool isEnded() const = 0;
     virtual QVector<LivePeer> peers() const = 0;
+    virtual bool canEdit(const QString& userId) const = 0;   // the host, the person's own setting, or the room's
     virtual QVector<LiveCursor> remoteCursors() const = 0;
     virtual QVector<LiveBannedUser> bannedUsers() const = 0;  // empty unless this user is the host
     virtual QVector<LiveLockState> locks() const = 0;
@@ -267,7 +272,8 @@ public:
     }
     virtual void acquireLock(ObjectId id) = 0;
     virtual void releaseLock(ObjectId id) = 0;
-    virtual void setReadOnly(bool readOnly) = 0;
+    virtual void setReadOnly(bool readOnly) = 0;        // everybody without a setting of their own
+    virtual void setPeerReadOnly(const QString& userId, bool readOnly) = 0;
     virtual void setLocked(bool locked) = 0;
     virtual void kickPeer(const QString& userId) = 0;   // may join again
     virtual void banPeer(const QString& userId) = 0;    // may not, until unbanned

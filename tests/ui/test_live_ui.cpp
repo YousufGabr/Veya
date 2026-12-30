@@ -59,6 +59,9 @@ public:
         } else if (action == LiveHostAction::SetLocked) {
             locked = value.value_or(false);
             emit serverMessageReceived(LiveRoomSettingsMsg{readOnly, locked, title});
+        } else if (action == LiveHostAction::SetUserReadOnly) {
+            const bool ro = value.value_or(true);
+            emit serverMessageReceived(LiveUserAccessMsg{userId, ro == readOnly ? LiveAccess::Room : ro ? LiveAccess::View : LiveAccess::Edit});
         } else if (action == LiveHostAction::KickUser || action == LiveHostAction::BanUser) {
             emit serverMessageReceived(LivePresenceMsg{false, LivePeer{userId, QStringLiteral("Bob"), {}, 0xff16a34a, false}});
             if (action == LiveHostAction::BanUser) banned.append({userId, QStringLiteral("Bob")});
@@ -239,6 +242,94 @@ private slots:
         QCOMPARE(transport->sentHostActions.last(), LiveHostAction::UnbanUser);
         QVERIFY(boardObj->property("liveBanned").toList().isEmpty());
         NO_WARNINGS;
+    }
+
+    void accessOfOnePerson() {
+        const LivePeer alice{QStringLiteral("user_alice"), QStringLiteral("Alice"), {}, 0xff2563eb, true};
+        const LivePeer bob{QStringLiteral("user_bob"), QStringLiteral("Bartholomew Longname"), {}, 0xff16a34a, false};
+        const LivePeer carol{QStringLiteral("user_carol"), QStringLiteral("Carol"), {}, 0xffdc2626, false};
+        const QString shots = qEnvironmentVariable("WB_LIVE_SHOTS", QDir::tempPath());
+        const auto welcome = [&](const LivePeer& me) {
+            LiveWelcomeMsg w;
+            w.code = QStringLiteral("ACCE-2345");
+            w.sessionId = QStringLiteral("s_access");
+            w.userId = me.userId;
+            w.hostUserId = alice.userId;
+            w.title = QStringLiteral("Access Room");
+            w.styleCbor = encodeStyle(BoardStyle{0xffffffff, Pattern::Dots, 32});
+            w.readOnly = false;
+            w.peers = {alice, bob, carol};
+            return w;
+        };
+        {   // the host
+            UiTest t;
+            QObject* boardObj = singleton(t, "Board");
+            auto transport = std::make_shared<MockUiLiveTransport>();
+            transport->readOnly = false;
+            auto session = std::make_shared<LiveSession>(std::make_shared<MockUiLiveAssets>(), transport);
+            session->applyServerMessage(welcome(alice));
+            qobject_cast<AppController*>(singleton(t, "App"))->openLiveSession(session);
+            QTRY_VERIFY(boardObj->property("isLiveRoom").toBool());
+            t.settle(200);
+            QVERIFY(t.click(QStringLiteral("livePeersBtn")));
+            QVERIFY(t.opened(QStringLiteral("livePeersPopup")));
+            QVERIFY(!t.find(QStringLiteral("ownAccessHint")));
+            QVERIFY(t.click(QStringLiteral("accessPeerBtn_user_bob")));
+            QCOMPARE(transport->sentHostActions, QVector<LiveHostAction>{LiveHostAction::SetUserReadOnly});
+            QCOMPARE(transport->hostTargets, QStringList{bob.userId});
+            QVERIFY(!session->canEdit(bob.userId));
+            QVERIFY(session->canEdit(carol.userId));
+            t.settle();
+            QCOMPARE(t.find(QStringLiteral("accessPeerBtn_user_bob"))->property("text").toString(), QStringLiteral("View only"));
+            QCOMPARE(t.find(QStringLiteral("accessPeerBtn_user_carol"))->property("text").toString(), QStringLiteral("Can edit"));
+            QVERIFY(t.find(QStringLiteral("ownAccessHint")));
+            QCOMPARE(t.layoutProblems(), QString());
+            t.window->grabWindow().save(shots + QStringLiteral("/live-access.png"));
+
+            // The room switch still works for the others, and Bob keeps his own setting
+            QVERIFY(t.click(QStringLiteral("hostReadOnlySwitch")));
+            QVERIFY(!session->canEdit(carol.userId));
+            QVERIFY(t.click(QStringLiteral("accessPeerBtn_user_carol")));
+            QVERIFY(session->canEdit(carol.userId));
+            QVERIFY(!session->canEdit(bob.userId));
+            QVERIFY(session->canEdit(alice.userId));
+            NO_WARNINGS;
+        }
+        {   // the person it is about
+            UiTest t;
+            QObject* boardObj = singleton(t, "Board");
+            auto transport = std::make_shared<MockUiLiveTransport>();
+            auto session = std::make_shared<LiveSession>(std::make_shared<MockUiLiveAssets>(), transport);
+            session->applyServerMessage(welcome(bob));
+            qobject_cast<AppController*>(singleton(t, "App"))->openLiveSession(session);
+            QTRY_VERIFY(boardObj->property("isLiveRoom").toBool());
+            t.settle(200);
+            QVERIFY(!boardObj->property("readOnly").toBool());
+            QSignalSpy notices(session.get(), &ILiveSession::notice);
+            emit transport->serverMessageReceived(LiveUserAccessMsg{carol.userId, LiveAccess::View});
+            QVERIFY(!boardObj->property("readOnly").toBool());
+            QCOMPARE(notices.count(), 0);
+            emit transport->serverMessageReceived(LiveUserAccessMsg{bob.userId, LiveAccess::View});
+            QVERIFY(boardObj->property("readOnly").toBool());
+            QCOMPARE(boardObj->property("mouseTool").toString(), QStringLiteral("pan"));
+            QCOMPARE(notices.count(), 1);
+            session->setPeerReadOnly(bob.userId, false);           // only the host can
+            QVERIFY(transport->sentHostActions.isEmpty());
+            t.settle();
+            QVERIFY(t.click(QStringLiteral("livePeersBtn")));
+            QVERIFY(t.opened(QStringLiteral("livePeersPopup")));
+            QVERIFY(t.find(QStringLiteral("viewOnlyPeer_user_bob")));
+            QCOMPARE(t.layoutProblems(), QString());
+            t.window->grabWindow().save(shots + QStringLiteral("/live-access-guest.png"));
+
+            // Allowed to edit although the room is view only
+            emit transport->serverMessageReceived(LiveRoomSettingsMsg{true, false, QStringLiteral("Access Room")});
+            QVERIFY(boardObj->property("readOnly").toBool());
+            emit transport->serverMessageReceived(LiveUserAccessMsg{bob.userId, LiveAccess::Edit});
+            QVERIFY(!boardObj->property("readOnly").toBool());
+            QCOMPARE(notices.count(), 2);
+            NO_WARNINGS;
+        }
     }
 
     void pointerFollowsInkAndIsNotRebuilt() {

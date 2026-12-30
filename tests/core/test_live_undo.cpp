@@ -211,6 +211,24 @@ private slots:
         QCOMPARE(action(LiveHostAction::KickUser), QStringLiteral("kick_user user_bob"));
         QCOMPARE(action(LiveHostAction::BanUser), QStringLiteral("ban_user user_bob"));
         QCOMPARE(action(LiveHostAction::UnbanUser), QStringLiteral("unban_user user_bob"));
+        // Setting one person to view only, and what everybody hears about it
+        const QCborMap ro = QCborValue::fromCbor(encodeLiveHostControl(LiveHostAction::SetUserReadOnly, false, QStringLiteral("user_bob"))).toMap();
+        QCOMPARE(ro.value(QLatin1String("action")).toString(), QStringLiteral("set_user_read_only"));
+        QCOMPARE(ro.value(QLatin1String("userId")).toString(), QStringLiteral("user_bob"));
+        QCOMPARE(ro.value(QLatin1String("value")), QCborValue(false));
+        for (const LiveAccess a : {LiveAccess::Room, LiveAccess::Edit, LiveAccess::View}) {
+            const auto dec = decodeLiveServerMessage(encodeLiveServerMessage(LiveUserAccessMsg{QStringLiteral("user_bob"), a}));
+            QVERIFY(dec);
+            QCOMPARE(std::get<LiveUserAccessMsg>(*dec.value).userId, QStringLiteral("user_bob"));
+            QCOMPARE(std::get<LiveUserAccessMsg>(*dec.value).access, a);
+            const LivePeer peer{QStringLiteral("user_bob"), QStringLiteral("Bob"), {}, 0xff16a34a, false, a};
+            const auto joined = decodeLiveServerMessage(encodeLiveServerMessage(LivePresenceMsg{true, peer}));
+            QVERIFY(joined);
+            QCOMPARE(std::get<LivePresenceMsg>(*joined.value).peer, peer);
+        }
+        QVERIFY(!decodeLiveServerMessage(QCborValue(QCborMap{{QStringLiteral("t"), QStringLiteral("user_access")},
+                                                             {QStringLiteral("userId"), QStringLiteral("user_bob")},
+                                                             {QStringLiteral("access"), QStringLiteral("owner")}}).toCbor()));
         const QVector<LiveBannedUser> banned{{QStringLiteral("user_bob"), QStringLiteral("Bob")}, {QStringLiteral("user_eve"), {}}};
         const auto decBans = decodeLiveServerMessage(encodeLiveServerMessage(LiveBanListMsg{banned}));
         QVERIFY(decBans);

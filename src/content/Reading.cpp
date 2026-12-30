@@ -332,13 +332,20 @@ bool paintSvg(QPainter& p, const QByteArray& safe, const QRectF& target, Qt::Asp
     return true;
 }
 
-void paintPlaceholder(QPainter& p, const QRectF& r) {
+void paintPlaceholder(QPainter& p, const QRectF& r, bool loading) {
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
     const double s = std::min(r.width(), r.height());
     p.setPen(QPen(QColor(0xb0, 0xb4, 0xba), s * 0.03));
     p.setBrush(QColor(0xe9, 0xeb, 0xee));
     p.drawRoundedRect(r.adjusted(s * .04, s * .04, -s * .04, -s * .04), s * .12, s * .12);
+    if (loading) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x9a, 0xa0, 0xa8));
+        for (int i = -1; i <= 1; ++i) p.drawEllipse(r.center() + QPointF(i * s * .16, 0), s * .045, s * .045);
+        p.restore();
+        return;
+    }
     // A question mark as a line, so that no font is needed.
     QPainterPath q;
     q.moveTo(-.13, -.12);

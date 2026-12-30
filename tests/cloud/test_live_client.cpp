@@ -338,6 +338,87 @@ private slots:
         QVERIFY(session->readOnly());
         QVERIFY(session->document().object(peerObj->id) != nullptr);
     }
+
+    // Pictures are announced before they are uploaded, and connections fail.
+    void assetsArriveInAnyOrder() {
+        const QByteArray png("\x89PNG\r\n\x1a\nanother-image", 21);
+        const ShareAssetMeta meta{QCryptographicHash::hash(png, QCryptographicHash::Sha256), QStringLiteral("image/png"), png.size()};
+        const CloudError notFound{CloudErrorCode::NotFound, QStringLiteral("not yet")};
+        using Done = std::function<void(QByteArray, CloudError)>;
+        const auto store = [](QVector<Done>& asked) {
+            auto s = std::make_unique<LiveAssetStore>(LiveAssetStore::UploadFn{}, [&asked](ShareAssetMeta, Done d) { asked.append(std::move(d)); });
+            s->setRetryBaseMs(20);
+            return s;
+        };
+        {   // "ready" while the download that came too early is still running
+            QVector<Done> asked;
+            const auto s = store(asked);
+            s->setRetryBaseMs(60'000);
+            QSignalSpy ready(s.get(), &ILiveAssetStore::assetReady);
+            s->registerRemoteAssets({meta});
+            QVERIFY(s->get(meta.hash).isEmpty());
+            QVERIFY(s->pending(meta.hash));
+            QVERIFY(waitUntil([&] { return asked.size() == 1; }));
+            s->onRemoteAssetCommitted(meta);
+            QCOMPARE(asked.size(), 1);
+            asked[0]({}, notFound);
+            QVERIFY(waitUntil([&] { return asked.size() == 2; }));
+            asked[1](png, {});
+            QCOMPARE(ready.count(), 1);
+            QCOMPARE(s->get(meta.hash), png);
+            QVERIFY(!s->pending(meta.hash));
+        }
+        {   // tried again without being asked, until it is given up. News starts it again.
+            QVector<Done> asked;
+            const auto s = store(asked);
+            s->setRetryBaseMs(1);
+            QSignalSpy ready(s.get(), &ILiveAssetStore::assetReady);
+            s->registerRemoteAssets({meta});
+            s->get(meta.hash);
+            for (int i = 0; s->pending(meta.hash); ++i) {
+                QVERIFY(i < 20);
+                QVERIFY(waitUntil([&] { return asked.size() == i + 1; }));
+                asked[i]({}, notFound);
+            }
+            QVERIFY(asked.size() > 3);
+            QCOMPARE(ready.count(), 1);                     // so that it is shown as missing
+            const auto tries = asked.size();
+            QTest::qWait(50);
+            QCOMPARE(asked.size(), tries);
+            s->registerRemoteAssets({meta});                // as after a reconnect
+            QCOMPARE(asked.size(), tries + 1);
+            asked.last()(png, {});
+            QCOMPARE(s->get(meta.hash), png);
+        }
+        {   // asked for before it was known at all
+            QVector<Done> asked;
+            const auto s = store(asked);
+            s->get(meta.hash);
+            QTest::qWait(20);
+            QCOMPARE(asked.size(), 0);
+            s->registerRemoteAssets({meta});
+            QCOMPARE(asked.size(), 1);
+        }
+        {   // uploads
+            int uploads = 0;
+            CloudError answer{CloudErrorCode::Offline, QStringLiteral("no connection")};
+            LiveAssetStore s([&](AssetHash, QByteArray, QString, std::function<void(CloudError)> done) { ++uploads; done(answer); }, {});
+            s.setRetryBaseMs(1);
+            QSignalSpy failed(&s, &ILiveAssetStore::assetUploadFailed);
+            s.put(png, QStringLiteral("image/png"));
+            QVERIFY(waitUntil([&] { return uploads >= 9; }));   // no limit without a connection
+            QCOMPARE(failed.count(), 0);
+            answer = {};
+            const int before = uploads;
+            QVERIFY(waitUntil([&] { return uploads == before + 1; }));
+            QTest::qWait(30);
+            QCOMPARE(uploads, before + 1);
+            answer = {CloudErrorCode::TooLarge, QStringLiteral("too large")};
+            s.put(png + "x", QStringLiteral("image/png"));
+            QVERIFY(waitUntil([&] { return failed.count() == 1; }));
+            QCOMPARE(uploads, before + 2);
+        }
+    }
 };
 
 WB_TEST_MAIN(LiveClientTest)

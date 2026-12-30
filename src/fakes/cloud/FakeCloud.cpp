@@ -861,6 +861,12 @@ struct FakeCloudService::FakeLiveRoom {
         QPointer<ILiveTransport> transport;
     };
     QVector<PeerConn> conns;
+    QHash<QString, LiveAccess> access;      // of people who differ from the room; stays when they leave
+
+    bool canEdit(const LivePeer& p) const {
+        const LiveAccess a = access.value(p.userId, LiveAccess::Room);
+        return p.isHost || (a == LiveAccess::Room ? !info.readOnly : a == LiveAccess::Edit);
+    }
 
     void broadcast(const LiveServerMsg& msg, const ILiveTransport* exclude = nullptr) {
         for (const auto& c : conns) {
@@ -944,9 +950,9 @@ public:
 
     void sendOp(const LiveOp& op) override {
         if (!m_room || m_room->info.ended) return;
-        if (m_room->info.readOnly && !m_peer.isHost) {
+        if (!m_room->canEdit(m_peer)) {
             emit serverMessageReceived(LiveErrorMsg{QStringLiteral("forbidden"),
-                                                    QStringLiteral("Room is read-only"), op.clientOpId});
+                                                    QStringLiteral("You can only view this room"), op.clientOpId});
             return;
         }
         for (const auto& ch : op.changes) {
@@ -987,7 +993,7 @@ public:
 
     void sendLiveInk(const LiveInkChunk& chunk) override {
         if (!m_room || m_room->info.ended) return;
-        if (m_room->info.readOnly && !m_peer.isHost) return;
+        if (!m_room->canEdit(m_peer)) return;
         LiveInkChunk out = chunk;
         out.userId = m_peer.userId;
         m_room->broadcast(LiveInkMsg{std::move(out)}, this);
@@ -995,7 +1001,7 @@ public:
 
     void sendLivePreview(const LivePreviewUpdate& preview) override {
         if (!m_room || m_room->info.ended) return;
-        if (m_room->info.readOnly && !m_peer.isHost) return;
+        if (!m_room->canEdit(m_peer)) return;
         LivePreviewUpdate out = preview;
         out.userId = m_peer.userId;
         m_room->broadcast(LivePreviewMsg{std::move(out)}, this);
@@ -1003,7 +1009,7 @@ public:
 
     void sendLockAcquire(ObjectId id) override {
         if (!m_room || m_room->info.ended) return;
-        if (m_room->info.readOnly && !m_peer.isHost) {
+        if (!m_room->canEdit(m_peer)) {
             emit serverMessageReceived(LiveLockStateMsg{LiveLockState{id, {}, {}, false, 0}});
             return;
         }
@@ -1037,6 +1043,13 @@ public:
         } else if (action == LiveHostAction::SetLocked) {
             m_room->info.locked = value.value_or(false);
             m_room->broadcast(LiveRoomSettingsMsg{m_room->info.readOnly, m_room->info.locked, m_room->info.title});
+        } else if (action == LiveHostAction::SetUserReadOnly) {
+            if (userId.isEmpty() || userId == m_peer.userId) return;
+            const bool ro = value.value_or(true);
+            const LiveAccess a = ro == m_room->info.readOnly ? LiveAccess::Room : ro ? LiveAccess::View : LiveAccess::Edit;
+            if (a == LiveAccess::Room) m_room->access.remove(userId); else m_room->access.insert(userId, a);
+            for (auto& c : m_room->conns) if (c.peer.userId == userId) c.peer.access = a;
+            m_room->broadcast(LiveUserAccessMsg{userId, a});
         } else if (action == LiveHostAction::UnbanUser) {
             m_room->bannedUsers.removeIf([&](const auto& b) { return b.userId == userId; });
             emit serverMessageReceived(LiveBanListMsg{m_room->bannedUsers});
@@ -1158,6 +1171,7 @@ void FakeCloudService::joinLiveRoom(const QString& rawCode,
     peer.avatarUrl = user.avatarUrl;
     peer.color = isHost ? 0xff2563eb : 0xff16a34a;
     peer.isHost = isHost;
+    peer.access = room->access.value(peer.userId, LiveAccess::Room);
 
     // Single-device replacement
     for (qsizetype i = room->conns.size() - 1; i >= 0; --i) {

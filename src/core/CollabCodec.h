@@ -81,6 +81,11 @@ struct LiveRoomSettingsMsg {
     QString title;
 };
 
+struct LiveUserAccessMsg {
+    QString userId;
+    LiveAccess access = LiveAccess::Room;
+};
+
 struct LiveBanListMsg {        // only the host gets it
     QVector<LiveBannedUser> users;
 };
@@ -114,6 +119,7 @@ using LiveServerMsg = std::variant<
     LivePresenceMsg,
     LiveLockStateMsg,
     LiveRoomSettingsMsg,
+    LiveUserAccessMsg,
     LiveBanListMsg,
     LiveRoomEndedMsg,
     LiveAssetReadyMsg,
@@ -126,6 +132,7 @@ enum class LiveHostAction : quint8 {
     KickUser,
     BanUser,
     UnbanUser,
+    SetUserReadOnly,
     EndRoom
 };
 

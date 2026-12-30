@@ -44,7 +44,11 @@ export interface LivePeerInfo {
   avatarUrl: string;
   color: number;
   isHost: boolean;
+  /** Set by the host for this person. Absent: the room's read-only setting applies. */
+  access?: LiveUserAccess;
 }
+
+export type LiveUserAccess = "edit" | "view";
 
 export interface LiveBannedUser {
   userId: string;
@@ -138,7 +142,7 @@ export type ClientMessage =
     }
   | {
       t: "host_control";
-      action: "set_read_only" | "set_locked" | "kick_user" | "ban_user" | "unban_user" | "end_room";
+      action: "set_read_only" | "set_locked" | "kick_user" | "ban_user" | "unban_user" | "set_user_read_only" | "end_room";
       value?: boolean;
       userId?: string;
     }
@@ -227,6 +231,12 @@ export type ServerMessage =
       readOnly: boolean;
       locked: boolean;
       title: string;
+    }
+  | {
+      // "room": the room's read-only setting applies again.
+      t: "user_access";
+      userId: string;
+      access: LiveUserAccess | "room";
     }
   | {
       // Sent to the host only.
@@ -578,6 +588,13 @@ export function decodeClientMessage(
       if (action === "kick_user" || action === "ban_user" || action === "unban_user") {
         const userId = asNonEmptyString(decoded.userId, 128, "userId");
         return { t: "host_control", action, userId };
+      }
+      if (action === "set_user_read_only") {
+        if (typeof decoded.value !== "boolean") {
+          throw new ProtocolError(`host_control.${action} requires boolean value`);
+        }
+        const userId = asNonEmptyString(decoded.userId, 128, "userId");
+        return { t: "host_control", action, value: decoded.value, userId };
       }
       if (action === "end_room") {
         return { t: "host_control", action };

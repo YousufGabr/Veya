@@ -23,6 +23,7 @@ public:
     AssetHash put(const QByteArray& data, const QString& mime) override;
     QByteArray get(const AssetHash& hash) const override;
     QString mime(const AssetHash& hash) const override;
+    bool pending(const AssetHash& hash) const override;
 
     // ILiveAssetStore
     void registerRemoteAssets(const QVector<ShareAssetMeta>& assets) override;
@@ -31,9 +32,13 @@ public:
     AssetMap allLoadedAssets() const override;
     QVector<ShareAssetMeta> takeNewlyAddedMetas() override;
 
+    void setRetryBaseMs(int ms) { m_retryBaseMs = ms; }
+
 private:
     void startDownload(const AssetHash& hash);
-    void startUpload(const AssetHash& hash, const QByteArray& data, const QString& mime);
+    void startUpload(const AssetHash& hash, const QByteArray& data, const QString& mime, int attempt = 0);
+    void downloadFailed(const AssetHash& hash, const CloudError& err);
+    int retryDelay(int attempt) const;
     void notifyWaiters(const AssetHash& hash, const CloudError& err);
 
     UploadFn m_uploadFn;
@@ -45,6 +50,12 @@ private:
     QVector<ShareAssetMeta> m_newlyAdded;
     QSet<AssetHash> m_uploading;
     QSet<AssetHash> m_downloading;
+    // Files are announced before they are uploaded, and connections fail, so downloads are tried again.
+    mutable QSet<AssetHash> m_wanted;       // asked for, but not here
+    QHash<AssetHash, int> m_failures;
+    QSet<AssetHash> m_arrivedMeanwhile;     // uploaded while a download that may have come too early was running
+    QSet<AssetHash> m_givenUp;              // until there is news about them
+    int m_retryBaseMs = 500;
     QHash<AssetHash, QVector<std::function<void(CloudError)>>> m_waiters;
 };
 

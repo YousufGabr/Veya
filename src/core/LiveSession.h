@@ -88,6 +88,7 @@ public:
     bool isEnded() const override;
     QVector<LivePeer> peers() const override;
     QVector<LiveCursor> remoteCursors() const override;
+    bool canEdit(const QString& userId) const override;
     QVector<LiveBannedUser> bannedUsers() const override;
     QVector<LiveLockState> locks() const override;
     std::optional<LiveLockState> lockFor(ObjectId id) const override;
@@ -104,6 +105,7 @@ public:
     void releaseLock(ObjectId id) override;
     void setReadOnly(bool readOnly) override;
     void setLocked(bool locked) override;
+    void setPeerReadOnly(const QString& userId, bool readOnly) override;
     void kickPeer(const QString& userId) override;
     void banPeer(const QString& userId) override;
     void unbanUser(const QString& userId) override;

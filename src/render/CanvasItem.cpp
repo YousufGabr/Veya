@@ -82,6 +82,7 @@ void Canvas::setSession(IBoardSession* s) {
         if (auto* live = dynamic_cast<ILiveSession*>(s)) {
             connect(live, &ILiveSession::assetLoaded, this, [this](const AssetHash& hash) {
                 if (!m_session) return;
+                services->content->assetChanged(hash);
                 bool touched = false;
                 for (const auto& o : m_session->document().inOrder()) {
                     const auto* img = o->as<ImageData>();

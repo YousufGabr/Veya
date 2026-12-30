@@ -30,11 +30,11 @@ QImage cut(const QImage& from, const QRectF& has, const QRectF& part, QSize px, 
     p.drawImage(QRectF(whole.x() + has.x() * whole.width(), whole.y() + has.y() * whole.height(), has.width() * whole.width(), has.height() * whole.height()), from);
     return i;
 }
-QImage placeholder() {
+QImage placeholder(bool loading) {
     QImage i(128, 128, QImage::Format_ARGB32_Premultiplied);
     i.fill(Qt::transparent);
     QPainter p(&i);
-    paintPlaceholder(p, i.rect());
+    paintPlaceholder(p, i.rect(), loading);
     return i;
 }
 QImage drawSvg(const QByteArray& safe, QSize px, const QRectF& target, Qt::AspectRatioMode mode) {
@@ -66,8 +66,11 @@ ContentSource::What ContentSource::describe(const Object& o, IAssetStore& store)
         w.key = "i" + i->asset;
         const QMutexLocker l(&m_storesMutex);
         auto it = m_svg.find(i->asset);
-        if (it == m_svg.end()) it = m_svg.insert(i->asset, store.mime(i->asset) == u"image/svg+xml");
-        w.vector = *it;
+        if (it == m_svg.end()) {
+            const QString mime = store.mime(i->asset);
+            if (!mime.isEmpty()) it = m_svg.insert(i->asset, mime == u"image/svg+xml");  // otherwise not known yet
+        }
+        w.vector = it != m_svg.end() && *it;
         if (w.vector) w.size = QSizeF(w.pixels);
     } else if (const auto* p = o.as<PdfPageData>()) {
         w.asset = p->asset; w.page = p->page; w.size = p->size; w.vector = true;
@@ -182,12 +185,11 @@ void ContentSource::start(const QByteArray& key, Job& j) {
     const auto store = j.store;
     const auto region = j.region;
     const int level = j.level;
+    const quint64 was = changes(w);
     m_pdf.draw(w.asset, w.page, region ? region->part : All, region ? region->pixels : sizeOf(w, level),
-               [store, w] { return store->get(w.asset); }, [this, key, store, w, region, level](QImage i) {
-        if (!drop(*store, w)) {
-            if (i.isNull()) i = placeholder();
-            if (region) m_cache.addRegion(w.key, *region, i); else m_cache.addWhole(w.key, level, i);
-        }
+               [store, w] { return store->get(w.asset); }, [this, key, store, w, region, level, was](QImage i) {
+        if (i.isNull()) i = standIn(w, *store);
+        keep(w, was, *store, [&] { if (region) m_cache.addRegion(w.key, *region, i); else m_cache.addWhole(w.key, level, i); });
         done(key);
     });
 }
@@ -203,7 +205,30 @@ void ContentSource::finished(const QByteArray& key) {
     if (!j.store->closed()) for (ObjectId id : j.started + j.waiting) emit ready(id);
 }
 
+quint64 ContentSource::changes(const What& w) const {
+    const QMutexLocker l(&m_changedMutex);
+    return m_changed.value(w.asset);
+}
+void ContentSource::keep(const What& w, quint64 was, StoreUse& store, const std::function<void()>& add) {
+    if (drop(store, w)) return;
+    const QMutexLocker l(&m_changedMutex);
+    if (m_changed.value(w.asset) == was) add();
+}
+QImage ContentSource::standIn(const What& w, StoreUse& store) {
+    return placeholder(w.type != ObjectType::Emoji && store.pending(w.asset));
+}
+void ContentSource::assetChanged(const AssetHash& h) {
+    {
+        const QMutexLocker l(&m_changedMutex);
+        ++m_changed[h];
+        m_cache.clear([&](const QByteArray& key) { return key.startsWith("i" + h) || key.startsWith("p" + h); });
+    }
+    const QMutexLocker l(&m_storesMutex);
+    m_svg.remove(h);
+}
+
 QImage ContentSource::make(const What& w, int level, StoreUse& store) {
+    const quint64 was = changes(w);
     const auto best = m_cache.whole(w.key, level);
     if (best && best->level == level) return best->image;
     QImage i;
@@ -211,14 +236,15 @@ QImage ContentSource::make(const What& w, int level, StoreUse& store) {
     if (w.type == ObjectType::Emoji) i = drawSvg(EmojiSet::svg(w.emoji), size, QRectF(QPointF(), QSizeF(size)), Qt::KeepAspectRatio);
     else if (best && best->level > level && !w.vector) i = best->image.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     else i = decode(store.get(w.asset), size);
-    if (i.isNull()) i = placeholder();
-    if (!drop(store, w)) m_cache.addWhole(w.key, level, i);
+    if (i.isNull()) i = standIn(w, store);
+    keep(w, was, store, [&] { m_cache.addWhole(w.key, level, i); });
     return i;
 }
 
 void ContentSource::work(const Job& j) {
     if (drop(*j.store, j.what)) return;
     if (!j.region) { make(j.what, j.level, *j.store); return; }
+    const quint64 was = changes(j.what);
     const auto& [part, px] = *j.region;
     const QRectF whole = wholeRect(part, px);
     QImage i;
@@ -232,8 +258,8 @@ void ContentSource::work(const Job& j) {
         const bool tooLarge = capped(full) != capped(full, 1e12, 1e6);
         i = cut(tooLarge ? decode(j.store->get(j.what.asset), capped(full, 1e12, 1e6)) : make(j.what, level, *j.store), All, part, px, true);
     }
-    if (i.isNull()) i = cut(placeholder(), All, part, px, true);
-    if (!drop(*j.store, j.what)) m_cache.addRegion(j.what.key, *j.region, i);
+    if (i.isNull()) i = cut(standIn(j.what, *j.store), All, part, px, true);
+    keep(j.what, was, *j.store, [&] { m_cache.addRegion(j.what.key, *j.region, i); });
 }
 
 void ContentSource::release(IAssetStore& s) {
@@ -258,6 +284,8 @@ void ContentSource::release(IAssetStore& s) {
     }
     if (last) {
         m_cache.clear([](const QByteArray& key) { return !key.startsWith('e'); });
+        const QMutexLocker l(&m_changedMutex);
+        m_changed.clear();
         m_pdf.closeAll();
     }
 }
@@ -274,6 +302,7 @@ void ContentSource::paint(QPainter& p, const Object& o, IAssetStore& store) {
     }
     if (w.type != ObjectType::Image && w.type != ObjectType::PdfPage) return;
     const auto files = use(store);
+    const quint64 was = changes(w);
     if (w.type == ObjectType::Image && w.vector) {
         if (!paintSvg(p, safeSvg(files->get(w.asset)), r)) paintPlaceholder(p, r);
         return;
@@ -307,7 +336,7 @@ void ContentSource::paint(QPainter& p, const Object& o, IAssetStore& store) {
         if (i.isNull()) {
             i = m_pdf.drawNow(w.asset, w.page, part, [&](QSizeF points) { return pixels ? px : capped(points * (300 / 72.0), PaintCapPixels, 32000); },
                               [&] { return files->get(w.asset); });
-            if (pixels && !i.isNull() && !drop(*files, w)) m_cache.addRegion(w.key, region, i);
+            if (pixels && !i.isNull()) keep(w, was, *files, [&] { m_cache.addRegion(w.key, region, i); });
         }
     }
     if (i.isNull()) { paintPlaceholder(p, r); return; }

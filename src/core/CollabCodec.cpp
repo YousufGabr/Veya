@@ -152,6 +152,21 @@ QVector<LiveChangeBlob> decodeChangesList(const QCborValue& v) {
     return out;
 }
 
+QString accessToWire(LiveAccess a) {
+    switch (a) {
+        case LiveAccess::Edit: return QStringLiteral("edit");
+        case LiveAccess::View: return QStringLiteral("view");
+        case LiveAccess::Room: break;
+    }
+    return QStringLiteral("room");
+}
+LiveAccess accessFromWire(const QString& s) {
+    if (s == QLatin1String("edit")) return LiveAccess::Edit;
+    if (s == QLatin1String("view")) return LiveAccess::View;
+    if (s == QLatin1String("room")) return LiveAccess::Room;
+    throw Bad{"access"};
+}
+
 QCborMap encodePeerMap(const LivePeer& p) {
     QCborMap m;
     m.insert(QStringLiteral("userId"), p.userId);
@@ -159,6 +174,7 @@ QCborMap encodePeerMap(const LivePeer& p) {
     m.insert(QStringLiteral("avatarUrl"), p.avatarUrl.toString());
     m.insert(QStringLiteral("color"), qint64(quint32(p.color)));
     m.insert(QStringLiteral("isHost"), p.isHost);
+    if (p.access != LiveAccess::Room) m.insert(QStringLiteral("access"), accessToWire(p.access));
     return m;
 }
 
@@ -171,6 +187,7 @@ LivePeer decodePeerMap(const QCborValue& v) {
     p.avatarUrl = QUrl(strField(m, "avatarUrl", 2048, true));
     p.color = QRgb(quint32(intField(m, "color", 0, 0xffffffffLL))) | 0xff000000u;
     p.isHost = boolField(m, "isHost");
+    if (m.contains(QLatin1String("access"))) p.access = accessFromWire(strField(m, "access", 16));
     return p;
 }
 
@@ -469,6 +486,11 @@ QByteArray encodeLiveHostControl(LiveHostAction action,
             m.insert(QStringLiteral("action"), QStringLiteral("unban_user"));
             m.insert(QStringLiteral("userId"), userId);
             break;
+        case LiveHostAction::SetUserReadOnly:
+            m.insert(QStringLiteral("action"), QStringLiteral("set_user_read_only"));
+            m.insert(QStringLiteral("userId"), userId);
+            m.insert(QStringLiteral("value"), value.value_or(true));
+            break;
         case LiveHostAction::EndRoom:
             m.insert(QStringLiteral("action"), QStringLiteral("end_room"));
             break;
@@ -554,6 +576,10 @@ QByteArray encodeLiveServerMessage(const LiveServerMsg& msg) {
             m.insert(QStringLiteral("readOnly"), v.readOnly);
             m.insert(QStringLiteral("locked"), v.locked);
             m.insert(QStringLiteral("title"), v.title);
+        } else if constexpr (std::is_same_v<T, LiveUserAccessMsg>) {
+            m.insert(QStringLiteral("t"), QStringLiteral("user_access"));
+            m.insert(QStringLiteral("userId"), v.userId);
+            m.insert(QStringLiteral("access"), accessToWire(v.access));
         } else if constexpr (std::is_same_v<T, LiveBanListMsg>) {
             m.insert(QStringLiteral("t"), QStringLiteral("ban_list"));
             QCborArray users;
@@ -711,6 +737,9 @@ Result<LiveServerMsg> decodeLiveServerMessage(const QByteArray& bytes, qsizetype
             s.title = strField(m, "title", MaxLiveTitleChars, true);
             return {LiveServerMsg{std::move(s)}, {}};
         }
+
+        if (t == QLatin1String("user_access"))
+            return {LiveServerMsg{LiveUserAccessMsg{strField(m, "userId", 128), accessFromWire(strField(m, "access", 16))}}, {}};
 
         if (t == QLatin1String("ban_list")) {
             const QCborValue uv = m.value(QLatin1String("users"));

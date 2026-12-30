@@ -72,6 +72,79 @@ private slots:
             QCOMPARE(b.source().jobsStarted(), jobs);                 // not tried again and again
         }
     }
+    // A picture of a live room is asked for before its file has been downloaded.
+    void fileArrivesLater() {
+        struct Late final : IAssetStore {
+            IAssetStore* real = nullptr;
+            std::atomic_bool here = false;
+            AssetHash put(const QByteArray& d, const QString& m) override { return real->put(d, m); }
+            QByteArray get(const AssetHash& h) const override { return here ? real->get(h) : QByteArray(); }
+            QString mime(const AssetHash& h) const override { return here ? real->mime(h) : QString(); }
+            bool pending(const AssetHash&) const override { return !here; }
+        } store;
+        Board b;
+        store.real = &b.assets();
+        const QByteArray svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='10' height='10' fill='#f00'/></svg>";
+        QImage red(800, 800, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        const auto image = imageOf(store, encoded(red, "PNG"), {800, 800});
+        const auto drawing = imageOf(store, svg, {800, 800});
+        const auto page = object({}, PdfPageData{store.put(samples::pdf({{100, 100}}), "application/pdf"), 0, {800, 800}});
+        const QList<QSize> sizes{{50, 50}, {200, 200}, {800, 800}};
+        const QRectF part(-400, -400, 200, 200);
+        for (const auto& o : {image, drawing, page}) {
+            for (const QSize s : sizes) {
+                const QImage i = finalPicture(b.source(), *o, store, s);
+                QVERIFY(!i.isNull() && i.pixelColor(i.width() / 8, i.height() / 2) != QColor(Qt::red));
+            }
+            finalPicture(b.source(), *o, store, {400, 400}, part);
+        }
+        store.here = true;
+        for (const auto& o : {image, drawing, page}) {
+            const auto *i = o->as<ImageData>();
+            b.source().assetChanged(i ? i->asset : o->as<PdfPageData>()->asset);
+        }
+        // At every zoom level, also the ones that were on the screen before. Compared with a source that never saw it missing.
+        Board fresh;
+        for (const auto& o : {image, drawing, page}) {
+            const QImage direct = painted(fresh.source(), *o, store, {800, 800});
+            for (const QSize s : sizes) {
+                const QImage i = finalPicture(b.source(), *o, store, s);
+                if (o != page) QCOMPARE(i.pixelColor(i.width() / 8, i.height() / 2), QColor(Qt::red));
+                QVERIFY(wbtest::compare(i.scaled(800, 800).convertToFormat(QImage::Format_RGB32), direct.convertToFormat(QImage::Format_RGB32)).changed < 0.05);
+            }
+            const QImage i = finalPicture(b.source(), *o, store, {400, 400}, part);
+            QVERIFY(wbtest::compare(i.convertToFormat(QImage::Format_RGB32), direct.copy(0, 0, 200, 200).scaled(400, 400).convertToFormat(QImage::Format_RGB32)).changed < 0.05);
+        }
+        fresh.source().release(store);
+        b.source().release(store);
+    }
+    // The file arrives while the picture is being made without it.
+    void fileArrivesMeanwhile() {
+        struct Slow final : IAssetStore {
+            IAssetStore* real = nullptr;
+            mutable std::atomic_int reads = 0;
+            std::atomic_bool go = false;
+            AssetHash put(const QByteArray& d, const QString& m) override { return real->put(d, m); }
+            QByteArray get(const AssetHash& h) const override {
+                if (reads++ > 0) return real->get(h);
+                while (!go) QThread::msleep(1);
+                return {};
+            }
+            QString mime(const AssetHash& h) const override { return real->mime(h); }
+        } store;
+        Board b;
+        store.real = &b.assets();
+        QImage red(400, 400, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        const auto o = imageOf(store, encoded(red, "PNG"), {400, 400});
+        QVERIFY(b.source().picture(*o, {50, 50}, {}, store).isNull());
+        QTRY_COMPARE(int(store.reads), 1);
+        b.source().assetChanged(o->as<ImageData>()->asset);
+        store.go = true;
+        QCOMPARE(finalPicture(b.source(), *o, store, {50, 50}).pixelColor(6, 25), QColor(Qt::red));
+        b.source().release(store);
+    }
     void textIsSharpAtHighZoom() {
         Board b;
         const QSizeF size(595 * 96 / 72.0, 842 * 96 / 72.0);

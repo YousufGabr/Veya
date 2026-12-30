@@ -22,6 +22,7 @@ import {
   type LiveObjectBlob,
   type LiveOpEntry,
   type LivePeerInfo,
+  type LiveUserAccess,
   type ServerMessage,
 } from "./protocol";
 import type { SqlLike } from "./UserRooms";
@@ -222,6 +223,12 @@ export class LiveRoom {
         joined_at INTEGER NOT NULL
       )
     `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS user_access (
+        user_id  TEXT PRIMARY KEY,
+        can_edit INTEGER NOT NULL
+      )
+    `);
     this.schemaReady = true;
   }
 
@@ -266,6 +273,48 @@ export class LiveRoom {
 
   private isReadOnly(): boolean {
     return this.getMetaText("read_only") === "1";
+  }
+
+  /** What the host set for this person, if anything. It stays when they leave and come back. */
+  private accessOf(userId: string): LiveUserAccess | undefined {
+    const row = this.sql.exec("SELECT can_edit FROM user_access WHERE user_id = ?", userId).toArray()[0];
+    if (!row) return undefined;
+    return Number(row.can_edit) === 1 ? "edit" : "view";
+  }
+
+  private canEdit(userId: string): boolean {
+    if (userId === this.getMetaText("host_user_id")) return true;
+    const access = this.accessOf(userId);
+    return access ? access === "edit" : !this.isReadOnly();
+  }
+
+  private peerInfo(att: PeerAttachment): LivePeerInfo {
+    const access = att.isHost ? undefined : this.accessOf(att.userId);
+    return {
+      userId: att.userId,
+      displayName: att.displayName,
+      avatarUrl: att.avatarUrl,
+      color: att.color,
+      isHost: att.isHost,
+      ...(access ? { access } : {}),
+    };
+  }
+
+  /** Frees the locks of everybody who may not edit (any more). */
+  private releaseLocksOfViewers(): void {
+    const locks = this.sql.exec("SELECT object_id, user_id FROM locks").toArray();
+    for (const row of locks) {
+      if (this.canEdit(String(row.user_id))) continue;
+      this.sql.exec("DELETE FROM locks WHERE object_id = ?", String(row.object_id));
+      this.broadcast({
+        t: "lock_state",
+        objectId: String(row.object_id),
+        ownerUserId: "",
+        ownerName: "",
+        granted: false,
+        expiresAt: 0,
+      });
+    }
   }
 
   private isLocked(): boolean {
@@ -332,13 +381,7 @@ export class LiveRoom {
       this.broadcast({
         t: "presence",
         event: "left",
-        peer: {
-          userId: att.userId,
-          displayName: att.displayName,
-          avatarUrl: att.avatarUrl,
-          color: att.color,
-          isHost: att.isHost,
-        },
+        peer: this.peerInfo(att),
       });
     }
   }
@@ -406,13 +449,7 @@ export class LiveRoom {
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as PeerAttachment | null;
       if (!att || att.replaced) continue;
-      peers.push({
-        userId: att.userId,
-        displayName: att.displayName,
-        avatarUrl: att.avatarUrl,
-        color: att.color,
-        isHost: att.isHost,
-      });
+      peers.push(this.peerInfo(att));
     }
     return peers;
   }
@@ -729,16 +766,15 @@ export class LiveRoom {
         mime: string;
         size: number;
       };
-      const hostUserId = this.getMetaText("host_user_id")!;
       if (this.isBanned(body.userId) || !this.isMember(body.userId)) {
         return Response.json(
           { error: { code: "forbidden", message: "Not a member of this room" } },
           { status: 403 },
         );
       }
-      if (this.isReadOnly() && body.userId !== hostUserId) {
+      if (!this.canEdit(body.userId)) {
         return Response.json(
-          { error: { code: "forbidden", message: "Room is read-only" } },
+          { error: { code: "forbidden", message: "You can only view this room" } },
           { status: 403 },
         );
       }
@@ -795,16 +831,15 @@ export class LiveRoom {
         mime: string;
         size: number;
       };
-      const hostUserId = this.getMetaText("host_user_id")!;
       if (this.isBanned(body.userId) || !this.isMember(body.userId)) {
         return Response.json(
           { error: { code: "forbidden", message: "Not a member of this room" } },
           { status: 403 },
         );
       }
-      if (this.isReadOnly() && body.userId !== hostUserId) {
+      if (!this.canEdit(body.userId)) {
         return Response.json(
-          { error: { code: "forbidden", message: "Room is read-only" } },
+          { error: { code: "forbidden", message: "You can only view this room" } },
           { status: 403 },
         );
       }
@@ -1000,13 +1035,7 @@ export class LiveRoom {
           {
             t: "presence",
             event: "joined",
-            peer: {
-              userId: attachment.userId,
-              displayName: attachment.displayName,
-              avatarUrl: attachment.avatarUrl,
-              color: attachment.color,
-              isHost: attachment.isHost,
-            },
+            peer: this.peerInfo(attachment),
           },
           server,
         );
@@ -1165,13 +1194,13 @@ export class LiveRoom {
       }
 
       case "live_ink": {
-        if (this.isReadOnly() && !att.isHost) return;
+        if (!this.canEdit(att.userId)) return;
         this.broadcast({ ...msg, userId: att.userId }, ws);
         return;
       }
 
       case "live_preview": {
-        if (this.isReadOnly() && !att.isHost) return;
+        if (!this.canEdit(att.userId)) return;
         this.broadcast({ ...msg, userId: att.userId }, ws);
         return;
       }
@@ -1191,7 +1220,7 @@ export class LiveRoom {
       }
 
       case "lock_acquire": {
-        if (this.isReadOnly() && !att.isHost) {
+        if (!this.canEdit(att.userId)) {
           this.sendTo(ws, {
             t: "lock_state",
             objectId: msg.objectId,
@@ -1259,11 +1288,11 @@ export class LiveRoom {
       }
 
       case "op": {
-        if (this.isReadOnly() && !att.isHost) {
+        if (!this.canEdit(att.userId)) {
           this.sendTo(ws, {
             t: "error",
             code: "forbidden",
-            message: "Room is read-only",
+            message: "You can only view this room",
             clientOpId: msg.clientOpId,
           });
           return;
@@ -1393,25 +1422,7 @@ export class LiveRoom {
         if (msg.action === "set_read_only") {
           const readOnly = Boolean(msg.value);
           this.setMetaText("read_only", readOnly ? "1" : "0");
-          if (readOnly) {
-            // Release any locks held by non-host peers
-            const peerLocks = this.sql
-              .exec("SELECT object_id FROM locks WHERE user_id != ?", att.userId)
-              .toArray();
-            if (peerLocks.length > 0) {
-              this.sql.exec("DELETE FROM locks WHERE user_id != ?", att.userId);
-              for (const row of peerLocks) {
-                this.broadcast({
-                  t: "lock_state",
-                  objectId: String(row.object_id),
-                  ownerUserId: "",
-                  ownerName: "",
-                  granted: false,
-                  expiresAt: 0,
-                });
-              }
-            }
-          }
+          if (readOnly) this.releaseLocksOfViewers();
           await this.notifyUserRooms("PATCH", att.userId, code, { readOnly });
           this.broadcast({
             t: "room_settings",
@@ -1430,6 +1441,36 @@ export class LiveRoom {
             readOnly: this.isReadOnly(),
             locked,
             title: this.getMetaText("title") ?? "Live Room",
+          });
+          return;
+        }
+
+        if (msg.action === "set_user_read_only") {
+          const targetId = msg.userId ?? "";
+          if (targetId === att.userId || !this.isMember(targetId)) {
+            this.sendTo(ws, {
+              t: "error",
+              code: "invalid_data",
+              message: "This person's access cannot be changed",
+            });
+            return;
+          }
+          const readOnly = Boolean(msg.value);
+          if (readOnly === this.isReadOnly()) {
+            // The same as everybody else: follows the room again.
+            this.sql.exec("DELETE FROM user_access WHERE user_id = ?", targetId);
+          } else {
+            this.sql.exec(
+              "INSERT OR REPLACE INTO user_access (user_id, can_edit) VALUES (?, ?)",
+              targetId,
+              readOnly ? 0 : 1,
+            );
+          }
+          if (readOnly) this.releaseLocksOfViewers();
+          this.broadcast({
+            t: "user_access",
+            userId: targetId,
+            access: this.accessOf(targetId) ?? "room",
           });
           return;
         }
@@ -1514,13 +1555,7 @@ export class LiveRoom {
       {
         t: "presence",
         event: "left",
-        peer: {
-          userId: att.userId,
-          displayName: att.displayName,
-          avatarUrl: att.avatarUrl,
-          color: att.color,
-          isHost: att.isHost,
-        },
+        peer: this.peerInfo(att),
       },
       ws,
     );

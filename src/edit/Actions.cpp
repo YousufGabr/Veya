@@ -188,7 +188,17 @@ void Actions::paste(std::optional<QPointF> at) {
     if (data->hasFormat(clipMime())) {
         if (auto clip = decodeClip(data->data(clipMime()))) {
             IAssetStore& store = m_context->session.assets();
-            for (auto it = clip.value->assets.cbegin(); it != clip.value->assets.cend(); ++it) store.put(it->first, it->second);
+            // A live room stores photos without their metadata, and so under another hash.
+            QHash<AssetHash, AssetHash> renamed;
+            for (auto it = clip.value->assets.cbegin(); it != clip.value->assets.cend(); ++it)
+                if (const AssetHash h = store.put(it->first, it->second); h != it.key()) renamed.insert(it.key(), h);
+            if (!renamed.isEmpty()) for (ObjectPtr& o : clip.value->objects) {
+                Object n = *o;
+                if (auto *i = std::get_if<ImageData>(&n.data)) i->asset = renamed.value(i->asset, i->asset);
+                else if (auto *p = std::get_if<PdfPageData>(&n.data)) p->asset = renamed.value(p->asset, p->asset);
+                else continue;
+                o = std::make_shared<const Object>(std::move(n));
+            }
             // A picture whose file is nowhere to be found would stay empty forever.
             clip.value->objects.removeIf([&](const ObjectPtr& o) {
                 const auto *i = o->as<ImageData>();

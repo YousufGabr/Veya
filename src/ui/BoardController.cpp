@@ -155,6 +155,7 @@ void BoardController::beginSession(std::shared_ptr<IBoardSession> s, bool isPrev
                 emit toolChanged();
             }
             emit liveChanged();
+            emit livePeersChanged();       // who can edit
             emit historyChanged();
         });
         connect(m_live, &ILiveSession::connectionStateChanged, this, &BoardController::liveChanged);
@@ -680,7 +681,9 @@ QVariantList BoardController::livePeers() const {
             {QStringLiteral("avatarUrl"), p.avatarUrl.toString()},
             {QStringLiteral("color"), QColor::fromRgb(p.color)},
             {QStringLiteral("isHost"), p.isHost},
-            {QStringLiteral("isMe"), p.userId == me}
+            {QStringLiteral("isMe"), p.userId == me},
+            {QStringLiteral("canEdit"), m_live->canEdit(p.userId)},
+            {QStringLiteral("ownAccess"), !p.isHost && p.access != LiveAccess::Room}
         });
     }
     return out;
@@ -753,6 +756,10 @@ void BoardController::setLiveReadOnly(bool ro) {
 
 void BoardController::setLiveLocked(bool locked) {
     if (m_live) m_live->setLocked(locked);
+}
+
+void BoardController::setLivePeerReadOnly(const QString& userId, bool ro) {
+    if (m_live) m_live->setPeerReadOnly(userId, ro);
 }
 
 void BoardController::kickLivePeer(const QString& userId) {

@@ -29,6 +29,6 @@ QSize pixelSize(const QByteArray& data);             // upright; empty if unknow
 // Without scripts, animations and links to anything outside the file. Empty if it is not an SVG file.
 QByteArray safeSvg(const QByteArray& data);
 bool paintSvg(QPainter&, const QByteArray& safe, const QRectF& target, Qt::AspectRatioMode = Qt::IgnoreAspectRatio);
-void paintPlaceholder(QPainter&, const QRectF& target);
+void paintPlaceholder(QPainter&, const QRectF& target, bool loading = false);  // a question mark, or three dots
 
 }  // namespace wb::content

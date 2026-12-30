@@ -3,8 +3,22 @@
 #include <QCryptographicHash>
 #include <QMetaObject>
 #include <QPointer>
+#include <QTimer>
+#include <algorithm>
 
 namespace wb {
+namespace {
+
+constexpr int MaxDownloadTries = 9, MaxUploadTries = 8;     // about two minutes and one minute
+constexpr int LongestRetryMs = 30'000;
+
+// Another try cannot change these.
+bool isFinal(const CloudError& e) {
+    return e.code == CloudErrorCode::TooLarge || e.code == CloudErrorCode::InvalidData
+        || e.code == CloudErrorCode::QuotaExceeded || e.code == CloudErrorCode::Unauthorized;
+}
+
+}  // namespace
 
 LiveAssetStore::LiveAssetStore(UploadFn uploadFn, DownloadFn downloadFn, AssetMap initial,
                                QObject* parent)
@@ -17,12 +31,14 @@ AssetHash LiveAssetStore::put(const QByteArray& data, const QString& mime) {
     const QByteArray clean = stripAssetMetadata(data, mime);
     const AssetHash hash = QCryptographicHash::hash(clean, QCryptographicHash::Sha256);
 
-    bool needUpload = false;
+    bool needUpload = false, wasWanted = false;
     {
         const QMutexLocker lock(&m_mutex);
         if (!m_loaded.contains(hash)) {
             m_loaded.insert(hash, {clean, mime});
         }
+        wasWanted = m_wanted.remove(hash);
+        m_givenUp.remove(hash);
         ShareAssetMeta meta{hash, mime, qint64(clean.size())};
         if (!m_knownRemote.contains(hash)) {
             m_knownRemote.insert(hash, meta);
@@ -34,6 +50,7 @@ AssetHash LiveAssetStore::put(const QByteArray& data, const QString& mime) {
         }
     }
 
+    if (wasWanted) QMetaObject::invokeMethod(this, [this, hash] { emit assetReady(hash); }, Qt::QueuedConnection);
     if (needUpload && m_uploadFn) {
         QMetaObject::invokeMethod(
             this,
@@ -51,8 +68,9 @@ QByteArray LiveAssetStore::get(const AssetHash& hash) const {
         const auto it = m_loaded.constFind(hash);
         if (it != m_loaded.constEnd()) {
             found = it->first;
-        } else if (m_knownRemote.contains(hash) && !m_downloading.contains(hash)) {
-            triggerFetch = true;
+        } else if (!m_wanted.contains(hash)) {      // later tries do not depend on being asked again
+            m_wanted.insert(hash);
+            triggerFetch = m_knownRemote.contains(hash) && !m_downloading.contains(hash);
         }
     }
 
@@ -77,13 +95,27 @@ QString LiveAssetStore::mime(const AssetHash& hash) const {
     return {};
 }
 
-void LiveAssetStore::registerRemoteAssets(const QVector<ShareAssetMeta>& assets) {
+bool LiveAssetStore::pending(const AssetHash& hash) const {
     const QMutexLocker lock(&m_mutex);
-    for (const auto& a : assets) {
-        if (a.hash.size() == 32 && !m_knownRemote.contains(a.hash)) {
-            m_knownRemote.insert(a.hash, a);
+    return !m_loaded.contains(hash) && !m_givenUp.contains(hash);
+}
+
+void LiveAssetStore::registerRemoteAssets(const QVector<ShareAssetMeta>& assets) {
+    QVector<AssetHash> start;
+    {
+        const QMutexLocker lock(&m_mutex);
+        for (const auto& a : assets) {
+            if (a.hash.size() != 32) continue;
+            if (!m_knownRemote.contains(a.hash)) m_knownRemote.insert(a.hash, a);
+            // Asked for before it was known, or given up before this connection.
+            if (m_wanted.contains(a.hash) && !m_loaded.contains(a.hash) && !m_downloading.contains(a.hash)) {
+                m_failures.remove(a.hash);
+                m_givenUp.remove(a.hash);
+                start.append(a.hash);
+            }
         }
     }
+    for (const AssetHash& h : std::as_const(start)) startDownload(h);
 }
 
 void LiveAssetStore::onRemoteAssetCommitted(const ShareAssetMeta& asset) {
@@ -94,7 +126,12 @@ void LiveAssetStore::onRemoteAssetCommitted(const ShareAssetMeta& asset) {
         if (!m_knownRemote.contains(asset.hash)) {
             m_knownRemote.insert(asset.hash, asset);
         }
-        shouldDownload = !m_loaded.contains(asset.hash) && !m_downloading.contains(asset.hash);
+        if (m_loaded.contains(asset.hash)) return;
+        m_wanted.insert(asset.hash);
+        m_failures.remove(asset.hash);
+        m_givenUp.remove(asset.hash);
+        shouldDownload = !m_downloading.contains(asset.hash);
+        if (!shouldDownload) m_arrivedMeanwhile.insert(asset.hash);
     }
     if (shouldDownload) {
         startDownload(asset.hash);
@@ -158,15 +195,29 @@ QVector<ShareAssetMeta> LiveAssetStore::takeNewlyAddedMetas() {
     return std::exchange(m_newlyAdded, {});
 }
 
-void LiveAssetStore::startUpload(const AssetHash& hash, const QByteArray& data, const QString& mime) {
+int LiveAssetStore::retryDelay(int attempt) const {
+    return int(std::min<qint64>(LongestRetryMs, qint64(m_retryBaseMs) << std::min(attempt, 10)));
+}
+
+void LiveAssetStore::startUpload(const AssetHash& hash, const QByteArray& data, const QString& mime, int attempt) {
     if (!m_uploadFn) {
         const QMutexLocker lock(&m_mutex);
         m_uploading.remove(hash);
         return;
     }
     const QPointer<LiveAssetStore> self(this);
-    m_uploadFn(hash, data, mime, [self, hash](CloudError err) {
+    m_uploadFn(hash, data, mime, [self, hash, data, mime, attempt](CloudError err) {
         if (!self) return;
+        // Nobody else has the file, so without a connection there is no limit.
+        // Forbidden is final too, except that an upload address may have expired: once more.
+        const int tries = err.code == CloudErrorCode::Offline ? attempt + 2
+                        : err.code == CloudErrorCode::Forbidden ? 2 : MaxUploadTries;
+        if (err && !isFinal(err) && attempt + 1 < tries) {
+            QTimer::singleShot(self->retryDelay(attempt), self, [self, hash, data, mime, attempt] {
+                if (self) self->startUpload(hash, data, mime, attempt + 1);
+            });
+            return;
+        }
         {
             const QMutexLocker lock(&self->m_mutex);
             self->m_uploading.remove(hash);
@@ -199,6 +250,7 @@ void LiveAssetStore::startDownload(const AssetHash& hash) {
             return;
         }
         meta = *it;
+        m_wanted.insert(hash);
         m_downloading.insert(hash);
     }
 
@@ -219,12 +271,38 @@ void LiveAssetStore::startDownload(const AssetHash& hash) {
             self->m_downloading.remove(hash);
             if (!err) {
                 self->m_loaded.insert(hash, {std::move(bytes), mime});
+                self->m_wanted.remove(hash);
+                self->m_failures.remove(hash);
+                self->m_givenUp.remove(hash);
+                self->m_arrivedMeanwhile.remove(hash);
             }
         }
-        if (!err) {
-            emit self->assetReady(hash);
+        if (!err) emit self->assetReady(hash);
+        else self->downloadFailed(hash, err);
+        if (self) self->notifyWaiters(hash, err);
+    });
+}
+
+void LiveAssetStore::downloadFailed(const AssetHash& hash, const CloudError& err) {
+    int delay = 0;
+    bool givenUp = false;
+    {
+        const QMutexLocker lock(&m_mutex);
+        if (m_loaded.contains(hash)) return;
+        if (!m_arrivedMeanwhile.remove(hash)) {
+            const int failures = ++m_failures[hash];
+            givenUp = isFinal(err) || failures >= MaxDownloadTries;
+            if (givenUp) m_givenUp.insert(hash);
+            else delay = retryDelay(failures - 1);
         }
-        self->notifyWaiters(hash, err);
+    }
+    if (givenUp) { emit assetReady(hash); return; }        // shows that it is missing instead of loading
+    QTimer::singleShot(delay, this, [this, hash] {
+        {
+            const QMutexLocker lock(&m_mutex);
+            if (m_givenUp.contains(hash)) return;
+        }
+        startDownload(hash);
     });
 }
 

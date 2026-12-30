@@ -92,7 +92,7 @@ LiveSession::~LiveSession() {
 }
 
 QUuid LiveSession::boardId() const { return m_boardId; }
-bool LiveSession::readOnly() const { return m_info.ended || (m_info.readOnly && !isHost()); }
+bool LiveSession::readOnly() const { return m_info.ended || !canEdit(m_localUserId); }
 Document& LiveSession::document() { return m_document; }
 IAssetStore& LiveSession::assets() { return *m_assetStore; }
 QString LiveSession::title() const { return m_info.title; }
@@ -151,6 +151,13 @@ QVector<LivePeer> LiveSession::peers() const {
         return a.displayName.compare(b.displayName, Qt::CaseInsensitive) < 0;
     });
     return out;
+}
+
+bool LiveSession::canEdit(const QString& userId) const {
+    if (!userId.isEmpty() && userId == m_info.hostUserId) return true;
+    const auto it = m_peers.constFind(userId);
+    const LiveAccess access = it == m_peers.constEnd() ? LiveAccess::Room : it->access;
+    return access == LiveAccess::Room ? !m_info.readOnly : access == LiveAccess::Edit;
 }
 
 QVector<LiveCursor> LiveSession::remoteCursors() const {
@@ -403,6 +410,11 @@ void LiveSession::setReadOnly(bool ro) {
 void LiveSession::setLocked(bool locked) {
     if (!isHost() || m_info.ended || !m_transport) return;
     m_transport->sendHostControl(LiveHostAction::SetLocked, locked);
+}
+
+void LiveSession::setPeerReadOnly(const QString& userId, bool ro) {
+    if (!isHost() || m_info.ended || userId.isEmpty() || !m_transport) return;
+    m_transport->sendHostControl(LiveHostAction::SetUserReadOnly, ro, userId);
 }
 
 void LiveSession::kickPeer(const QString& userId) {
@@ -718,6 +730,18 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
             if (titleDif) emit titleChanged();
             emit roomInfoChanged();
             emit liveHistoryChanged();
+        } else if constexpr (std::is_same_v<T, LiveUserAccessMsg>) {
+            const auto it = m_peers.find(v.userId);
+            if (it == m_peers.end()) return;            // comes with the person when they join
+            const bool before = readOnly();
+            it->access = v.access;
+            emit peersChanged();
+            if (v.userId == m_localUserId) {
+                emit roomInfoChanged();
+                emit liveHistoryChanged();
+                if (readOnly() != before)
+                    emit notice(before ? tr("The host lets you edit now.") : tr("The host set you to view only."));
+            }
         } else if constexpr (std::is_same_v<T, LiveBanListMsg>) {
             if (m_banned != v.users) {
                 m_banned = v.users;

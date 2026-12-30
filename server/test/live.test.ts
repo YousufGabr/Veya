@@ -432,6 +432,122 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     expect(bobBack.closed).toBe(false);
   });
 
+  it("lets the host set one person to edit or view only, apart from the room setting", async () => {
+    env.MAX_ROOM_PEERS = "3";
+    const createRes = await req("POST", "/v1/live/rooms", "alice", { title: "Access", readOnly: false });
+    const { code } = (await createRes.json()) as { code: string };
+    const aliceWs = await connectWs(code, "alice");
+    let bobWs = await connectWs(code, "bob");
+    const carolWs = await connectWs(code, "carol");
+    const drainAll = () => [aliceWs, bobWs, carolWs].forEach((w) => w.drainMessages());
+    const setBob = (value: boolean) =>
+      liveRoomsNs.sendFromClient(code, aliceWs, {
+        t: "host_control",
+        action: "set_user_read_only",
+        userId: "user_bob",
+        value,
+      });
+    const setRoom = (value: boolean) =>
+      liveRoomsNs.sendFromClient(code, aliceWs, { t: "host_control", action: "set_read_only", value });
+    let n = 0;
+    const mayEdit = async (ws: MockPeerSocket): Promise<boolean> => {
+      ws.drainMessages();
+      n += 1;
+      await liveRoomsNs.sendFromClient(code, ws, {
+        t: "op",
+        clientOpId: `access-${n}`,
+        changes: [{ id: `o-${n}`, cbor: new Uint8Array([1]) }],
+      });
+      const answer = ws.drainMessages()[0];
+      if (answer?.t === "error") expect(answer.code).toBe("forbidden");
+      return answer?.t === "ack";
+    };
+    const mayUpload = async (user: string): Promise<boolean> => {
+      const res = await req("POST", `/v1/live/rooms/${code}/assets/prepare`, user, {
+        hash: makeHash("b"),
+        mime: "image/png",
+        size: 10,
+      });
+      return res.status === 200;
+    };
+
+    // Editable room, Bob to view only: his lock goes, and he can neither edit, draw, lock nor upload
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "lock_acquire", objectId: "bobs-text" });
+    drainAll();
+    await setBob(true);
+    const seen = carolWs.drainMessages();
+    expect(seen).toContainEqual({ t: "user_access", userId: "user_bob", access: "view" });
+    expect(seen.find((m) => m.t === "lock_state")).toMatchObject({ objectId: "bobs-text", ownerUserId: "" });
+    expect(await mayEdit(bobWs)).toBe(false);
+    expect(await mayEdit(carolWs)).toBe(true);
+    expect(await mayUpload("bob")).toBe(false);
+    expect(await mayUpload("carol")).toBe(true);
+    drainAll();
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "live_ink", done: true });
+    expect(carolWs.drainMessages()).toHaveLength(0);
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "lock_acquire", objectId: "x" });
+    expect(bobWs.drainMessages()[0]).toMatchObject({ t: "lock_state", granted: false });
+
+    // The room setting does not change it, nor does leaving and coming back
+    await setRoom(true);
+    await setRoom(false);
+    expect(await mayEdit(bobWs)).toBe(false);
+    await liveRoomsNs.closeFromClient(code, bobWs);
+    carolWs.drainMessages();
+    bobWs = await connectWs(code, "bob");
+    const welcome = bobWs.drainMessages()[0];
+    if (welcome?.t !== "welcome") throw new Error("no welcome");
+    expect(welcome.peers.find((p) => p.userId === "user_bob")?.access).toBe("view");
+    expect(welcome.peers.find((p) => p.userId === "user_carol")).not.toHaveProperty("access");
+    expect(carolWs.drainMessages()).toContainEqual(
+      expect.objectContaining({ t: "presence", peer: expect.objectContaining({ access: "view" }) }),
+    );
+    expect(await mayEdit(bobWs)).toBe(false);
+
+    // Back to the same as the room: follows the room again
+    drainAll();
+    await setBob(false);
+    expect(bobWs.drainMessages()).toContainEqual({ t: "user_access", userId: "user_bob", access: "room" });
+    expect(await mayEdit(bobWs)).toBe(true);
+    await setRoom(true);
+    expect(await mayEdit(bobWs)).toBe(false);
+
+    // View-only room, only Bob may edit. Turning the room setting on again leaves his lock alone.
+    await setBob(false);
+    expect(await mayEdit(bobWs)).toBe(true);
+    expect(await mayEdit(carolWs)).toBe(false);
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "lock_acquire", objectId: "bobs-text" });
+    drainAll();
+    await setRoom(true);
+    expect(carolWs.drainMessages().some((m) => m.t === "lock_state")).toBe(false);
+
+    // Only the host can, never for themselves, and only for people of this room
+    await liveRoomsNs.sendFromClient(code, bobWs, {
+      t: "host_control",
+      action: "set_user_read_only",
+      userId: "user_carol",
+      value: false,
+    });
+    expect(bobWs.drainMessages().at(-1)).toMatchObject({ t: "error", code: "forbidden" });
+    for (const userId of ["user_alice", "user_nobody"]) {
+      aliceWs.drainMessages();
+      await liveRoomsNs.sendFromClient(code, aliceWs, {
+        t: "host_control",
+        action: "set_user_read_only",
+        userId,
+        value: true,
+      });
+      expect(aliceWs.drainMessages()).toMatchObject([{ t: "error", code: "invalid_data" }]);
+    }
+    expect(await mayEdit(aliceWs)).toBe(true);
+    expect(() =>
+      decodeClientMessage(
+        encodeClientMessage({ t: "host_control", action: "set_user_read_only", userId: "user_bob" }),
+        524288,
+      ),
+    ).toThrow(ProtocolError);
+  });
+
   it("handles asset upload, post-end 10-minute grace window, and B2 purge on cleanup alarm", async () => {
     const createRes = await req("POST", "/v1/live/rooms", "alice", {
       title: "Assets Room",

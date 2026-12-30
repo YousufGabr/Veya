@@ -1,5 +1,6 @@
 #include "Clip.h"
 #include "EditTest.h"
+#include "LiveSession.h"
 #include <QBuffer>
 #include <QCborArray>
 #include <QCborMap>
@@ -61,6 +62,47 @@ private slots:
         to.spy.setView({{77, 88}, 1}, false);
         to.services.edit->paste({});
         QCOMPARE_LT(dist(to.spy.frame->center, {77, 88}), 1e-6);
+    }
+    // A live room stores photos without their metadata, so the same picture gets another hash there.
+    void intoLiveRoom() {
+        struct Stripping final : ILiveAssetStore {
+            AssetHash put(const QByteArray& d, const QString& m) override {
+                const QByteArray clean = d.startsWith("clean ") ? d : "clean " + d;
+                const AssetHash h = QCryptographicHash::hash(clean, QCryptographicHash::Sha256);
+                files.insert(h, {clean, m});
+                return h;
+            }
+            QByteArray get(const AssetHash& h) const override { return files.value(h).first; }
+            QString mime(const AssetHash& h) const override { return files.value(h).second; }
+            void registerRemoteAssets(const QVector<ShareAssetMeta>&) override {}
+            void fetchAllMissing(std::function<void(CloudError)>) override {}
+            AssetMap allLoadedAssets() const override { return files; }
+            QVector<ShareAssetMeta> takeNewlyAddedMetas() override { return {}; }
+            AssetMap files;
+        };
+        AssetMap a;
+        EditBoard b({}, a);
+        for (const auto& o : {wbtest::image({}, a, {300, 200}), wbtest::pdfPage({500, 0}, a)}) b.add(o);
+        for (auto it = a.cbegin(); it != a.cend(); ++it) b.session->assets().put(it->first, it->second);
+        b.services.edit->selectAll();
+        b.services.edit->copy();
+
+        LiveSession live(std::make_shared<Stripping>(), nullptr);
+        LiveWelcomeMsg w;
+        w.userId = w.hostUserId = QStringLiteral("user_alice");
+        live.applyServerMessage(w);
+        ToolContext ctx{live, b.spy, b.selection, *b.services.settings, b.services, b.session->pens().first(), {}};
+        b.services.edit->setContext(&ctx);
+        b.services.edit->paste(QPointF(0, 0));
+        const auto pasted = live.document().inOrder();
+        b.services.edit->setContext(&b.ctx);
+        QCOMPARE(pasted.size(), 2);
+        for (const auto& o : pasted) {
+            const auto* i = o->as<ImageData>();
+            const AssetHash h = i ? i->asset : o->as<PdfPageData>()->asset;
+            QVERIFY(!a.contains(h));
+            QVERIFY(live.assets().get(h).startsWith("clean "));
+        }
     }
     void survivesClosingTheApp() {                   // the picture is still wanted when the services have gone
         AssetMap a;

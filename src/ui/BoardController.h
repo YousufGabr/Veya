@@ -138,6 +138,7 @@ public:
     Q_INVOKABLE void importWholePdf(const QString& path, int pages);  // if the import dialog is missing
     Q_INVOKABLE void setLiveReadOnly(bool readOnly);
     Q_INVOKABLE void setLiveLocked(bool locked);
+    Q_INVOKABLE void setLivePeerReadOnly(const QString& userId, bool readOnly);
     Q_INVOKABLE void kickLivePeer(const QString& userId);
     Q_INVOKABLE void banLivePeer(const QString& userId);
     Q_INVOKABLE void unbanLiveUser(const QString& userId);
