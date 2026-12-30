@@ -491,6 +491,72 @@ private slots:
         QCOMPARE(replacedId, targetId);
         QCOMPARE(lib.lastSnap.boardId, targetId);
     }
+
+    void fullWelcomeReloadPreservesUnackedOpsAndRollback() {
+        class StubAssetStore final : public ILiveAssetStore {
+        public:
+            AssetHash put(const QByteArray&, const QString&) override { return {}; }
+            QByteArray get(const AssetHash&) const override { return {}; }
+            QString mime(const AssetHash&) const override { return {}; }
+            void registerRemoteAssets(const QVector<ShareAssetMeta>&) override {}
+            void fetchAllMissing(std::function<void(CloudError)> cb) override { if (cb) cb({}); }
+            AssetMap allLoadedAssets() const override { return {}; }
+            QVector<ShareAssetMeta> takeNewlyAddedMetas() override { return {}; }
+        };
+        class SpyTransport final : public ILiveTransport {
+        public:
+            void sendOp(const LiveOp& op) override { sentOps.append(op); }
+            void sendCursor(QPointF, ToolId) override {}
+            void sendLockAcquire(ObjectId) override {}
+            void sendLockRelease(ObjectId) override {}
+            void sendHostControl(LiveHostAction, std::optional<bool>, const QString&) override {}
+            void disconnectTransport() override {}
+            QVector<LiveOp> sentOps;
+        };
+
+        auto store = std::make_shared<StubAssetStore>();
+        auto tx = std::make_shared<SpyTransport>();
+        LiveSession session(store, tx);
+
+        LiveWelcomeMsg initial;
+        initial.code = QStringLiteral("RLOD-1234");
+        initial.sessionId = QStringLiteral("s1");
+        initial.userId = QStringLiteral("u_alice");
+        initial.hostUserId = QStringLiteral("u_alice");
+        initial.title = QStringLiteral("Initial Title");
+        initial.readOnly = false;
+        initial.peers = {LivePeer{QStringLiteral("u_alice"), QStringLiteral("Alice"), {}, 0xff0000ff, true}};
+        session.applyServerMessage(initial);
+
+        // Draw 2 local strokes (unacked) + rename title (unacked)
+        const auto s1 = wbtest::emoji({10, 10});
+        const auto s2 = wbtest::emoji({20, 20});
+        session.document().apply(Command{QStringLiteral("Add 1"), {{nullptr, s1}}, {}, {}});
+        session.document().apply(Command{QStringLiteral("Add 2"), {{nullptr, s2}}, {}, {}});
+        session.setRoomTitle(QStringLiteral("Pending Title"));
+        QCOMPARE(tx->sentOps.size(), 3);
+
+        // Server sends full reload (catchUp=false) with older snapshot containing only Bob's note
+        const auto bobNote = wbtest::note({100, 100}, QStringLiteral("From Bob"));
+        LiveWelcomeMsg reload = initial;
+        reload.seq = 1;
+        reload.catchUp = false;
+        reload.objects = {LiveObjectBlob{bobNote->id, encodeObject(*bobNote)}};
+        session.applyServerMessage(reload);
+
+        // Both Bob's note AND the 2 unacked local strokes AND the pending title remain visible!
+        QVERIFY(session.document().object(bobNote->id) != nullptr);
+        QVERIFY(session.document().object(s1->id) != nullptr);
+        QVERIFY(session.document().object(s2->id) != nullptr);
+        QCOMPARE(session.title(), QStringLiteral("Pending Title"));
+
+        // Ack clears s1; error rejects only s2 while keeping s1 and Bob's note
+        session.applyServerMessage(LiveAckMsg{tx->sentOps[0].clientOpId, 2});
+        session.applyServerMessage(LiveErrorMsg{QStringLiteral("conflict"), QStringLiteral("Rejected"), tx->sentOps[1].clientOpId});
+        QVERIFY(session.document().object(bobNote->id) != nullptr);
+        QVERIFY(session.document().object(s1->id) != nullptr);
+        QVERIFY(session.document().object(s2->id) == nullptr);
+    }
 };
 
 WB_TEST_MAIN(LiveUndoAndCodecTest)

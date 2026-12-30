@@ -7,9 +7,20 @@ import type { ObjectStore } from "../../src/storage";
 
 export class NodeSqliteAdapter implements SqlLike {
   private db: DatabaseSync;
+  rowsRead = 0;
+  rowsWritten = 0;
+  writeStatements = 0;
+  readStatements = 0;
 
   constructor() {
     this.db = new DatabaseSync(":memory:");
+  }
+
+  resetCounters(): void {
+    this.rowsRead = 0;
+    this.rowsWritten = 0;
+    this.writeStatements = 0;
+    this.readStatements = 0;
   }
 
   exec(query: string, ...bindings: unknown[]) {
@@ -18,9 +29,15 @@ export class NodeSqliteAdapter implements SqlLike {
     const params = bindings as SQLInputValue[];
     if (/^(SELECT|PRAGMA|WITH)\b/i.test(trimmed)) {
       const rows = stmt.all(...params) as Record<string, unknown>[];
+      this.readStatements += 1;
+      this.rowsRead += rows.length;
       return { toArray: () => rows };
     }
-    stmt.run(...params);
+    const result = stmt.run(...params);
+    if (!/^CREATE\b/i.test(trimmed)) {
+      this.writeStatements += 1;
+      this.rowsWritten += Number(result.changes ?? 0);
+    }
     return { toArray: () => [] };
   }
 
@@ -87,6 +104,7 @@ export class MockLiveRoomState implements LiveRoomStateLike {
   alarmAt: number | null = null;
   setAlarmCalls = 0;
   private sockets: MockPeerSocket[] = [];
+  pendingWaits: Promise<unknown>[] = [];
 
   readonly storage = {
     sql: this.sqlAdapter,
@@ -111,6 +129,10 @@ export class MockLiveRoomState implements LiveRoomStateLike {
   getWebSockets(): WebSocketLike[] {
     return this.sockets.filter((s) => !s.closed);
   }
+
+  waitUntil(promise: Promise<unknown>): void {
+    this.pendingWaits.push(promise);
+  }
 }
 
 export interface LiveRoomTestHandle {
@@ -123,11 +145,34 @@ export class MockLiveRoomsNamespace {
   private readonly getEnv: () => Env;
   private readonly store: ObjectStore;
   private readonly nowFn: () => number;
+  private readonly flushDelayMs?: number;
 
-  constructor(getEnv: () => Env, store: ObjectStore, nowFn: () => number) {
+  constructor(
+    getEnv: () => Env,
+    store: ObjectStore,
+    nowFn: () => number,
+    options?: { flushDelayMs?: number },
+  ) {
     this.getEnv = getEnv;
     this.store = store;
     this.nowFn = nowFn;
+    this.flushDelayMs = options?.flushDelayMs;
+  }
+
+  private makeRoom(state: MockLiveRoomState): LiveRoom {
+    return new LiveRoom(state, this.getEnv(), {
+      getStore: () => this.store,
+      now: this.nowFn,
+      flushDelayMs: this.flushDelayMs,
+      createWebSocketPair: () => createMockSocketPair(),
+      createUpgradeResponse: (client) =>
+        ({
+          status: 101,
+          ok: true,
+          headers: new Headers(),
+          webSocket: client,
+        }) as unknown as Response,
+    });
   }
 
   idFromName(name: string): DurableObjectId {
@@ -139,19 +184,7 @@ export class MockLiveRoomsNamespace {
     let handle = this.rooms.get(name);
     if (!handle) {
       const state = new MockLiveRoomState();
-      const room = new LiveRoom(state, this.getEnv(), {
-        getStore: () => this.store,
-        now: this.nowFn,
-        createWebSocketPair: () => createMockSocketPair(),
-        createUpgradeResponse: (client) =>
-          ({
-            status: 101,
-            ok: true,
-            headers: new Headers(),
-            webSocket: client,
-          }) as unknown as Response,
-      });
-      handle = { room, state };
+      handle = { room: this.makeRoom(state), state };
       this.rooms.set(name, handle);
     }
 
@@ -176,6 +209,18 @@ export class MockLiveRoomsNamespace {
     if (!handle) throw new Error(`Room ${code} not found`);
     clientWs.close(1000, "Client closed");
     await handle.room.webSocketClose(clientWs.peer);
+  }
+
+  async flush(code: string): Promise<void> {
+    const handle = this.rooms.get(code);
+    if (!handle) throw new Error(`Room ${code} not found`);
+    await handle.room.flushPendingOps();
+  }
+
+  simulateRestart(code: string): void {
+    const handle = this.rooms.get(code);
+    if (!handle) throw new Error(`Room ${code} not found`);
+    handle.room = this.makeRoom(handle.state);
   }
 
   async triggerAlarm(code: string): Promise<void> {

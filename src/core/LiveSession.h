@@ -158,8 +158,12 @@ private:
     QVector<LiveBannedUser> m_banned;
     QHash<ObjectId, LiveLockState> m_locks;
     QSet<ObjectId> m_heldLocks;
-    QHash<QString, Command> m_pendingOpCommands;
-    QHash<QString, QString> m_pendingOpPrevTitles;
+    struct PendingOp {
+        QString clientOpId;
+        Command command;
+    };
+    QVector<PendingOp> m_pendingOps;
+    QVector<QPair<QString, QString>> m_pendingOpPrevTitles;
     QTimer m_lockRenewTimer;
     QTimer m_lockPruneTimer;
 

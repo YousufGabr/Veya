@@ -207,7 +207,8 @@ void LiveSession::setRoomTitle(const QString& rawTitle) {
         LiveOp op;
         op.clientOpId = nextClientOpId();
         op.title = clean;
-        m_pendingOpPrevTitles.insert(op.clientOpId, prevTitle);
+        if (m_pendingOpPrevTitles.size() >= 500) m_pendingOpPrevTitles.removeFirst();
+        m_pendingOpPrevTitles.append({op.clientOpId, prevTitle});
         m_transport->sendOp(op);
     }
 }
@@ -462,7 +463,8 @@ QString LiveSession::liveUndo() {
         m_document.applyRemote(res.command);
         if (m_transport) {
             const QString opId = nextClientOpId();
-            m_pendingOpCommands.insert(opId, res.command);
+            if (m_pendingOps.size() >= 500) m_pendingOps.removeFirst();
+            m_pendingOps.append({opId, res.command});
             m_transport->sendOp(commandToLiveOp(res.command, opId));
         }
     }
@@ -479,7 +481,8 @@ QString LiveSession::liveRedo() {
         m_document.applyRemote(res.command);
         if (m_transport) {
             const QString opId = nextClientOpId();
-            m_pendingOpCommands.insert(opId, res.command);
+            if (m_pendingOps.size() >= 500) m_pendingOps.removeFirst();
+            m_pendingOps.append({opId, res.command});
             m_transport->sendOp(commandToLiveOp(res.command, opId));
         }
     }
@@ -588,8 +591,8 @@ void LiveSession::sendCommandOpNow(const Command& delta, const QVector<ShareAsse
     const QString opId = nextClientOpId();
     const LiveOp op = commandToLiveOp(delta, opId, std::nullopt, addedAssets);
     if (!op.changes.isEmpty() || op.styleCbor.has_value() || !op.addedAssets.isEmpty()) {
-        if (m_pendingOpCommands.size() >= 500) m_pendingOpCommands.clear();
-        m_pendingOpCommands.insert(opId, delta);
+        if (m_pendingOps.size() >= 500) m_pendingOps.removeFirst();
+        m_pendingOps.append({opId, delta});
         m_transport->sendOp(op);
     }
 }
@@ -647,8 +650,8 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
             handleWelcome(v);
         } else if constexpr (std::is_same_v<T, LiveAckMsg>) {
             if (v.seq > m_lastSeq) m_lastSeq = v.seq;
-            m_pendingOpCommands.remove(v.clientOpId);
-            m_pendingOpPrevTitles.remove(v.clientOpId);
+            m_pendingOps.removeIf([&](const PendingOp& p) { return p.clientOpId == v.clientOpId; });
+            m_pendingOpPrevTitles.removeIf([&](const QPair<QString, QString>& p) { return p.first == v.clientOpId; });
         } else if constexpr (std::is_same_v<T, LiveOpMsg>) {
             handleRemoteOp(v.op);
         } else if constexpr (std::is_same_v<T, LiveCursorMsg>) {
@@ -753,7 +756,7 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
             m_info.assetGraceUntil = v.assetGraceUntil;
             m_locks.clear();
             m_heldLocks.clear();
-            m_pendingOpCommands.clear();
+            m_pendingOps.clear();
             m_pendingOpPrevTitles.clear();
             m_lockRenewTimer.stop();
             m_liveInkTimer.stop();
@@ -772,20 +775,26 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
             if (m_assetStore) m_assetStore->onRemoteAssetCommitted(v.asset);
         } else if constexpr (std::is_same_v<T, LiveErrorMsg>) {
             if (!v.clientOpId.isEmpty()) {
-                if (m_pendingOpCommands.contains(v.clientOpId)) {
-                    Command rejected = m_pendingOpCommands.take(v.clientOpId);
+                for (qsizetype i = 0; i < m_pendingOps.size(); ++i) {
+                    if (m_pendingOps[i].clientOpId != v.clientOpId) continue;
+                    Command rejected = std::move(m_pendingOps[i].command);
+                    m_pendingOps.removeAt(i);
                     for (Change& ch : rejected.changes) std::swap(ch.before, ch.after);
                     std::reverse(rejected.changes.begin(), rejected.changes.end());
                     if (rejected.style) std::swap(rejected.style->first, rejected.style->second);
                     m_document.applyRemote(std::move(rejected));
+                    break;
                 }
-                if (m_pendingOpPrevTitles.contains(v.clientOpId)) {
-                    const QString prev = m_pendingOpPrevTitles.take(v.clientOpId);
+                for (qsizetype i = 0; i < m_pendingOpPrevTitles.size(); ++i) {
+                    if (m_pendingOpPrevTitles[i].first != v.clientOpId) continue;
+                    const QString prev = m_pendingOpPrevTitles[i].second;
+                    m_pendingOpPrevTitles.removeAt(i);
                     if (m_info.title != prev) {
                         m_info.title = prev;
                         emit titleChanged();
                         emit roomInfoChanged();
                     }
+                    break;
                 }
             }
             if (!v.message.isEmpty()) emit notice(v.message);
@@ -796,11 +805,14 @@ void LiveSession::applyServerMessage(const LiveServerMsg& msg) {
 }
 
 void LiveSession::handleWelcome(const LiveWelcomeMsg& w) {
-    const bool titleChangedNow = (m_info.title != w.title);
+    const QString prevLocalTitle = m_info.title;
+    const bool keepPendingTitle = !w.catchUp && !m_pendingOpPrevTitles.isEmpty() && !prevLocalTitle.isEmpty();
+    const QString nextTitle = keepPendingTitle ? prevLocalTitle : w.title;
+    const bool titleChangedNow = (m_info.title != nextTitle);
     m_localUserId = w.userId;
     m_info.code = w.code;
     m_info.hostUserId = w.hostUserId;
-    m_info.title = w.title;
+    m_info.title = nextTitle;
     m_info.readOnly = w.readOnly;
     m_info.locked = w.locked;
     m_info.ended = false;
@@ -841,10 +853,14 @@ void LiveSession::handleWelcome(const LiveWelcomeMsg& w) {
         }
         m_document.load(snap);
         m_undo.clear();
-        m_pendingOpCommands.clear();
-        m_pendingOpPrevTitles.clear();
-        m_hasPendingMergedCmd = false;
-        m_pendingMergedCmd = {};
+        // Preserve unacked local ops across full reload until the server acks or rejects them.
+        for (const PendingOp& pending : std::as_const(m_pendingOps)) {
+            m_document.applyRemote(pending.command);
+            m_undo.record(pending.command);
+        }
+        if (m_hasPendingMergedCmd) {
+            m_document.applyRemote(m_pendingMergedCmd);
+        }
         clearAllRemoteGestures();
     } else {
         for (const auto& op : w.ops) {

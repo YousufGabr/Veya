@@ -71,6 +71,10 @@ export interface LiveOpEntry {
   addedAssets?: LiveAssetMeta[];
 }
 
+export interface LiveBatchedOpEntry extends LiveOpEntry {
+  clientOpId: string;
+}
+
 export type ClientMessage =
   | {
       t: "hello";
@@ -384,6 +388,71 @@ export function decodeOpPayload(bytes: Uint8Array): Omit<LiveOpEntry, "seq" | "u
   if (raw.style !== undefined) out.style = asBytes(raw.style, MAX_STYLE_BYTES, "style");
   if (raw.title !== undefined) out.title = asNonEmptyString(raw.title, MAX_TITLE_CHARS, "title");
   if (raw.addedAssets !== undefined) out.addedAssets = parseAssetMetaArray(raw.addedAssets);
+  return out;
+}
+
+export function encodeOpBatchPayload(entries: LiveBatchedOpEntry[]): Uint8Array {
+  const batch = entries.map((entry) => {
+    const out: Record<string, unknown> = {
+      seq: entry.seq,
+      userId: entry.userId,
+      clientOpId: entry.clientOpId,
+      changes: entry.changes,
+    };
+    if (entry.style !== undefined) out.style = entry.style;
+    if (entry.title !== undefined) out.title = entry.title;
+    if (entry.addedAssets !== undefined && entry.addedAssets.length > 0) {
+      out.addedAssets = entry.addedAssets;
+    }
+    return out;
+  });
+  return cborEncode({ batch });
+}
+
+export function decodeStoredOpRow(
+  rowSeq: number,
+  rowUserId: string,
+  bytes: Uint8Array,
+): LiveBatchedOpEntry[] {
+  const raw = cborDecode(bytes);
+  if (!isPlainRecord(raw)) throw new ProtocolError("stored op payload must be a map");
+  if (Array.isArray(raw.batch)) {
+    const out: LiveBatchedOpEntry[] = [];
+    for (const item of raw.batch) {
+      if (!isPlainRecord(item)) throw new ProtocolError("batched op entry must be a map");
+      const entry: LiveBatchedOpEntry = {
+        seq: asSafeNonNegInt(item.seq, "batch.seq"),
+        userId: typeof item.userId === "string" ? item.userId : rowUserId,
+        clientOpId: typeof item.clientOpId === "string" ? item.clientOpId : "",
+        changes: parseChangesArray(item.changes),
+      };
+      if (item.style !== undefined) entry.style = asBytes(item.style, MAX_STYLE_BYTES, "style");
+      if (item.title !== undefined) entry.title = asNonEmptyString(item.title, MAX_TITLE_CHARS, "title");
+      if (item.addedAssets !== undefined) entry.addedAssets = parseAssetMetaArray(item.addedAssets);
+      out.push(entry);
+    }
+    return out;
+  }
+  const legacy = decodeOpPayload(bytes);
+  return [{ seq: rowSeq, userId: rowUserId, clientOpId: "", ...legacy }];
+}
+
+export function encodeObjectChunk(entries: Array<[string, Uint8Array]>): Uint8Array {
+  return cborEncode(entries);
+}
+
+export function decodeObjectChunk(bytes: Uint8Array): Array<[string, Uint8Array]> {
+  const raw = cborDecode(bytes);
+  if (!Array.isArray(raw)) throw new ProtocolError("object chunk must be an array");
+  const out: Array<[string, Uint8Array]> = [];
+  for (const item of raw) {
+    if (!Array.isArray(item) || item.length !== 2) continue;
+    const id = item[0];
+    const cbor = item[1];
+    if (typeof id === "string" && cbor instanceof Uint8Array) {
+      out.push([id, cbor]);
+    }
+  }
   return out;
 }
 

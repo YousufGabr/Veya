@@ -270,7 +270,7 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     expect(bobSettings).toMatchObject({ t: "room_settings", readOnly: false });
     aliceWs.drainMessages();
 
-    // Now Bob can add an object AND update title + style
+    // Now Bob can add an object AND update title + style (title change flushes immediately)
     await liveRoomsNs.sendFromClient(code, bobWs, {
       t: "op",
       clientOpId: "bob-op-2",
@@ -458,6 +458,7 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
         clientOpId: `access-${n}`,
         changes: [{ id: `o-${n}`, cbor: new Uint8Array([1]) }],
       });
+      await liveRoomsNs.flush(code);
       const answer = ws.drainMessages()[0];
       if (answer?.t === "error") expect(answer.code).toBe("forbidden");
       return answer?.t === "ack";
@@ -730,13 +731,14 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     });
     expect(handle.state.setAlarmCalls).toBe(callsBeforeOps);
 
-    // After > 15 min, next op refreshes alarm
+    // After > 15 min, next op refreshes alarm once committed
     now += 16 * 60 * 1000;
     await liveRoomsNs.sendFromClient(code, aliceWs, {
       t: "op",
       clientOpId: "op-c",
       changes: [{ id: "obj-c", cbor: new Uint8Array([3]) }],
     });
+    await liveRoomsNs.flush(code);
     expect(handle.state.setAlarmCalls).toBe(callsBeforeOps + 1);
   });
 
@@ -852,5 +854,206 @@ describe("Live Rooms — Protocol, UserRooms DO & LiveRoom DO", () => {
     const meC3 = await customReq("GET", "/v1/me", "minimal_c");
     const meC3Json = (await meC3.json()) as { user: { displayName: string } };
     expect(meC3Json.user.displayName).toBe("Carol Custom");
+  });
+
+  it("batches op writes with held acks, stores locks on attachments, and keeps hot paths SQL-free", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Budget Room",
+      readOnly: false,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+    const aliceWs = await connectWs(code, "alice");
+    const bobWs = await connectWs(code, "bob");
+    aliceWs.drainMessages();
+    bobWs.drainMessages();
+
+    const handle = liveRoomsNs.rooms.get(code)!;
+
+    // 1. 50 ephemeral cursor + live_ink + live_preview frames -> 0 SQL reads, 0 SQL writes
+    handle.state.sqlAdapter.resetCounters();
+    for (let i = 0; i < 20; i++) {
+      await liveRoomsNs.sendFromClient(code, aliceWs, { t: "cursor", x: i, y: i, tool: 0 });
+    }
+    const pts = new Uint8Array(12);
+    for (let i = 0; i < 15; i++) {
+      await liveRoomsNs.sendFromClient(code, aliceWs, { t: "live_ink", points: pts });
+      await liveRoomsNs.sendFromClient(code, aliceWs, { t: "live_preview", kind: "clear" });
+    }
+    expect(handle.state.sqlAdapter.rowsRead).toBe(0);
+    expect(handle.state.sqlAdapter.rowsWritten).toBe(0);
+    bobWs.drainMessages();
+
+    // 2. Attachment-based soft locks -> 0 SQL reads/writes, survive hibernation, cap safely > 24
+    handle.state.sqlAdapter.resetCounters();
+    await liveRoomsNs.sendFromClient(code, aliceWs, { t: "lock_acquire", objectId: "lk-keep" });
+    await liveRoomsNs.sendFromClient(code, aliceWs, { t: "lock_acquire", objectId: "lk-keep" });
+    await liveRoomsNs.sendFromClient(code, aliceWs, { t: "lock_release", objectId: "lk-keep" });
+    expect(handle.state.sqlAdapter.rowsRead).toBe(0);
+    expect(handle.state.sqlAdapter.rowsWritten).toBe(0);
+
+    // Acquire 30 locks (> MAX_LOCKS_PER_PEER = 24) -> never throws attachment size limit
+    for (let i = 0; i < 30; i++) {
+      now += 1;
+      await liveRoomsNs.sendFromClient(code, aliceWs, { t: "lock_acquire", objectId: `lock-obj-${i}` });
+    }
+    // Simulate hibernation restart: lock-obj-29 is still enforced from attachment!
+    liveRoomsNs.simulateRestart(code);
+    bobWs.drainMessages();
+    await liveRoomsNs.sendFromClient(code, bobWs, { t: "lock_acquire", objectId: "lock-obj-29" });
+    expect(bobWs.drainMessages()[0]).toMatchObject({
+      t: "lock_state",
+      objectId: "lock-obj-29",
+      ownerUserId: "user_alice",
+      granted: false,
+    });
+    // Clean up Alice's locks
+    for (let i = 0; i < 30; i++) {
+      await liveRoomsNs.sendFromClient(code, aliceWs, { t: "lock_release", objectId: `lock-obj-${i}` });
+    }
+    aliceWs.drainMessages();
+    bobWs.drainMessages();
+
+    // 3. 10 new strokes broadcast immediately, hold acks until flush, and write <= 2 SQL rows total
+    handle.state.sqlAdapter.resetCounters();
+    for (let i = 0; i < 10; i++) {
+      await liveRoomsNs.sendFromClient(code, aliceWs, {
+        t: "op",
+        clientOpId: `stroke-${i}`,
+        changes: [{ id: `s-${i}`, cbor: new Uint8Array([i + 1, 2, 3]) }],
+      });
+    }
+    // Bob sees all 10 strokes immediately
+    expect(bobWs.drainMessages().filter((m) => m.t === "op")).toHaveLength(10);
+    // Alice has 0 acks before commit
+    expect(aliceWs.drainMessages()).toHaveLength(0);
+    expect(handle.state.sqlAdapter.rowsWritten).toBe(0);
+
+    // Flush commits in 1 object_chunks row + 1 ops row = 2 rows written
+    await liveRoomsNs.flush(code);
+    expect(handle.state.sqlAdapter.rowsWritten).toBe(2);
+    const aliceAcks = aliceWs.drainMessages();
+    expect(aliceAcks.filter((m) => m.t === "ack")).toHaveLength(10);
+
+    // 4. Moving 20 objects in one op writes <= 2 SQL rows
+    handle.state.sqlAdapter.resetCounters();
+    const moveChanges = Array.from({ length: 20 }, (_, i) => ({
+      id: `m-${i}`,
+      cbor: new Uint8Array([9, i + 1]),
+    }));
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "move-20",
+      changes: moveChanges,
+    });
+    await liveRoomsNs.flush(code);
+    expect(handle.state.sqlAdapter.rowsWritten).toBeLessThanOrEqual(2);
+    aliceWs.drainMessages();
+
+    // 5. Dedup survives hibernation restart without double-applying or rebroadcasting
+    liveRoomsNs.simulateRestart(code);
+    bobWs.drainMessages();
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "stroke-5",
+      changes: [{ id: "s-5", cbor: new Uint8Array([99]) }],
+    });
+    expect(aliceWs.drainMessages()[0]).toEqual({ t: "ack", clientOpId: "stroke-5", seq: 6 });
+    expect(bobWs.drainMessages()).toHaveLength(0);
+
+    // 6. Catch-up with sinceSeq inside a multi-op batch returns only ops with seq > sinceSeq
+    await liveRoomsNs.closeFromClient(code, bobWs);
+    const bobCatchUp = await connectWs(code, "bob", 7);
+    const welcome = bobCatchUp.drainMessages()[0] as Extract<ServerMessage, { t: "welcome" }>;
+    expect(welcome.catchUp).toBe(true);
+    expect(welcome.ops?.map((o) => o.seq)).toEqual([8, 9, 10, 11]);
+  });
+
+  it("loses zero strokes on crash before flush when client resends from outbox", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Crash Recovery",
+      readOnly: false,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+    const aliceWs = await connectWs(code, "alice");
+    const bobWs = await connectWs(code, "bob");
+    aliceWs.drainMessages();
+    bobWs.drainMessages();
+
+    // Alice draws stroke (broadcast to Bob, NOT flushed yet, NO ack sent)
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "unacked-1",
+      changes: [{ id: "obj-u1", cbor: new Uint8Array([42, 43]) }],
+    });
+    expect(bobWs.drainMessages().filter((m) => m.t === "op")).toHaveLength(1);
+    expect(aliceWs.drainMessages()).toHaveLength(0);
+
+    // Simulate hard DO crash/eviction before flush completes
+    liveRoomsNs.simulateRestart(code);
+
+    // Alice resends unacked op from outbox after reconnect -> persisted & acked!
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "unacked-1",
+      changes: [{ id: "obj-u1", cbor: new Uint8Array([42, 43]) }],
+    });
+    await liveRoomsNs.flush(code);
+    expect(aliceWs.drainMessages()[0]).toEqual({ t: "ack", clientOpId: "unacked-1", seq: 1 });
+
+    // Late joiner sees the recovered stroke in welcome.objects
+    await liveRoomsNs.closeFromClient(code, bobWs);
+    const bobLate = await connectWs(code, "bob");
+    const lateWelcome = bobLate.drainMessages()[0] as Extract<ServerMessage, { t: "welcome" }>;
+    expect(lateWelcome.objects?.some((o) => o.id === "obj-u1")).toBe(true);
+  });
+
+  it("reads legacy objects, legacy single-op rows, and legacy client_ops seamlessly", async () => {
+    const createRes = await req("POST", "/v1/live/rooms", "alice", {
+      title: "Legacy Upgrade",
+      readOnly: false,
+    });
+    const { code } = (await createRes.json()) as { code: string };
+    const handle = liveRoomsNs.rooms.get(code)!;
+
+    // Seed legacy tables directly into SQLite before simulated wake
+    const { encodeOpPayload } = await import("../src/collab/protocol");
+    handle.state.sqlAdapter.exec(
+      "CREATE TABLE objects (id TEXT PRIMARY KEY, cbor BLOB NOT NULL)",
+    );
+    handle.state.sqlAdapter.exec(
+      "INSERT INTO objects (id, cbor) VALUES (?, ?)",
+      "legacy-obj-1",
+      new Uint8Array([7, 8, 9]),
+    );
+    handle.state.sqlAdapter.exec(
+      "CREATE TABLE client_ops (client_op_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, seq INTEGER NOT NULL)",
+    );
+    handle.state.sqlAdapter.exec(
+      "INSERT INTO client_ops (client_op_id, user_id, seq) VALUES (?, ?, ?)",
+      "legacy-op-1",
+      "user_alice",
+      1,
+    );
+    handle.state.sqlAdapter.exec(
+      "INSERT INTO ops (seq, user_id, payload, ts) VALUES (?, ?, ?, ?)",
+      1,
+      "user_alice",
+      encodeOpPayload({ changes: [{ id: "legacy-obj-1", cbor: new Uint8Array([7, 8, 9]) }] }),
+      now,
+    );
+    liveRoomsNs.simulateRestart(code);
+
+    const aliceWs = await connectWs(code, "alice");
+    const welcome = aliceWs.drainMessages()[0] as Extract<ServerMessage, { t: "welcome" }>;
+    expect(welcome.seq).toBe(1);
+    expect(welcome.objects).toEqual([{ id: "legacy-obj-1", cbor: new Uint8Array([7, 8, 9]) }]);
+
+    // Legacy clientOpId still deduplicates
+    await liveRoomsNs.sendFromClient(code, aliceWs, {
+      t: "op",
+      clientOpId: "legacy-op-1",
+      changes: [{ id: "legacy-obj-1", cbor: new Uint8Array([1]) }],
+    });
+    expect(aliceWs.drainMessages()[0]).toEqual({ t: "ack", clientOpId: "legacy-op-1", seq: 1 });
   });
 });
