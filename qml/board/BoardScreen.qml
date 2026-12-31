@@ -11,6 +11,10 @@ FocusScope {
     id: screen
     focus: true
 
+    // The bars glide in once the board is there.
+    property real there: App.loading ? 0 : 1
+    Behavior on there { enabled: screen.there < 1; NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic } }
+
     WhiteboardCanvas { id: canvas; objectName: "canvas"; anchors.fill: parent }
     Component.onCompleted: { forceActiveFocus(); App.attachCanvas(canvas) }
     Component.onDestruction: App.attachCanvas(null)
@@ -108,6 +112,8 @@ FocusScope {
     TitleBar {
         id: title
         objectName: "titleBar"
+        opacity: screen.there
+        transform: Translate { y: (screen.there - 1) * 24 }
         anchors { left: parent.left; top: parent.top; margins: Theme.margin }
         available: Math.min((Board.isCloudPreview || Board.isLiveRoom) ? 820 : 640, parent.width - actions.width - 3 * Theme.margin)
         onShareRequested: { Board.finishText(); shareDialog.openForBoard(Board.boardId, Board.title) }
@@ -125,12 +131,16 @@ FocusScope {
     ActionBar {
         id: actions
         objectName: "actionBar"
+        opacity: screen.there
+        transform: Translate { y: (screen.there - 1) * 24 }
         anchors { right: parent.right; top: parent.top; margins: Theme.margin }
         onExportWanted: exportDialog.open()
     }
     Toolbar {
         id: toolbar
         objectName: "toolbar"
+        opacity: screen.there
+        transform: Translate { y: (1 - screen.there) * 36 }
         visible: Board.isOpen && !Board.readOnly
         files: files
         available: parent.width - 2 * Theme.margin
@@ -139,6 +149,8 @@ FocusScope {
     ZoomBar {
         id: zoom
         objectName: "zoomBar"
+        opacity: screen.there
+        transform: Translate { y: (1 - screen.there) * 36 }
         // Above the toolbar when there is no room beside it.
         readonly property bool raised: toolbar.visible && (parent.width - toolbar.width) / 2 < width + 2 * Theme.margin
         anchors { right: parent.right; bottom: parent.bottom; rightMargin: Theme.margin; bottomMargin: raised ? Theme.margin * 2 + 56 : Theme.margin + 6 }
@@ -172,6 +184,7 @@ FocusScope {
         function onPdfNeedsChoice(path, pages, needsPassword) {
             if (!pdf.present) { Board.importWholePdf(path, pages); return }
             pdf.active = true
+            if ("still" in pdf.item) pdf.item.still = App.reducedMotion
             pdf.item.ask(path, pages, needsPassword)
         }
     }

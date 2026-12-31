@@ -300,7 +300,7 @@ CloudError CloudService::mapApiError(QNetworkReply* reply, int httpStatus, const
         return {CloudErrorCode::Cancelled, QStringLiteral("Request cancelled.")};
     }
     if (httpStatus == 0) {
-        return {CloudErrorCode::Offline, QStringLiteral("Unable to reach Whiteboard cloud service.")};
+        return {CloudErrorCode::Offline, QStringLiteral("Unable to reach the Veya cloud service.")};
     }
 
     CloudErrorCode code = CloudErrorCode::None;

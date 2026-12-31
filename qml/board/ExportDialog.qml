@@ -62,11 +62,10 @@ WDialog {
         width: parent.width
         spacing: 12
         WLabel { text: qsTr("Exporting…") }
-        Rectangle {
-            width: parent.width; height: 6; radius: 3; color: Theme.line
+        WProgress {
+            width: parent.width; value: Exports.progress
             Accessible.role: Accessible.ProgressBar
             Accessible.name: qsTr("Progress: %1%").arg(Math.round(Exports.progress * 100))
-            Rectangle { width: parent.width * Exports.progress; height: 6; radius: 3; color: Theme.accent }
         }
     }
     WLabel { visible: Exports.state === "done"; width: parent.width; text: Exports.result; wrapMode: Text.WrapAnywhere }

@@ -33,44 +33,26 @@ T.AbstractButton {
 
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: card.menuRequested(dots) }
 
-    background: Rectangle {
-        radius: Theme.radius
-        color: Theme.surface
-        border { width: 1; color: card.hovered ? Theme.accent : Theme.line }
-        Behavior on border.color { ColorAnimation { duration: Theme.fast } }
-    }
+    scale: down ? 0.985 : hovered ? 1.012 : 1
+    Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+    background: CardGround { lit: card.hovered }
 
     contentItem: Item {
-        Item {
+        Thumb {
             id: thumb
+            source: card.thumbnailUrl
+            symbol: status !== Image.Ready && status !== Image.Loading
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
             height: parent.height - 102
-            Rectangle { anchors.fill: parent; radius: Theme.smallRadius; color: Theme.page }
-            Icon {
-                anchors.centerIn: parent
-                visible: image.status !== Image.Ready && image.status !== Image.Loading
-                name: "board"
-                size: 40
-                color: Theme.faint
-            }
-            Image {
-                id: image
-                anchors.fill: parent
-                source: card.thumbnailUrl
-                asynchronous: true
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                mipmap: true
-            }
             Spinner {
                 anchors.centerIn: parent
                 size: 28
-                visible: image.status === Image.Loading && card.transfer !== "preview"
+                visible: thumb.status === Image.Loading && card.transfer !== "preview"
             }
             Rectangle {
                 objectName: "previewLoading"
                 anchors.fill: parent
-                radius: Theme.smallRadius
+                radius: thumb.radius
                 visible: card.transfer === "preview"
                 color: Theme.shade
                 Rectangle {
@@ -174,7 +156,7 @@ T.AbstractButton {
                     Accessible.name: qsTr("%1 likes. Show who liked").arg(card.likeCount)
                     onClicked: card.likersRequested(countBtn)
                     background: Rectangle {
-                        radius: 6
+                        radius: height / 2
                         color: countBtn.down ? Theme.pressed : countBtn.hovered ? Theme.hover : "transparent"
                     }
                     contentItem: Text {

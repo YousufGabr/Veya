@@ -8,20 +8,21 @@ Popup {
     objectName: "pdfImport"
     property string path
     property int pages
+    property bool still                      // without movement; set by the board screen
     property bool locked
     property bool wasLocked
     property bool checking
     property string message
     property var waiting: []                  // files asked for while the dialog is open
     readonly property bool dark: Application.styleHints.colorScheme === Qt.ColorScheme.Dark    // as in Theme.qml
-    readonly property color accent: dark ? "#7fa8ff" : "#2a63d6"
-    readonly property color onAccent: dark ? "#0f1a2e" : "#ffffff"
-    readonly property color ink: dark ? "#eceef1" : "#1f2328"
-    readonly property color subtle: dark ? "#a9b2be" : "#5b6470"
-    readonly property color danger: dark ? "#ff8a80" : "#c22f2f"
-    readonly property color surface: dark ? "#24272c" : "#ffffff"
-    readonly property color outline: dark ? "#7a8491" : "#8a94a1"
-    readonly property color hover: dark ? "#30343b" : "#eef1f5"
+    readonly property color accent: dark ? "#6fd5af" : "#1a6a7e"
+    readonly property color onAccent: dark ? "#1f113c" : "#ffffff"
+    readonly property color ink: dark ? "#eef8ee" : "#1f113c"
+    readonly property color subtle: dark ? "#aab6cd" : "#565b7a"
+    readonly property color danger: dark ? "#ff8f96" : "#bf2f4a"
+    readonly property color surface: dark ? "#21163e" : "#ffffff"
+    readonly property color outline: dark ? "#6f6b9b" : "#86a3ab"
+    readonly property color hover: dark ? "#2c214e" : "#eaf5f0"
     readonly property string file: path.substring(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)
     readonly property string range: some.checked ? field.text : ""
     readonly property var choice: Content.choosePages(range, pages)
@@ -83,10 +84,15 @@ Popup {
     padding: 24
     modal: true; focus: true
     closePolicy: Popup.CloseOnEscape
-    Overlay.modal: Rectangle { property bool blocksCanvas: true; color: dialog.dark ? "#99000000" : "#59101828" }
+    enter: Transition { ParallelAnimation {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: still ? 0 : 220 }
+        NumberAnimation { property: "scale"; from: 0.92; to: 1; duration: still ? 0 : 300; easing.type: Easing.OutBack; easing.overshoot: 0.9 }
+    } }
+    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: still ? 0 : 140 } }
+    Overlay.modal: Rectangle { property bool blocksCanvas: true; color: dialog.dark ? "#a60d0620" : "#661f113c" }
     background: Rectangle {
         property bool blocksCanvas: true
-        radius: 12; color: dialog.surface; border.color: dialog.dark ? "#3b414a" : "#dfe3e8"
+        radius: 24; color: dialog.surface; border.color: dialog.dark ? "#382d5c" : "#d9e8e4"
         Accessible.role: Accessible.Dialog
         Accessible.name: qsTr("Add PDF")
     }
@@ -104,7 +110,7 @@ Popup {
         selectionColor: dialog.accent; selectedTextColor: dialog.onAccent
         selectByMouse: true
         background: Rectangle {
-            radius: 8; color: dialog.surface
+            radius: height / 2; color: dialog.surface
             border { width: f.activeFocus || f.invalid ? 2 : 1; color: f.invalid ? dialog.danger : f.activeFocus ? dialog.accent : dialog.outline }
         }
     }
@@ -128,15 +134,21 @@ Popup {
         font.pixelSize: 14
         contentItem: Text {
             text: b.text; font: b.font; textFormat: Text.PlainText
-            color: !b.enabled ? (dialog.dark ? "#656e7a" : "#a5adb8") : b.highlighted ? dialog.onAccent : dialog.ink
+            color: !b.enabled ? (dialog.dark ? "#6d6892" : "#a3a9bd") : b.highlighted ? "#1f113c" : dialog.ink
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
         }
         background: Rectangle {
-            radius: 8
-            color: !b.enabled ? dialog.hover : b.highlighted ? (b.down ? (dialog.dark ? "#b4ccff" : "#1c479e") : b.hovered ? (dialog.dark ? "#9abaff" : "#2356bd") : dialog.accent)
-                                                          : b.down ? (dialog.dark ? "#3b4048" : "#e0e5ec") : b.hovered ? dialog.hover : dialog.surface
+            radius: height / 2
+            gradient: b.highlighted && b.enabled ? flow : null
+            Gradient {
+                id: flow
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: b.down ? "#5cc39d" : b.hovered ? "#8be0c1" : "#6fd5af" }
+                GradientStop { position: 1; color: b.down ? "#2c9ea6" : b.hovered ? "#5cc2c8" : "#3cb0b7" }
+            }
+            color: !b.enabled ? dialog.hover : b.down ? (dialog.dark ? "#392d62" : "#d8ebe5") : b.hovered ? dialog.hover : dialog.surface
             border { width: b.highlighted || !b.enabled ? 0 : 1; color: dialog.outline }
-            Rectangle { anchors { fill: parent; margins: -3 } radius: 11; color: "transparent"; border { width: 2; color: dialog.accent } visible: b.visualFocus }
+            Rectangle { anchors { fill: parent; margins: -3 } radius: height / 2; color: "transparent"; border { width: 2; color: dialog.accent } visible: b.visualFocus }
         }
     }
 

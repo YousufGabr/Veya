@@ -129,6 +129,29 @@ private slots:
         QVERIFY(t.find(QStringLiteral("liveCodePill")) != nullptr);
         QVERIFY(t.find(QStringLiteral("livePeersBtn")) != nullptr);
         QVERIFY(t.find(QStringLiteral("liveCopyToLocalBtn")) != nullptr);
+        // The buttons have one height and one middle line, and what is in them lies in their middle.
+        {
+            QQuickItem* const copy = t.find(QStringLiteral("liveCopyToLocalBtn"));
+            const auto middle = [](QQuickItem* i) { return i->mapToScene({i->width() / 2, i->height() / 2}); };
+            for (const char* name : {"liveCodePill", "livePeersBtn"}) {
+                QQuickItem* const b = t.find(QString::fromLatin1(name));
+                QCOMPARE(b->height(), copy->height());
+                QVERIFY2(std::abs(middle(b).y() - middle(copy).y()) < 0.6, name);
+                auto* const holder = b->property("contentItem").value<QQuickItem*>();
+                QVERIFY(holder && holder->childItems().size() == 1);
+                QQuickItem* const row = holder->childItems().first();
+                QVERIFY2(std::abs(middle(row).x() - middle(b).x()) < 1.1 && std::abs(middle(row).y() - middle(b).y()) < 1.1, name);
+                QVERIFY2(row->width() + 12 <= b->width(), name);
+            }
+        }
+        if (qEnvironmentVariableIsSet("WB_LIVE_SHOTS_DIR"))
+            for (const bool dark : {true, false})
+                for (const int width : {760, 1280}) {
+                    t.services.settings->setTheme(dark ? ThemeMode::Dark : ThemeMode::Light);
+                    t.window->resize(width, 700);
+                    t.settle(1300);                               // a picture followed by a new size holds up the next frame for a second
+                    t.window->grabWindow().save(qEnvironmentVariable("WB_LIVE_SHOTS_DIR") + QStringLiteral("/live-%1-%2.png").arg(dark ? "dark" : "light").arg(width));
+                }
         QCOMPARE(boardObj->property("liveRoomCode").toString(), QStringLiteral("K9P4-M7QX"));
         QVERIFY(boardObj->property("isLiveHost").toBool());
         QVERIFY(boardObj->property("liveReadOnly").toBool());

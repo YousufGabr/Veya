@@ -18,7 +18,7 @@ constexpr int NewTextsPerFrame = 24;
 constexpr double SmallestText = 4;                      // device pixels. Below, texts are bars
 constexpr double LargestFieldText = 90;                 // above, letters are drawn as curves
 constexpr double LassoDashPx = 5, LassoGapPx = 4;
-const QRgb Accent = qRgb(0x2f, 0x6f, 0xed);
+const QRgb Accent = qRgb(0x23, 0x8f, 0x9c);   // the teal of the interface, a little deeper for white boards
 
 bool touches(const QRectF& a, const QRectF& b) { return a.left() <= b.right() && a.right() >= b.left() && a.top() <= b.bottom() && a.bottom() >= b.top(); }
 bool animationsAllowed() {
@@ -631,7 +631,7 @@ void Canvas::composeOverlay(Frame& f) {
         const QRectF r(from, to);                       // whole pixels, for a sharp line
         MeshBuilder b;
         const bool open = r.width() > 2.5 && r.height() > 2.5;
-        if (open) b.rect(r, qRgba(0x2f, 0x6f, 0xed, 30));
+        if (open) b.rect(r, qRgba(0x23, 0x8f, 0x9c, 30));
         ring(b, box(r), open ? box(grown(r, -1)) : QPolygonF(), Accent, 1);
         m_marqueeMesh = b.finish(m_grave);
         add(m_marqueeMesh, {});
@@ -650,7 +650,7 @@ void Canvas::composeOverlay(Frame& f) {
             if (r.size() > 1 && r.isClosed()) r.removeLast();
             if (r.size() > 2) rings << r;
         }
-        b.area(rings, Pipe::Solid, qRgba(0x2f, 0x6f, 0xed, 45), {}, 100);
+        b.area(rings, Pipe::Solid, qRgba(0x23, 0x8f, 0x9c, 45), {}, 100);
         // Dashes along the line, counted from its beginning, so that they stand still while it grows.
         double along = 0;
         for (qsizetype i = 0; i < p.size(); ++i) {

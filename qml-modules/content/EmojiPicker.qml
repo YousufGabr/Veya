@@ -10,10 +10,10 @@ Item {
     readonly property var model: Content.emoji
     readonly property bool searching: field.text.trim().length > 0
     readonly property bool dark: Application.styleHints.colorScheme === Qt.ColorScheme.Dark    // as in Theme.qml
-    readonly property color accent: dark ? "#7fa8ff" : "#2a63d6"
-    readonly property color ink: dark ? "#eceef1" : "#1f2328"
-    readonly property color subtle: dark ? "#a9b2be" : "#5b6470"
-    readonly property color hover: dark ? "#30343b" : "#eef1f5"
+    readonly property color accent: dark ? "#6fd5af" : "#1a6a7e"
+    readonly property color ink: dark ? "#eef8ee" : "#1f113c"
+    readonly property color subtle: dark ? "#aab6cd" : "#565b7a"
+    readonly property color hover: dark ? "#2c214e" : "#eaf5f0"
     implicitWidth: 376; implicitHeight: 400
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Emojis")
@@ -43,14 +43,14 @@ Item {
         leftPadding: 10; rightPadding: 10
         font.pixelSize: 14
         color: picker.ink
-        selectionColor: picker.accent; selectedTextColor: picker.dark ? "#0f1a2e" : "white"
+        selectionColor: picker.accent; selectedTextColor: picker.dark ? "#1f113c" : "white"
         placeholderText: qsTr("Search emojis"); placeholderTextColor: picker.subtle
         selectByMouse: true
         maximumLength: 60
         Accessible.name: placeholderText
         background: Rectangle {
-            radius: 8; color: picker.dark ? "#24272c" : "white"
-            border { width: field.activeFocus ? 2 : 1; color: field.activeFocus ? picker.accent : picker.dark ? "#7a8491" : "#8a94a1" }
+            radius: height / 2; color: picker.dark ? "#21163e" : "white"
+            border { width: field.activeFocus ? 2 : 1; color: field.activeFocus ? picker.accent : picker.dark ? "#6f6b9b" : "#86a3ab" }
         }
         onTextChanged: { picker.model.search = text; grid.currentIndex = searchable() ? 0 : -1; grid.positionViewAtBeginning() }
         function searchable() { return picker.searching && picker.model.count > 0 }
@@ -85,8 +85,8 @@ Item {
                 Accessible.onPressAction: tabs.show(group)
                 Rectangle {
                     anchors { fill: parent; margins: 1 }
-                    radius: 8
-                    color: tab.current ? (picker.dark ? "#2b3b5e" : "#e2ebfd") : over.hovered ? picker.hover : "transparent"
+                    radius: 12
+                    color: tab.current ? (picker.dark ? "#1f3e56" : "#d9f4e6") : over.hovered ? picker.hover : "transparent"
                     border { width: tab.current && tabs.activeFocus ? 2 : 0; color: picker.accent }
                 }
                 Image {
@@ -144,7 +144,7 @@ Item {
             Accessible.onPressAction: picker.pick(code)
             Rectangle {
                 anchors { fill: parent; margins: 1 }
-                radius: 8
+                radius: 12
                 color: mouse.containsMouse ? picker.hover : "transparent"
                 border { width: cell.GridView.isCurrentItem && (grid.activeFocus || picker.searching) ? 2 : 0; color: picker.accent }
             }
@@ -197,8 +197,8 @@ Item {
         property Item over
         visible: false
         z: 10
-        width: Math.min(label.implicitWidth, picker.width - 20) + 16; height: 26; radius: 6
-        color: picker.dark ? "#3d434d" : "#2b3038"
+        width: Math.min(label.implicitWidth, picker.width - 20) + 16; height: 26; radius: 10
+        color: picker.dark ? "#264e7c" : "#264e7c"
         function show(on, item, text) {
             if (!on && over !== item) return
             visible = false

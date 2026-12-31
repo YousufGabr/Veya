@@ -20,6 +20,13 @@ Panel {
     readonly property bool onScreen: target.x < parent.width && target.x + target.width > 0
                                   && target.y < parent.height && target.y + target.height > 0
     visible: some && onScreen && !Board.readOnly && !Events.canvasPressed
+    // Pops up beside the selection; goes at once, because a stroke may start below it.
+    onVisibleChanged: if (visible && Theme.normal > 0) pop.restart(); else { pop.stop(); scale = 1; opacity = 1 }
+    ParallelAnimation {
+        id: pop
+        NumberAnimation { target: bar; property: "opacity"; from: 0; to: 1; duration: Theme.fast }
+        NumberAnimation { target: bar; property: "scale"; from: 0.9; to: 1; duration: Theme.normal; easing.type: Easing.OutBack }
+    }
     width: row.width + 8; height: 44
     x: Math.round(Math.max(8, Math.min(parent.width - width - 8, target.x + target.width / 2 - width / 2)))
     y: {
@@ -170,7 +177,7 @@ Panel {
                 text: ""
                 Accessible.name: String(modelData)
                 onClicked: { lp.chosen(modelData); lp.close() }
-                Rectangle { z: -1; anchors.fill: parent; radius: 6; color: Theme.accentSoft; visible: lp.current === entry.modelData || (list.activeFocus && entry.ListView.isCurrentItem) }
+                Rectangle { z: -1; anchors.fill: parent; radius: Theme.smallRadius; color: Theme.accentSoft; visible: lp.current === entry.modelData || (list.activeFocus && entry.ListView.isCurrentItem) }
                 Text { anchors { fill: parent; leftMargin: 10 } text: entry.modelData; font.pixelSize: 13; color: Theme.text; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
             }
         }

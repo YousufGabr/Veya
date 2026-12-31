@@ -1,5 +1,5 @@
 <#
-Tests dist\Whiteboard-Setup.exe: install, start, update, uninstall, portable copy. Build it first with packaging\package.ps1.
+Tests dist\Veya-Setup.exe: install, start, update, uninstall, portable copy. Build it first with packaging\package.ps1.
 
   powershell -ExecutionPolicy Bypass -File tests\installer\run.ps1 [-Build build\P11\release]
 
@@ -11,7 +11,7 @@ param([string]$Build = 'build\P11\release', [string]$Work = 'build\P11\install-t
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $root
-$setup = Join-Path $root 'dist\Whiteboard-Setup.exe'
+$setup = Join-Path $root 'dist\Veya-Setup.exe'
 $work = Join-Path $root $Work
 $iss = Get-Content 'installer\whiteboard.iss' -Raw
 $setupId = [regex]::Match($iss, '#define SetupId "([^"]+)"').Groups[1].Value
@@ -22,7 +22,7 @@ $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$set
 $roaming = "$env:APPDATA\$id"; $local = "$env:LOCALAPPDATA\$id"
 $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) "$name.lnk"
 $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) "$name.lnk"
-$documents = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "${name}s"
+$documents = Join-Path ([Environment]::GetFolderPath('MyDocuments')) $name
 
 $script:failed = 0; $script:passed = 0
 function Check([string]$what, [bool]$ok, $detail = '') {
@@ -92,7 +92,7 @@ function Run-Uninstall([string]$folder, [string[]]$arguments = @()) {
 }
 # Starts the app with only Windows itself on PATH, and waits for its window.
 function Start-App([string]$folder) {
-    $i = New-Object Diagnostics.ProcessStartInfo "$folder\Whiteboard.exe"
+    $i = New-Object Diagnostics.ProcessStartInfo "$folder\$name.exe"
     $i.UseShellExecute = $false; $i.WorkingDirectory = $env:SystemRoot
     $i.EnvironmentVariables['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
     foreach ($k in @($i.EnvironmentVariables.Keys)) { if ($k -match '^(QT|QML|QSG|WB)_') { $i.EnvironmentVariables.Remove($k) } }
@@ -171,7 +171,7 @@ $newer = Build-Variant "$work\newer" ($branding -replace '(#define AppVersion ")
 # The same setup under another name, so that removing settings can be tested without going near the real ones.
 $testId = 'WbSetupTest'
 $other = Build-Variant "$work\other" (($branding -replace '(#define AppId ")[^"]*', "`${1}$testId") -replace '(#define AppName ")[^"]*', "`${1}$testId" -replace '(#define FileExtension ")[^"]*', '${1}wbsetuptest') `
-    @('/DSetupId=00000000-0000-4000-8000-57424F415244')
+    @('/DSetupId=00000000-0000-4000-8000-57424F415244', '/DOldAppName=WbSetupTestOld')
 'a board' | Set-Content "$work\boards\Mine.wboard"
 
 # Caches of earlier runs of the app are put aside, so that new ones show.
@@ -208,9 +208,9 @@ try {
     # ---- installed
     Check 'install: succeeds' ((Run-Setup $setup @("/DIR=`"$installed`"")) -eq 0)
     Check 'install: listed under installed apps' (Test-Path $uninstallKey)
-    Check 'install: Start menu entry' ((Test-Path $startMenu) -and (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu).TargetPath -eq "$installed\Whiteboard.exe")
+    Check 'install: Start menu entry' ((Test-Path $startMenu) -and (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu).TargetPath -eq "$installed\$name.exe")
     Check 'install: no desktop icon unless asked for' (-not (Test-Path $desktop))
-    Check "install: .$ext opens with the app" ([Win]::Opens(".$ext") -eq "$installed\Whiteboard.exe") ([Win]::Opens(".$ext"))
+    Check "install: .$ext opens with the app" ([Win]::Opens(".$ext") -eq "$installed\$name.exe") ([Win]::Opens(".$ext"))
     Check 'install: not portable' (-not (Test-Path "$installed\portable.ini"))
     'a board' | Set-Content "$installed\In the wrong place.wboard"
     Test-App 'installed' $installed "$work\installed.png"
@@ -266,7 +266,7 @@ try {
     $strange = "$work\USB drive " + [string][char]0x00FC + ' ' + (-join [char[]](0x0414, 0x043E, 0x0441, 0x043A, 0x0430)) + ' ' + (-join [char[]](0x767D, 0x677F))
     $registry1 = Registry-Entries
     $watch = New-Object Watch (, @($env:APPDATA, $env:LOCALAPPDATA, "$env:USERPROFILE\Documents", [Environment]::GetFolderPath('DesktopDirectory')))
-    $mine = { @($watch.Seen() | Where-Object { $_ -match "(?i)\\$id(\\|$)|\\$name\.lnk|\\${name}s(\\|$)" -and -not $_.StartsWith($root, 'OrdinalIgnoreCase') }) }
+    $mine = { @($watch.Seen() | Where-Object { $_ -match "(?i)\\$id(\\|$)|\\$name\.lnk|\\Documents\\$name(\\|$)" -and -not $_.StartsWith($root, 'OrdinalIgnoreCase') }) }
     Check 'portable: unpacks' ((Run-Setup $setup @('/PORTABLE=1', "/DIR=`"$strange`"")) -eq 0)
     Check 'portable: switched on, no uninstaller' ((Test-Path -LiteralPath "$strange\portable.ini") -and -not (Get-ChildItem -LiteralPath $strange -Filter unins*))
     Compare-State 'portable: no registry entries' $registry1 (Registry-Entries)

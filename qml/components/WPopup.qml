@@ -33,7 +33,12 @@ T.Popup {
     dim: false
     closePolicy: exclusive ? T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside : T.Popup.CloseOnEscape
     background: Panel { Accessible.role: Accessible.PopupMenu; Accessible.name: p.name }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast } }
+    // Grows out of its button. It leaves by fading only: it must not move while a stroke already starts below it.
+    transformOrigin: above ? T.Popup.Bottom : T.Popup.Top
+    enter: Transition { ParallelAnimation {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast }
+        NumberAnimation { property: "scale"; from: 0.9; to: 1; duration: Theme.normal; easing.type: Easing.OutBack; easing.overshoot: 1.1 }
+    } }
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.fast } }
     function toggle(from) {
         if (opened && from === opener) { close(); return }

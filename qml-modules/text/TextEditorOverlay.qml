@@ -46,7 +46,7 @@ Item {
             persistentSelection: true
             // Selected text keeps its color, so that a new color shows at once.
             selectedTextColor: tint
-            selectionColor: tint.hslLightness > 0.6 ? "#2b4f8f" : "#b4d0ff"
+            selectionColor: tint.hslLightness > 0.6 ? "#26647a" : "#aee6d5"
             Keys.onShortcutOverride: event => event.accepted = TextEditor.wantsKey(event.key, event.modifiers, event.text)
             Keys.onPressed: event => event.accepted = TextEditor.key(event.key, event.modifiers)
             onCursorPositionChanged: blink.show()

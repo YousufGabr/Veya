@@ -140,15 +140,7 @@ Column {
                 .arg(Cloud.formatBytes(Cloud.user.storageUsedBytes ?? 0))
                 .arg(Cloud.formatBytes(Cloud.user.storageLimitBytes ?? 0))
                 .arg(Cloud.formatBytes(Cloud.user.maxBoardBytes ?? 0))
-        Rectangle {
-            width: 180; height: 8; radius: 4
-            color: Theme.line
-            Rectangle {
-                width: Math.round(parent.width * storageRow.ratio)
-                height: 8; radius: 4
-                color: storageRow.ratio > 0.9 ? Theme.danger : Theme.accent
-            }
-        }
+        WProgress { height: 8; value: storageRow.ratio; warning: storageRow.ratio > 0.9 }
     }
 
     SettingRow {

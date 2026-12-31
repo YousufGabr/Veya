@@ -177,6 +177,8 @@ bool Library::scan() {
     const auto before = m_sources;
     m_sources.removeIf([](const QString& s) { const QDir d(s); return d.exists() && d.entryList({Filter}, QDir::Files | QDir::Hidden).isEmpty(); });
     if (m_sources != before) saveMoves();
+    // Removed only when nothing at all is left in it.
+    if (before.contains(m_paths.oldFolder) && !m_sources.contains(m_paths.oldFolder)) QDir().rmdir(m_paths.oldFolder);
     saveIndex();
     watch();
     m_scanning = false;
@@ -227,6 +229,14 @@ void Library::loadIndex() {
     }
     for (const QJsonValue& v : read(m_paths.moveFile())["from"].toArray())
         if (const QString s = m_paths.fromStored(v.toString()); !s.isEmpty() && !samePath(s, folder())) m_sources << s;
+    // The default folder had another name in earlier versions. Its boards come here like those of any folder that is being
+    // moved: in the list from the start, copied, compared, and only then removed there. A folder the user chose stays.
+    const QString& old = m_paths.oldFolder;
+    if (!old.isEmpty() && m_settings.storageFolder().isEmpty() && !samePath(old, folder()) && !m_sources.contains(old, Qt::CaseInsensitive)
+        && !QDir(old).entryList({Filter}, QDir::Files | QDir::Hidden).isEmpty()) {
+        QDir().mkpath(folder());                                 // if this fails, they stay there and can still be used
+        m_sources << old;
+    }
 }
 static bool writeJson(const QString& path, const QByteArray& json) {
     QDir().mkpath(QFileInfo(path).path());

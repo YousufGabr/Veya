@@ -17,7 +17,7 @@ public static class Win { [DllImport("user32.dll")] public static extern bool Is
 '@
 for ($i = 1; $i -le $Times; $i++) {
     $t = [Diagnostics.Stopwatch]::StartNew()
-    $p = Start-Process "$copy\Whiteboard.exe" -PassThru
+    $p = Start-Process "$copy\Veya.exe" -PassThru
     try {
         do { Start-Sleep -Milliseconds 5; $p.Refresh() } until ($p.HasExited -or ($p.MainWindowHandle -ne 0 -and [Win]::IsWindowVisible($p.MainWindowHandle)) -or $t.ElapsedMilliseconds -gt 20000)
         $shown = $t.ElapsedMilliseconds

@@ -12,6 +12,7 @@ FocusScope {
     readonly property int myRoleRank: Cloud.currentGroup.myRoleRank ?? 0
     readonly property bool canManageGroup: myRoleRank >= 1
     property bool renamingGroup: false
+    property Reveal reveal: Reveal {}
 
     function startRename() {
         if (!canManageGroup) return
@@ -28,7 +29,6 @@ FocusScope {
         }
     }
 
-    Rectangle { anchors.fill: parent; color: Theme.page; property bool blocksCanvas: true }
     Keys.onEscapePressed: {
         if (renamingGroup) finishRename(false)
         else Cloud.closeGroup()
@@ -69,7 +69,7 @@ FocusScope {
 
                 Text { id: titleMeasure; visible: false; text: Cloud.currentGroup.name || ""; font { pixelSize: 22; weight: Font.DemiBold } }
                 background: Rectangle {
-                    radius: Theme.smallRadius
+                    radius: height / 2
                     color: screen.canManageGroup && titleBtn.hovered ? Theme.hover : "transparent"
                     FocusRing { visible: titleBtn.visualFocus }
                 }
@@ -177,25 +177,22 @@ FocusScope {
         visible: Cloud.transferActive
         anchors { left: parent.left; right: parent.right; top: filterBar.bottom; leftMargin: 32; rightMargin: 28; topMargin: 10 }
         height: visible ? 44 : 0
-        radius: Theme.smallRadius
+        radius: 22
         color: Theme.surface
         border { width: 1; color: Theme.line }
 
         Row {
-            anchors { fill: parent; leftMargin: 12; rightMargin: 8 }
+            anchors { fill: parent; leftMargin: 16; rightMargin: 8 }
             spacing: 12
             Spinner { anchors.verticalCenter: parent.verticalCenter }
             WLabel {
                 text: Cloud.transferLabel || qsTr("Transferring…")
                 anchors.verticalCenter: parent.verticalCenter
             }
-            Rectangle {
+            WProgress {
                 width: Math.max(80, transferBar.width - 310)
-                height: 6
-                radius: 3
-                color: Theme.line
+                value: Cloud.transferProgress
                 anchors.verticalCenter: parent.verticalCenter
-                Rectangle { width: parent.width * Cloud.transferProgress; height: 6; radius: 3; color: Theme.accent }
             }
             WButton {
                 height: 28
@@ -241,6 +238,10 @@ FocusScope {
 
             width: grid.cellWidth
             height: grid.cellHeight
+            readonly property real there: screen.reveal.part(50 + Math.min(index, 9) * 28)
+            opacity: there
+            layer.enabled: there < 1
+            transform: Translate { y: (1 - cell.there) * 22 }
 
             SharedBoardCard {
                 anchors { fill: parent; margins: 8 }

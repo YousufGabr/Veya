@@ -44,8 +44,9 @@ if (-not (Test-Path "$qt/bin/windeployqt.exe")) { throw "windeployqt not found i
 Step 'Collecting files'
 if (Test-Path $app) { Remove-Item -LiteralPath $app -Recurse -Force -Confirm:$false }
 New-Item -ItemType Directory -Force $app | Out-Null
-$exe = Join-Path $app 'Whiteboard.exe'
-Copy-Item "$Build\bin\Whiteboard.exe" $exe
+$name = [regex]::Match((Get-Content "$Build\generated\branding.iss" -Raw), '#define AppName "([^"]*)"').Groups[1].Value
+$exe = Join-Path $app "$name.exe"
+Copy-Item "$Build\bin\$name.exe" $exe
 
 $qmlFolders = @('qml', 'src\fakes\ui') + @(Get-ChildItem 'qml-modules' -Directory -ErrorAction SilentlyContinue |
     ForEach-Object { "qml-modules\$($_.Name)" }) | Where-Object { Test-Path $_ }
@@ -53,7 +54,7 @@ $deploy = @("$qt/bin/windeployqt.exe", '--release', '--verbose', '1', '--no-tran
             '--no-system-dxc-compiler', '--no-compiler-runtime', '--no-ffmpeg', '--skip-plugin-types', 'qmltooling,generic,styles',
             '--plugindir', 'dist\app\plugins')
 foreach ($f in $qmlFolders) { $deploy += @('--qmldir', $f) }
-Dev ($deploy + 'dist\app\Whiteboard.exe') "$Build\deploy.log"
+Dev ($deploy + "dist\app\$name.exe") "$Build\deploy.log"
 Set-Content "$app\qt.conf" "[Paths]`r`nPrefix = .`r`nPlugins = plugins`r`nQmlImports = qml" -Encoding ascii
 
 # Styles of Qt Quick Controls that no QML file asks for. The app always uses Basic.

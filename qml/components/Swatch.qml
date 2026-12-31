@@ -16,7 +16,10 @@ T.AbstractButton {
     Accessible.checked: chosen
     background: Item {
         Rectangle {
-            anchors { fill: parent; margins: b.chosen ? 0 : b.hovered ? 1 : 3 }
+            id: ring
+            property real inset: b.chosen ? 0 : b.hovered ? 1 : 3
+            Behavior on inset { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+            anchors { fill: parent; margins: inset }
             radius: width / 2
             color: "transparent"
             border { width: b.chosen ? 2 : 0; color: Theme.accent }

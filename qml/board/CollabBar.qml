@@ -16,7 +16,7 @@ Row {
         id: codePill
         objectName: "liveCodePill"
         height: 32
-        implicitWidth: codeRow.implicitWidth + 18
+        implicitWidth: codeRow.implicitWidth + 24
         anchors.verticalCenter: parent.verticalCenter
         hoverEnabled: true
         focusPolicy: Qt.TabFocus
@@ -27,32 +27,35 @@ Row {
         background: Rectangle {
             radius: 16
             color: codePill.down ? Theme.pressed : codePill.hovered ? Theme.hover : Theme.surface
+            Behavior on color { ColorAnimation { duration: Theme.fast } }
             border { width: 1; color: Theme.line }
-            FocusRing { visible: codePill.visualFocus; radius: 16 }
+            FocusRing { visible: codePill.visualFocus }
         }
-        contentItem: Row {
-            id: codeRow
-            anchors.centerIn: parent
-            spacing: 6
-            Rectangle {
-                width: 8; height: 8; radius: 4
-                anchors.verticalCenter: parent.verticalCenter
-                color: Board.liveEnded ? Theme.danger
-                     : Board.liveStatus === "connected" ? "#16a34a"
-                     : "#d97706"
-            }
-            Text {
-                text: Board.liveRoomCode
-                color: Theme.text
-                font { pixelSize: Theme.smallFont; weight: Font.DemiBold; family: "Consolas" }
-                textFormat: Text.PlainText
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Icon {
-                name: "copy"
-                size: 13
-                color: Theme.subtle
-                anchors.verticalCenter: parent.verticalCenter
+        contentItem: Item {
+            Row {
+                id: codeRow
+                anchors.centerIn: parent
+                spacing: 6
+                Rectangle {
+                    width: 8; height: 8; radius: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Board.liveEnded ? Theme.danger
+                         : Board.liveStatus === "connected" ? (Theme.dark ? Theme.mint : "#1f9a78")
+                         : (Theme.dark ? "#f3b562" : "#c96a12")
+                }
+                Text {
+                    text: Board.liveRoomCode
+                    color: Theme.text
+                    font { pixelSize: Theme.smallFont; weight: Font.DemiBold; family: "Consolas" }
+                    textFormat: Text.PlainText
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Icon {
+                    name: "copy"
+                    size: 13
+                    color: Theme.subtle
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
         }
         WTip { visible: codePill.hovered; text: qsTr("Click to copy room code") }
@@ -63,7 +66,7 @@ Row {
         id: peersBtn
         objectName: "livePeersBtn"
         height: 32
-        implicitWidth: peersRow.implicitWidth + 14
+        implicitWidth: peersRow.implicitWidth + 16
         anchors.verticalCenter: parent.verticalCenter
         hoverEnabled: true
         focusPolicy: Qt.TabFocus
@@ -74,50 +77,53 @@ Row {
         background: Rectangle {
             radius: 16
             color: peersBtn.down ? Theme.pressed : peersBtn.hovered ? Theme.hover : Theme.surface
+            Behavior on color { ColorAnimation { duration: Theme.fast } }
             border { width: 1; color: Theme.line }
-            FocusRing { visible: peersBtn.visualFocus; radius: 16 }
+            FocusRing { visible: peersBtn.visualFocus }
         }
-        contentItem: Row {
-            id: peersRow
-            anchors.centerIn: parent
-            spacing: 4
-
+        contentItem: Item {
             Row {
-                spacing: -6
-                anchors.verticalCenter: parent.verticalCenter
-                Repeater {
-                    model: Math.min(4, Board.livePeers.length)
-                    delegate: Rectangle {
-                        required property int index
-                        readonly property var peer: Board.livePeers[index]
-                        width: 22; height: 22; radius: 11
-                        color: peer ? peer.color : Theme.accent
-                        border { width: 1.5; color: Theme.surface }
-                        Text {
-                            anchors.centerIn: parent
-                            text: peer ? Cloud.initials(peer.displayName) : "?"
-                            color: "#ffffff"
-                            font { pixelSize: 9; weight: Font.Bold }
-                            textFormat: Text.PlainText
+                id: peersRow
+                anchors.centerIn: parent
+                spacing: 4
+
+                Row {
+                    spacing: -6
+                    anchors.verticalCenter: parent.verticalCenter
+                    Repeater {
+                        model: Math.min(4, Board.livePeers.length)
+                        delegate: Rectangle {
+                            required property int index
+                            readonly property var peer: Board.livePeers[index]
+                            width: 22; height: 22; radius: 11
+                            color: peer ? peer.color : Theme.accent
+                            border { width: 1.5; color: Theme.surface }
+                            Text {
+                                anchors.centerIn: parent
+                                text: peer ? Cloud.initials(peer.displayName) : "?"
+                                color: "#ffffff"
+                                font { pixelSize: 9; weight: Font.Bold }
+                                textFormat: Text.PlainText
+                            }
                         }
                     }
                 }
-            }
 
-            Text {
-                visible: Board.livePeers.length > 4
-                text: "+" + (Board.livePeers.length - 4)
-                color: Theme.subtle
-                font { pixelSize: 11; weight: Font.DemiBold }
-                textFormat: Text.PlainText
-                anchors.verticalCenter: parent.verticalCenter
-            }
+                Text {
+                    visible: Board.livePeers.length > 4
+                    text: "+" + (Board.livePeers.length - 4)
+                    color: Theme.subtle
+                    font { pixelSize: 11; weight: Font.DemiBold }
+                    textFormat: Text.PlainText
+                    anchors.verticalCenter: parent.verticalCenter
+                }
 
-            Icon {
-                name: "chevron-down"
-                size: 13
-                color: Theme.subtle
-                anchors.verticalCenter: parent.verticalCenter
+                Icon {
+                    name: "chevron-down"
+                    size: 13
+                    color: Theme.subtle
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
         }
         WTip { visible: peersBtn.hovered; text: qsTr("Participants & room controls") }
@@ -297,7 +303,7 @@ Row {
                                 height: 34
                                 Text {
                                     anchors { left: parent.left; right: unbanBtn.left; leftMargin: 4; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                                    text: bannedRow.modelData.displayName || qsTr("Whiteboard User")
+                                    text: bannedRow.modelData.displayName || qsTr("Veya User")
                                     color: Theme.text
                                     font.pixelSize: Theme.fontSize
                                     elide: Text.ElideRight

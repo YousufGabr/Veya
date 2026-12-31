@@ -125,6 +125,91 @@ private slots:
         QCOMPARE(a.library.folder(), third);
         QCOMPARE(a.messages.size(), 1);
     }
+    // The default folder of earlier versions had another name.
+    void fromTheFormerDefaultFolder() {
+        Place p;
+        Paths now = p.paths;
+        now.oldFolder = p.boards();
+        now.defaultFolder = p.dir.filePath(QStringLiteral("Veya"));
+        QHash<QUuid, QByteArray> expected;
+        QUuid held;
+        {
+            App a(p);
+            for (int i = 0; i < 12; ++i) a.add(handwriting(20));
+            held = a.create(QStringLiteral("Held"));
+            for (const auto& b : a.library.boards()) expected.insert(b.id, bytes(b.path));
+        }
+        QVERIFY(QDir().mkpath(now.defaultFolder));                // may exist already, with boards
+        QUuid there;
+        { Paths only = now; only.oldFolder.clear(); App a(only); there = a.create(QStringLiteral("Held")); }
+        const auto check = [&](App& a) {
+            QCOMPARE(a.library.folder(), now.defaultFolder);
+            QCOMPARE(a.library.boards().size(), expected.size() + 1);
+            QVERIFY(a.info(there).id == there);
+            for (auto i = expected.cbegin(); i != expected.cend(); ++i)
+                if (i.key() != held) QVERIFY2(bytes(a.info(i.key()).path) == i.value(), qPrintable(a.info(i.key()).path));
+        };
+        {
+            Helper h({QStringLiteral("hold"), p.dir.path(), held.toString()});   // open in the earlier version
+            QVERIFY(h.line("open").has_value());
+            App a(now);
+            check(a);                                             // all listed at once
+            if (QTest::currentTestFailed()) return;
+            QTRY_COMPARE_WITH_TIMEOUT(p.files(p.boards()).filter(QRegularExpression(QStringLiteral("\\.wboard$"))), QStringList{QStringLiteral("Held.wboard")}, 20000);
+            QTRY_COMPARE(a.messages.size(), 1);
+            check(a);
+            if (QTest::currentTestFailed()) return;
+            QCOMPARE(QFileInfo(a.info(held).path).path(), p.boards());
+            h.write("\n"); h.waitForFinished();
+        }
+        const QString other = p.boards() + QStringLiteral("/notes.txt");
+        QVERIFY(setBytes(other, "mine"));
+        {
+            App a(now);                                           // the next start brings the last one
+            check(a);
+            if (QTest::currentTestFailed()) return;
+            QTRY_COMPARE(p.files(p.boards()), QStringList{QStringLiteral("notes.txt")});
+            QTRY_VERIFY(!a.library.moving());
+            check(a);
+            QVERIFY(a.messages.isEmpty());
+            QCOMPARE(a.open(held)->document().count(), 1);
+        }
+        QCOMPARE(bytes(other), QByteArray("mine"));               // other files stay, and so does their folder
+        QVERIFY(QFile::remove(other));
+        // A board that the earlier version makes later comes too. Then nothing is left, and the folder goes.
+        QUuid late;
+        { App a(p); late = a.create(QStringLiteral("Late")); }
+        App a(now);
+        QCOMPARE(a.library.boards().size(), expected.size() + 2);
+        QTRY_VERIFY(!QFileInfo::exists(p.boards()));
+        QTRY_VERIFY(!a.library.moving());
+        QCOMPARE(QFileInfo(a.info(late).path).path(), now.defaultFolder);
+        QVERIFY(!QFileInfo::exists(now.moveFile()));
+    }
+    void formerDefaultFolderIsLeftAlone() {
+        Place p;
+        Paths now = p.paths;
+        now.oldFolder = p.boards();
+        now.defaultFolder = p.dir.filePath(QStringLiteral("Veya"));
+        { App a(p); a.create(QStringLiteral("Old")); }
+        const QString chosen = p.dir.filePath(QStringLiteral("Chosen"));
+        QVERIFY(QDir().mkpath(chosen));
+        { Settings s(now); s.setStorageFolder(chosen); }          // the user has a folder of their own
+        {
+            App a(now);
+            QVERIFY(a.library.boards().isEmpty());
+            QTest::qWait(200);
+            QCOMPARE(p.files(p.boards()), QStringList{QStringLiteral("Old.wboard")});
+            QVERIFY(!QFileInfo::exists(now.defaultFolder));
+        }
+        { Settings s(now); s.setStorageFolder({}); }
+        QVERIFY(setBytes(now.defaultFolder, "in the way"));       // the new folder cannot be made
+        App a(now);
+        QCOMPARE(a.library.boards().size(), 1);
+        QTest::qWait(200);
+        QCOMPARE(p.files(p.boards()), QStringList{QStringLiteral("Old.wboard")});
+        QVERIFY(a.open(a.library.boards().first().id));
+    }
     void withALog() {                                            // the app ended without closing the board
         Place p;
         const QString to = p.dir.filePath(QStringLiteral("To"));

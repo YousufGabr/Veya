@@ -44,6 +44,7 @@ public:
     int boardPens() const;
 
     Q_INVOKABLE void attachWindow(QQuickWindow*);   // also shows a message that came before the window
+    Q_INVOKABLE void tintTitleBar(const QColor& back, const QColor& text);  // Windows 11; older ones keep their own
     Q_INVOKABLE void attachCanvas(QQuickItem*);     // by the board screen; opens the waiting board. Null: it goes away
     Q_INVOKABLE void showSettings();
     Q_INVOKABLE void showSettingsPage(int page);
@@ -79,6 +80,7 @@ signals:
     void settingsPageChanged();
     void loadingChanged();
     void reducedMotionChanged();
+    void boardLeaves();                    // one frame before it is closed
     void darkChanged();
     void folderChanged();
     void boardPresetsChanged();

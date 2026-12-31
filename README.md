@@ -1,4 +1,4 @@
-# Whiteboard
+# Veya
 
 A lightweight, local-first whiteboard for Windows with pressure-sensitive ink, written in C++ with Qt 6. Free software under the GNU General Public License, version 3 (see `LICENSE`).
 
@@ -32,14 +32,14 @@ Run these in PowerShell, in the project folder.
 3. Start it:
 
    ```powershell
-   tools\dev.cmd build\release\bin\Whiteboard.exe
+   tools\dev.cmd build\release\bin\Veya.exe
    ```
 
 After changing code, repeat the build command in step 2 and then step 3. Close the app before building, or the program file cannot be replaced.
 
 - Start the program through `tools\dev.cmd`. With a double-click it does not find the Qt libraries.
 - Leave `-DWB_REAL=all` in. Without it, the app is built from stand-ins that save nothing.
-- The app uses your real settings and the boards in `Documents\Whiteboards`, the same as an installed copy.
+- The app uses your real settings and the boards in `Documents\Veya`, the same as an installed copy.
 
 ## Building the installer
 
@@ -53,13 +53,13 @@ This replaces the results of the last run in `dist`:
 
 | Result | What it is |
 |---|---|
-| `dist\Whiteboard-Setup.exe` | the setup file, the only one to pass on |
-| `dist\app\` | the finished program with everything it needs; `Whiteboard.exe` in it starts with a double-click |
+| `dist\Veya-Setup.exe` | the setup file, the only one to pass on |
+| `dist\app\` | the finished program with everything it needs; `Veya.exe` in it starts with a double-click |
 | `dist\app-files.txt` | list of the files and their sizes |
 
 Add `-Clean` to build from the beginning, or `-Jobs 8` to use more processor threads (the default is 3).
 
-The setup file installs for one user or, with the portable option, into any folder without touching the rest of the computer. To update an installed copy, close Whiteboard and run the newer setup file. Boards and settings stay. The setup file is not signed, so Windows may show a warning on other computers.
+The setup file installs for one user or, with the portable option, into any folder without touching the rest of the computer. To update an installed copy, close Veya and run the newer setup file. Boards and settings stay. The setup file is not signed, so Windows may show a warning on other computers.
 
 For a new version, change `WB_APP_VERSION` in `cmake/Branding.cmake` before building. The app's name, file extension and icon are set there too.
 
@@ -72,10 +72,10 @@ tools\dev.cmd ctest --test-dir build\release -j 4 --output-on-failure
 
 The first command also builds the test programs. Tests named `speed` only mean something when nothing else runs. Do not move the mouse or pen during `input_test_windows_pen`.
 
-To test the setup file: `powershell -ExecutionPolicy Bypass -File tests\installer\run.ps1`. It installs and removes a real copy, and does nothing if Whiteboard is already installed for you.
+To test the setup file: `powershell -ExecutionPolicy Bypass -File tests\installer\run.ps1`. It installs and removes a real copy, and does nothing if Veya is already installed for you.
 
 ## More
 
-- Boards are single `.wboard` files in `Documents\Whiteboards` (can be changed in the settings), saved after every action.
+- Boards are single `.wboard` files in `Documents\Veya` (can be changed in the settings), saved after every action.
 - `THIRD_PARTY.md` lists the parts from others and their licences.
 - `phases/README.md` describes how the project is divided, `phases/CONTRACTS.md` how the parts work together.

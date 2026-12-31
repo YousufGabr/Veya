@@ -1,6 +1,6 @@
 # Third-party parts
 
-Whiteboard is free software under the GNU General Public License, version 3 (`LICENSE`). It contains:
+Veya is free software under the GNU General Public License, version 3 (`LICENSE`). It contains:
 
 | Part | Used for | Licence |
 |---|---|---|

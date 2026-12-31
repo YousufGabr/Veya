@@ -38,7 +38,7 @@ Column {
             Accessible.checked: isChosen
             onClicked: root.picked(index)
             onActiveFocusChanged: if (activeFocus) list.positionViewAtIndex(index, ListView.Contain)
-            Rectangle { z: -1; anchors.fill: parent; radius: 6; color: Theme.accentSoft; visible: row.isChosen }
+            Rectangle { z: -1; anchors.fill: parent; radius: Theme.smallRadius; color: Theme.accentSoft; opacity: row.isChosen ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Theme.fast } } }
             Icon { visible: row.isChosen; name: "check"; size: 16; color: Theme.accent; x: 10; anchors.verticalCenter: parent.verticalCenter }
             Text {
                 x: 34; width: parent.width - x - (standard.visible ? standard.width + 24 : 12)

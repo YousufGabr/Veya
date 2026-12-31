@@ -50,7 +50,7 @@ public:
     explicit TestLibrary(IBoardLibrary& r) : real(r) {
         connect(&r, &IBoardLibrary::changed, this, &IBoardLibrary::changed);
     }
-    QString folder() const override { return QStringLiteral("C:/Users/Someone/Documents/Whiteboards"); }
+    QString folder() const override { return QStringLiteral("C:/Users/Someone/Documents/Veya"); }
     QVector<BoardInfo> boards() const override {
         auto v = real.boards();
         for (auto& b : v) if (dates.contains(b.id)) b.modified = dates.value(b.id);
@@ -219,9 +219,10 @@ struct UiTest {
         qInstallMessageHandler(g_previous);
     }
 
-    void start(QSize size) {
+    void start(QSize size, QVariantMap more = {}) {
         engine = std::make_unique<QQmlApplicationEngine>();
-        engine->setInitialProperties({{QStringLiteral("visible"), false}});
+        more[QStringLiteral("visible")] = false;
+        engine->setInitialProperties(more);
         engine->load(QUrl(QStringLiteral("qrc:/wb/ui/Main.qml")));
         if (engine->rootObjects().isEmpty()) qFatal("Main.qml does not load");
         window = qobject_cast<QQuickWindow*>(engine->rootObjects().first());
@@ -303,7 +304,7 @@ struct UiTest {
     }
 
     // ---- doing
-    void settle(int ms = 220) { QTest::qWait(ms); }        // longer than any animation
+    void settle(int ms = 380) { QTest::qWait(ms); }        // longer than any animation
     void clickAt(QPointF p, Qt::MouseButton b = Qt::LeftButton) {
         QTest::mouseMove(window, p.toPoint());
         QTest::mouseClick(window, b, {}, p.toPoint());

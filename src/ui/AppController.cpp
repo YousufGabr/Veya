@@ -11,6 +11,7 @@
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <qt_windows.h>
+#include <dwmapi.h>
 
 namespace wb {
 AppController::AppController(Services& s, WindowEvents& e, BoardController& b)
@@ -79,6 +80,17 @@ void AppController::attachWindow(QQuickWindow* w) {
         if (m_maximized && w->isVisible()) w->showMaximized();
     }
     if (!m_early.isEmpty()) QTimer::singleShot(0, this, [this] { say(std::exchange(m_early, {})); });
+}
+
+void AppController::tintTitleBar(const QColor& back, const QColor& text) {
+    if (!m_window || !m_window->handle()) return;
+    const HWND h = reinterpret_cast<HWND>(m_window->winId());
+    const auto set = [h](DWORD what, const QColor& c) {
+        const COLORREF v = RGB(c.red(), c.green(), c.blue());
+        DwmSetWindowAttribute(h, what, &v, sizeof v);
+    };
+    set(35 /* DWMWA_CAPTION_COLOR */, back);
+    set(36 /* DWMWA_TEXT_COLOR */, text);
 }
 
 // Saved as "x y width height" and "maximized". Without a saved place, or if its screen is gone: in the middle.
@@ -355,9 +367,18 @@ void AppController::showHome() {
     m_board.takeThumbnail([this] { finishLeaving(); });
 }
 void AppController::finishLeaving() {
-    m_leaving = false;
-    m_board.end();
-    setScreen(QStringLiteral("home"));
+    const auto leave = [this] {
+        if (!m_leaving) return;
+        m_leaving = false;
+        m_board.end();
+        setScreen(QStringLiteral("home"));
+    };
+    if (m_reducedMotion || m_closingWindow || !m_window || !m_window->isExposed()) { leave(); return; }
+    // The interface keeps a picture of the board, which fades away after the board is closed. That takes one frame.
+    emit boardLeaves();
+    connect(m_window, &QQuickWindow::frameSwapped, this, leave, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    QTimer::singleShot(100, this, leave);
+    m_window->update();
 }
 void AppController::leaveAnyway() {
     m_board.end();

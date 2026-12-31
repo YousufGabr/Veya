@@ -21,7 +21,7 @@ Column {
             title: qsTr("Backgrounds")
             presets: Prefs.backgroundPresets
             sample: Rectangle {
-                radius: 6
+                radius: 7
                 color: preset.background
                 border { width: 1; color: Theme.line }
                 WLabel {
@@ -39,7 +39,7 @@ Column {
             title: qsTr("Pens")
             presets: Prefs.penPresets
             sample: Rectangle {
-                radius: 6
+                radius: 7
                 color: Theme.page
                 border { width: 1; color: Theme.line }
                 Row {

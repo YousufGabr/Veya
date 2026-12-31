@@ -8,6 +8,7 @@ Column {
     property string shown: "notices"
     spacing: 12
     PageTitle { text: qsTr("About"); bottomPadding: 0 }
+    BrandMark { height: 72 }
     WLabel { text: qsTr("%1, version %2").arg(App.name).arg(App.version); font.weight: Font.DemiBold }
     WLabel { width: parent.width; text: qsTr("Free software under the GNU General Public License, version 3. You may use, change and share it under the terms of that licence. It comes without any warranty.") }
     WSegments {

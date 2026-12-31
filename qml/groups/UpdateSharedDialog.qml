@@ -120,11 +120,10 @@ WDialog {
         width: parent.width
         spacing: 10
         WLabel { width: parent.width; text: Cloud.transferLabel || qsTr("Updating…") }
-        Rectangle {
-            width: parent.width; height: 6; radius: 3; color: Theme.line
+        WProgress {
+            width: parent.width; value: Cloud.transferProgress
             Accessible.role: Accessible.ProgressBar
             Accessible.name: qsTr("Upload progress: %1%").arg(Math.round(Cloud.transferProgress * 100))
-            Rectangle { width: parent.width * Cloud.transferProgress; height: 6; radius: 3; color: Theme.accent }
         }
     }
 

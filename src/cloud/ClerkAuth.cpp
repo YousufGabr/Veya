@@ -320,7 +320,7 @@ void ClerkAuth::processCallbackRequest(QTcpSocket* socket, const QByteArray& raw
         m_signingIn = false;
         sendHtmlResponse(socket, 400, QByteArrayLiteral("Bad Request"),
                          buildConfirmationPage(QStringLiteral("Sign-in Failed"),
-                                               QStringLiteral("Security state verification failed. Please retry from Whiteboard.")));
+                                               QStringLiteral("Security state verification failed. Please retry from Veya.")));
         emit signInFailed({CloudErrorCode::Unauthorized, QStringLiteral("OAuth state mismatch.")});
         return;
     }
@@ -335,7 +335,7 @@ void ClerkAuth::processCallbackRequest(QTcpSocket* socket, const QByteArray& raw
     }
 
     sendHtmlResponse(socket, 200, QByteArrayLiteral("OK"),
-                     buildConfirmationPage(QStringLiteral("Signed in to Whiteboard"),
+                     buildConfirmationPage(QStringLiteral("Signed in to Veya"),
                                            QStringLiteral("Authentication succeeded. You can close this window and return to the app.")));
 
     exchangeAuthorizationCode(code, redirectUri, verifier);

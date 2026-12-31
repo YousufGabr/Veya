@@ -22,11 +22,17 @@ T.Popup {
     T.Overlay.modal: Rectangle {
         property bool blocksCanvas: true
         color: Theme.shade
-        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        Behavior on opacity { NumberAnimation { duration: Theme.normal } }
     }
-    background: Panel { Accessible.role: Accessible.Dialog; Accessible.name: d.title }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.fast } }
+    background: Panel { radius: 24; Accessible.role: Accessible.Dialog; Accessible.name: d.title }
+    enter: Transition { ParallelAnimation {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal }
+        NumberAnimation { property: "scale"; from: 0.92; to: 1; duration: Theme.slow; easing.type: Easing.OutBack; easing.overshoot: 0.9 }
+    } }
+    exit: Transition { ParallelAnimation {
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.fast }
+        NumberAnimation { property: "scale"; from: 1; to: 0.97; duration: Theme.fast; easing.type: Easing.InCubic }
+    } }
     contentItem: Item {
         Text {
             id: head

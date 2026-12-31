@@ -27,7 +27,7 @@ Column {
         visible: App.folderProgress >= 0
         width: parent.width; topPadding: 10; spacing: 6
         WLabel { subtle: true; text: qsTr("Moving the boards…") }
-        Rectangle { width: parent.width; height: 6; radius: 3; color: Theme.line; Rectangle { height: 6; radius: 3; color: Theme.accent; width: parent.width * Math.max(0, App.folderProgress) } }
+        WProgress { width: parent.width; value: Math.max(0, App.folderProgress) }
     }
     SettingRow {
         title: qsTr("Line thickness when resizing")

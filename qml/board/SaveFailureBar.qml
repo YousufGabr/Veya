@@ -10,11 +10,11 @@ Rectangle {
     property FilePicker files
     objectName: "saveFailure"
     visible: Board.saveState === "failing"
-    height: Math.max(48, text.implicitHeight + 16); radius: Theme.radius
+    height: Math.max(48, text.implicitHeight + 16); radius: Math.min(height / 2, Theme.radius + 4)
     color: Theme.danger
     Accessible.role: Accessible.AlertMessage
     Accessible.name: text.text
-    Icon { id: icon; name: "warning"; color: Theme.dangerText; anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter } }
+    Icon { id: icon; name: "warning"; color: Theme.dangerText; anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter } }
     Text {
         id: text
         anchors { left: icon.right; right: copy.left; margins: 12; verticalCenter: parent.verticalCenter }
@@ -27,6 +27,6 @@ Rectangle {
         objectName: "saveCopy"
         anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
         text: qsTr("Save a copy elsewhere…")
-        onClicked: bar.files.saveFile(qsTr("Save a copy"), qsTr("Whiteboard (*.%1)").arg(App.extension), App.suggestedCopy(), App.extension, u => App.saveCopy(u[0]))
+        onClicked: bar.files.saveFile(qsTr("Save a copy"), qsTr("Veya board (*.%1)").arg(App.extension), App.suggestedCopy(), App.extension, u => App.saveCopy(u[0]))
     }
 }

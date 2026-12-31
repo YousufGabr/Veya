@@ -9,6 +9,7 @@ Item {
     id: view
     objectName: "groupsView"
     readonly property bool narrow: width < 760
+    property Reveal reveal: Reveal {}
 
     // Signed-out empty state
     Column {
@@ -17,6 +18,8 @@ Item {
         anchors.centerIn: parent
         width: Math.min(440, parent.width - 48)
         spacing: 14
+        opacity: view.reveal.part(60)
+        transform: Translate { y: (1 - view.reveal.part(60)) * 22 }
 
         Icon {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -57,6 +60,7 @@ Item {
             id: actionBar
             anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 32; rightMargin: 32; topMargin: 12 }
             height: Theme.field
+            opacity: view.reveal.part(0)
 
             WLabel {
                 anchors { left: parent.left; verticalCenter: parent.verticalCenter }
@@ -109,6 +113,10 @@ Item {
 
                 width: grid.cellWidth
                 height: grid.cellHeight
+                readonly property real there: view.reveal.part(50 + Math.min(index, 9) * 28)
+                opacity: there
+                layer.enabled: there < 1
+                transform: Translate { y: (1 - cell.there) * 22 }
 
                 T.AbstractButton {
                     id: card
@@ -120,13 +128,9 @@ Item {
                     Accessible.name: qsTr("%1, %2 members, %3 boards").arg(cell.name).arg(cell.memberCount).arg(cell.boardCount)
                     onClicked: Cloud.openGroup(cell.groupId)
 
-                    background: Rectangle {
-                        radius: Theme.radius
-                        color: Theme.surface
-                        border { width: card.hovered ? 1.5 : 1; color: card.hovered ? Theme.accent : Theme.line }
-                        Behavior on border.color { ColorAnimation { duration: Theme.fast } }
-                        FocusRing { visible: card.visualFocus }
-                    }
+                    scale: down ? 0.985 : hovered ? 1.012 : 1
+                    Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+                    background: CardGround { lit: card.hovered; FocusRing { visible: card.visualFocus } }
 
                     contentItem: Item {
                         anchors { fill: parent; margins: 16 }

@@ -76,7 +76,7 @@ Column {
     Rectangle {
         id: field
         objectName: "colorField"
-        width: parent.width; height: 96; radius: 6
+        width: parent.width; height: 96; radius: Theme.smallRadius
         gradient: Gradient {
             orientation: Gradient.Horizontal
             GradientStop { position: 0; color: "white" }
@@ -87,7 +87,7 @@ Column {
         Accessible.name: qsTr("Saturation and brightness, use the arrow keys")
         Accessible.focusable: true
         Rectangle {
-            anchors.fill: parent; radius: 6
+            anchors.fill: parent; radius: Theme.smallRadius
             gradient: Gradient {
                 GradientStop { position: 0; color: "#00000000" }
                 GradientStop { position: 1; color: "#ff000000" }
@@ -160,7 +160,7 @@ Column {
             color: Qt.hsva(root.hue, 1, 1, 1)
             border { width: 3; color: "white" }
             Rectangle { anchors.fill: parent; radius: 9; color: "transparent"; border { width: 1; color: "#80000000" } }
-            FocusRing { visible: hueSlider.visualFocus; radius: 11 }
+            FocusRing { visible: hueSlider.visualFocus }
         }
     }
     Row {

@@ -27,6 +27,8 @@ int main(int argc, char** argv) {
             QQmlApplicationEngine engine;
             QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); },
                              Qt::QueuedConnection);
+            // Not when a board is opened from Explorer: that one is wanted at once.
+            engine.setInitialProperties({{QStringLiteral("intro"), app.arguments().size() < 2}});
             engine.load(QUrl(QStringLiteral("qrc:/wb/ui/Main.qml")));
             const QStringList given = app.arguments();
             if (!engine.rootObjects().isEmpty() && given.size() > 1 && services.openFile) services.openFile(given[1]);

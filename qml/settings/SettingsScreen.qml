@@ -17,13 +17,22 @@ FocusScope {
         target: App
         function onSettingsPageChanged() { screen.page = App.settingsPage }
     }
-    Rectangle { anchors.fill: parent; color: Theme.page; property bool blocksCanvas: true }
+    Reveal { id: turn }                   // for the page that comes
+    onPageChanged: turn.enter()
     Keys.onEscapePressed: App.showHome()
     Row {
         id: header
         x: 20; y: 24; height: 40; spacing: 6
         WIconButton { objectName: "settingsBack"; iconName: "back"; hint: qsTr("Back"); onClicked: App.showHome() }
         Text { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Settings"); color: Theme.text; font { pixelSize: Theme.pageFont; weight: Font.DemiBold } Accessible.role: Accessible.Heading; Accessible.name: text }
+    }
+    Rectangle {                           // glides to the chosen page
+        property real place: screen.page
+        Behavior on place { NumberAnimation { duration: Theme.slow; easing.type: Easing.OutCubic } }
+        x: nav.x; y: nav.y + place * 44
+        width: nav.width; height: 40; radius: 20
+        color: Theme.accentSoft
+        border { width: 1; color: Theme.accent }
     }
     Column {
         id: nav
@@ -45,7 +54,8 @@ FocusScope {
                 Accessible.checkable: true
                 Accessible.checked: screen.page === index
                 onClicked: screen.page = index
-                Rectangle { z: -1; anchors.fill: parent; radius: 6; color: Theme.accentSoft; visible: screen.page === entry.index }
+                plain: screen.page === entry.index
+                rounding: 20
             }
         }
     }
@@ -64,6 +74,8 @@ FocusScope {
                 id: loader
                 x: 28; y: 24
                 width: Math.min(720, flick.width - 56)
+                opacity: turn.part(0)
+                transform: Translate { y: (1 - turn.part(0)) * 16 }
                 source: screen.pages[screen.page].file
                 onLoaded: flick.contentY = 0
             }

@@ -9,6 +9,7 @@ struct Paths {
     QString data;            // backups, rescued boards, index: local app data, or Data\ in a portable copy
     QString defaultFolder;   // boards, unless the user chose another folder
     bool portable = false;
+    QString oldFolder;       // the default folder of earlier versions; its boards move to the present one
 
     static Paths detect(const QString& programFolder);   // creates nothing
     static Paths portableIn(const QString& programFolder);

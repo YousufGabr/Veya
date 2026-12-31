@@ -19,7 +19,7 @@ Panel {
         { id: "insert", icon: "insert", hint: qsTr("Insert"), uses: [] }]
     readonly property int penWidth: 34
     readonly property int pens: Board.pens.count
-    readonly property real space: available - 16
+    readonly property real space: available - 24
     readonly property real fixed: 2 * Theme.cell + 2 * 13
     readonly property bool complete: fixed + pens * penWidth + 6 * Theme.cell <= space
     readonly property real room: space - fixed - (complete ? 0 : Theme.cell)
@@ -27,7 +27,7 @@ Panel {
     readonly property bool showAdd: room - pens * penWidth >= Theme.cell
     readonly property int shownTools: Math.max(0, Math.min(5, Math.floor((room - pens * penWidth - Theme.cell) / Theme.cell)))
 
-    width: row.width + 16; height: 56
+    width: row.width + 24; height: 56
     Accessible.role: Accessible.ToolBar
     Accessible.name: qsTr("Tools")
 
@@ -86,7 +86,7 @@ Panel {
 
     Row {
         id: row
-        x: 8; height: parent.height
+        x: 12; height: parent.height
         ToolButton {
             objectName: "tool-select"
             iconName: "select"; hint: qsTr("Select"); shortcut: App.shortcut("select")
@@ -110,19 +110,19 @@ Panel {
             clip: true
             // Stands in the bar like the pens.
             background: Item {
-                Rectangle {
+                ActiveSpot {
                     anchors { fill: parent; topMargin: 8; bottomMargin: 8; leftMargin: 1; rightMargin: 1 }
-                    radius: Theme.smallRadius
-                    color: eraser.active ? Theme.accentSoft : eraser.hovered ? Theme.hover : "transparent"
-                    FocusRing { visible: eraser.visualFocus; anchors.margins: 0 }
+                    radius: 14
+                    active: eraser.active; hovered: eraser.hovered; down: eraser.down
+                    FocusRing { visible: eraser.visualFocus; anchors.margins: 0; radius: 14 }
                 }
                 Image {
-                    x: 6; y: eraser.active ? 8 : 17
+                    x: 6; y: eraser.active ? 8 : eraser.hovered ? 14 : 17
                     width: 28; height: 48
                     sourceSize: Qt.size(28, 48)
                     source: Prefs.eraseMode === 1 ? "image://wbicon/eraser-body-object/000000" : "image://wbicon/eraser-body/000000"
                     Accessible.ignored: true
-                    Behavior on y { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+                    Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutBack } }
                 }
             }
             onClicked: if (active && Board.clickTool() === "erase") eraserPopup.toggle(eraser); else Board.useTool("erase")

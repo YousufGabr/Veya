@@ -2,6 +2,7 @@
 #include "CloudController.h"
 #include "ExportController.h"
 #include "Images.h"
+#include "FlowLine.h"
 #include "SettingsController.h"
 #include <QQmlEngine>
 
@@ -43,6 +44,7 @@ void installUi(Services& s) {
         qmlRegisterSingletonType<AppController>(uri, 1, 0, "App", single<&Ui::app>);
         qmlRegisterSingletonType<CloudController>(uri, 1, 0, "Cloud", single<&Ui::cloud>);
         qmlRegisterType<PenPreview>(uri, 1, 0, "PenPreview");
+        qmlRegisterType<FlowLine>(uri, 1, 0, "FlowLine");
         qmlRegisterAnonymousType<PenList>(uri, 1);
         qmlRegisterAnonymousType<PresetList>(uri, 1);
         qmlRegisterAnonymousType<BoardsModel>(uri, 1);

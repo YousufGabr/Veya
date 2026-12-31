@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Templates as T
 import ".."
 
-// A square button with an icon only. "hint" is its name for screen readers too.
+// A round button with an icon only. "hint" is its name for screen readers too.
 T.Button {
     id: b
     property string iconName
@@ -25,13 +25,10 @@ T.Button {
             anchors.centerIn: parent
             name: b.iconName
             color: !b.enabled ? Theme.disabled : b.active ? Theme.accent : b.iconColor
+            scale: b.down ? 0.86 : b.hovered && b.enabled ? 1.08 : 1
+            Behavior on scale { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
         }
     }
-    background: Rectangle {
-        radius: Theme.smallRadius
-        color: b.active ? Theme.accentSoft : b.down ? Theme.pressed : b.hovered ? Theme.hover : "transparent"
-        Behavior on color { ColorAnimation { duration: Theme.fast } }
-        FocusRing { visible: b.visualFocus }
-    }
+    background: ActiveSpot { active: b.active; hovered: b.hovered; down: b.down; focused: b.visualFocus }
     WTip { visible: b.hint && b.hovered && !b.down; text: b.shortcut ? b.hint + "  (" + b.shortcut + ")" : b.hint }
 }

@@ -13,15 +13,26 @@ T.Switch {
     Accessible.checked: checked
     indicator: Rectangle {
         y: 2; width: 44; height: 24; radius: 12
-        color: s.checked ? Theme.accent : Theme.surface
-        border { width: s.checked ? 0 : 1; color: Theme.fieldLine }
-        Behavior on color { ColorAnimation { duration: Theme.fast } }
+        color: Theme.surface
+        border { width: 1; color: Theme.fieldLine }
         Rectangle {
-            x: s.checked ? 23 : 4; y: s.checked ? 3 : 4
-            width: s.checked ? 18 : 16; height: width; radius: 9
-            color: s.checked ? Theme.accentText : Theme.subtle
-            Behavior on x { NumberAnimation { duration: Theme.fast } }
+            anchors.fill: parent
+            radius: 12
+            gradient: FlowGradient {}
+            opacity: s.checked ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.normal } }
         }
-        FocusRing { visible: s.visualFocus; radius: 14 }
+        Rectangle {
+            readonly property real size: s.checked ? 18 : 14
+            x: s.checked ? 44 - 3 - width : 5
+            y: (24 - height) / 2
+            width: size + (s.down ? 5 : 0); height: size; radius: height / 2      // stretches while it is held
+            color: s.checked ? Theme.flowText : Theme.subtle
+            Behavior on x { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+            Behavior on width { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+            Behavior on height { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+            Behavior on color { ColorAnimation { duration: Theme.normal } }
+        }
+        FocusRing { visible: s.visualFocus }
     }
 }

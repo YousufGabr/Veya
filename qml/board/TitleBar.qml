@@ -290,7 +290,7 @@ Panel {
                     previewLikers.toggle(previewLikeCountBtn)
                 }
                 background: Rectangle {
-                    radius: 6
+                    radius: height / 2
                     color: previewLikeCountBtn.down ? Theme.pressed : previewLikeCountBtn.hovered ? Theme.hover : "transparent"
                     FocusRing { visible: previewLikeCountBtn.visualFocus }
                 }

@@ -32,6 +32,7 @@ Column {
                     radius: Theme.smallRadius
                     color: Theme.surface
                     border { width: card.checked ? 2 : 1; color: card.checked || card.hovered ? Theme.accent : Theme.line }
+                    Behavior on border.color { ColorAnimation { duration: Theme.fast } }
                     FocusRing { visible: card.visualFocus }
                 }
                 contentItem: Item {

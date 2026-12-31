@@ -30,20 +30,15 @@ T.AbstractButton {
     Accessible.name: qsTr("%2, %1").arg(modified).arg(title)
     onClicked: App.openBoard(boardId)
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: card.menu(dots) }
-    background: Rectangle {
-        radius: Theme.radius
-        color: Theme.surface
-        border { width: card.selected ? 2 : 1; color: card.selected || card.hovered ? Theme.accent : Theme.line }
-        Behavior on border.color { ColorAnimation { duration: Theme.fast } }
-    }
+    scale: down ? 0.985 : hovered ? 1.012 : 1
+    Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
+    background: CardGround { lit: card.hovered; chosen: card.selected }
     contentItem: Item {
-        Item {
+        Thumb {
             id: thumb
             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
             height: parent.height - 68
-            Rectangle { anchors.fill: parent; radius: Theme.smallRadius; color: Theme.page }
-            Icon { anchors.centerIn: parent; visible: image.status !== Image.Ready; name: "board"; size: 40; color: Theme.faint }
-            Image { id: image; anchors.fill: parent; source: card.thumbnail; asynchronous: true; fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true }
+            source: card.thumbnail
         }
         Text {
             visible: !card.renaming
@@ -56,7 +51,7 @@ T.AbstractButton {
             objectName: "renameField"
             visible: card.renaming
             anchors { left: parent.left; right: dots.left; top: thumb.bottom; leftMargin: 8; topMargin: 2; rightMargin: 4 }
-            height: 30; leftPadding: 6
+            height: 30; leftPadding: 10
             name: qsTr("New title")
             maximumLength: 120
             Keys.onReturnPressed: card.finish(true)       // not passed on: the grid would open the board

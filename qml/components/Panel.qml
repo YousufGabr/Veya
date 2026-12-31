@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import ".."
 
-// A rounded surface with a soft shadow that keeps presses away from the canvas.
+// A rounded surface with a soft shadow that keeps presses away from the canvas. Bars are rounded completely.
 Item {
     property bool blocksCanvas: true
     property alias color: surface.color
@@ -11,14 +11,14 @@ Item {
     RectangularShadow {
         anchors.fill: surface
         radius: surface.radius
-        offset.y: 3
-        blur: 20
+        offset.y: 6
+        blur: 28
         color: Theme.shadow
     }
     Rectangle {
         id: surface
         anchors.fill: parent
-        radius: Theme.radius
+        radius: height < 80 ? height / 2 : Theme.radius
         color: Theme.surface
         border { width: 1; color: Theme.line }
     }

@@ -4,6 +4,8 @@ import ".."
 
 T.AbstractButton {
     id: b
+    property bool plain                   // something else marks it
+    property real rounding: Theme.smallRadius
     property string iconName
     property string detail
     property bool danger
@@ -20,14 +22,16 @@ T.AbstractButton {
             id: row
             anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
             spacing: 10
+            transform: Translate { x: b.hovered && b.enabled ? 2 : 0; Behavior on x { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } } }
             Icon { visible: b.iconName; name: b.iconName; size: 18; color: b.danger ? Theme.danger : Theme.text; anchors.verticalCenter: parent.verticalCenter }
             Text { text: b.text; font: b.font; color: !b.enabled ? Theme.disabled : b.danger ? Theme.danger : Theme.text; anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText }
         }
         Text { id: side; text: b.detail; font.pixelSize: Theme.smallFont; color: Theme.subtle; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } }
     }
     background: Rectangle {
-        radius: 6
-        color: b.down ? Theme.pressed : b.hovered ? Theme.hover : "transparent"
+        radius: b.rounding
+        color: b.plain ? "transparent" : b.down ? Theme.pressed : b.hovered ? Theme.hover : "transparent"
+        Behavior on color { ColorAnimation { duration: Theme.fast } }
         FocusRing { visible: b.visualFocus }
     }
 }

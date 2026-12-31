@@ -28,18 +28,18 @@ T.AbstractButton {
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: b.menu() }
     // The pens stand in the bar: its lower edge hides their ends.
     background: Item {
-        Rectangle {
+        ActiveSpot {
             anchors { fill: parent; topMargin: 8; bottomMargin: 8; leftMargin: 1; rightMargin: 1 }
-            radius: Theme.smallRadius
-            color: b.active ? Theme.accentSoft : b.hovered ? Theme.hover : "transparent"
-            FocusRing { visible: b.visualFocus; anchors.margins: 0 }
+            radius: 14
+            active: b.active; hovered: b.hovered; down: b.down
+            FocusRing { visible: b.visualFocus; anchors.margins: 0; radius: 14 }
         }
         PenIcon {
             x: 3
-            y: b.active ? 8 : b.current ? 14 : 19
+            y: b.active ? 8 : b.current ? 14 : b.hovered ? 16 : 19
             texture: b.texture
             penColor: b.penColor
-            Behavior on y { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
+            Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutBack } }
         }
     }
     DeviceMarks { mouse: b.mouseOn; pen: b.penOn; anchors { right: parent.right; top: parent.top; topMargin: 1 } }

@@ -17,8 +17,10 @@ Paths Paths::detect(const QString& programFolder) {
     p.settingsFile = normalized(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)) + QStringLiteral("/settings.json");
     p.data = normalized(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
     // Qt's test mode does not redirect the documents folder.
-    p.defaultFolder = QStandardPaths::isTestModeEnabled() ? p.data + QStringLiteral("/Boards")
-        : normalized(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)) + QStringLiteral("/" WB_APP_NAME "s");
+    if (QStandardPaths::isTestModeEnabled()) { p.defaultFolder = p.data + QStringLiteral("/Boards"); return p; }
+    const QString documents = normalized(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+    p.defaultFolder = documents + QStringLiteral("/" WB_FOLDER_NAME);
+    p.oldFolder = documents + QStringLiteral("/" WB_OLD_FOLDER_NAME);
     return p;
 }
 

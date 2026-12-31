@@ -6,7 +6,12 @@
   #error Build this with packaging\package.ps1
 #endif
 #include Branding
-#define ExeName "Whiteboard.exe"
+#define ExeName AppName + ".exe"
+; What the app was called before. An update removes the program file and the icons with this name.
+#ifndef OldAppName
+  #define OldAppName "Whiteboard"
+#endif
+#define OldExeName OldAppName + ".exe"
 #define FileType AppId + ".Board"
 ; Identifies the app to updates and must never change, not even when the app gets another name.
 #ifndef SetupId
@@ -19,7 +24,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}
-OutputBaseFilename={#AppId}-Setup
+OutputBaseFilename={#AppName}-Setup
 SetupIconFile={#AppIcon}
 UninstallDisplayIcon={app}\{#ExeName}
 PrivilegesRequired=lowest
@@ -51,6 +56,9 @@ Type: filesandordirs; Name: "{app}\qml"; Check: IsUpdate
 Type: filesandordirs; Name: "{app}\plugins"; Check: IsUpdate
 Type: filesandordirs; Name: "{app}\licenses"; Check: IsUpdate
 Type: files; Name: "{app}\Qt6*.dll"; Check: IsUpdate
+Type: files; Name: "{app}\{#OldExeName}"; Check: IsUpdate
+Type: files; Name: "{autoprograms}\{#OldAppName}.lnk"; Check: IsUpdate and not IsPortable
+Type: files; Name: "{autodesktop}\{#OldAppName}.lnk"; Check: IsUpdate and not IsPortable
 
 [Files]
 Source: "{#AppFiles}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -86,27 +94,43 @@ begin
   Result := Updating;
 end;
 
+// The app, under its present or its earlier name.
+function HasApp(const Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + '{#ExeName}') or FileExists(AddBackslash(Dir) + '{#OldExeName}');
+end;
+
 // The program file cannot be opened for writing while the program runs.
-function IsRunning(const Dir: String): Boolean;
+function IsInUse(const FileName: String): Boolean;
 var
   F: TFileStream;
 begin
   Result := False;
-  if not FileExists(AddBackslash(Dir) + '{#ExeName}') then Exit;
+  if not FileExists(FileName) then Exit;
   try
-    F := TFileStream.Create(AddBackslash(Dir) + '{#ExeName}', fmOpenReadWrite or fmShareExclusive);
+    F := TFileStream.Create(FileName, fmOpenReadWrite or fmShareExclusive);
     F.Free;
   except
     Result := True;
   end;
 end;
 
+function IsRunning(const Dir: String): Boolean;
+begin
+  Result := IsInUse(AddBackslash(Dir) + '{#ExeName}') or IsInUse(AddBackslash(Dir) + '{#OldExeName}');
+end;
+
 // Asks until the program is closed. False: the user gave up, or nobody can be asked.
 function WaitUntilClosed(const Dir: String): Boolean;
+var
+  Name: String;
 begin
   Result := True;
-  while Result and IsRunning(Dir) do
-    Result := SuppressibleMsgBox('{#AppName} is open. Close it, then try again.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+  while Result and IsRunning(Dir) do begin
+    Name := '{#AppName}';
+    if IsInUse(AddBackslash(Dir) + '{#OldExeName}') then Name := '{#OldAppName}';
+    Result := SuppressibleMsgBox(Name + ' is open. Close it, then try again.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+  end;
 end;
 
 function IsEmptyFolder(const Dir: String): Boolean;
@@ -145,7 +169,7 @@ begin
 
   InstallDir := WizardDirValue;
   Installed := RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + '{#SetupId}' + '}_is1', 'Inno Setup: App Path', Old)
-    and FileExists(AddBackslash(Old) + '{#ExeName}');
+    and HasApp(Old);
   if ExpandConstant('{param:DIR|}') <> '' then
     PortableDir := WizardDirValue
   else if FileExists(ExpandConstant('{src}\portable.ini')) then
@@ -174,7 +198,7 @@ begin
     if Problem <> '' then begin
       SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
       Result := False;
-    end else if not FileExists(AddBackslash(Dir) + '{#ExeName}') and not IsEmptyFolder(Dir) then
+    end else if not HasApp(Dir) and not IsEmptyFolder(Dir) then
       Result := SuppressibleMsgBox('This folder already contains other files:'#13#10#13#10 + Dir + #13#10#13#10'Put {#AppName} there anyway?',
         mbConfirmation, MB_YESNO, IDYES) = IDYES;
   end;
@@ -188,7 +212,7 @@ begin
   Result := FolderProblem(Dir);
   if (Result = '') and not WaitUntilClosed(Dir) then
     Result := '{#AppName} is still open, so nothing was changed. Close it and start the setup again.';
-  Updating := FileExists(AddBackslash(Dir) + '{#ExeName}');
+  Updating := HasApp(Dir);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

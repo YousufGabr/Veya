@@ -66,6 +66,7 @@ if(EXISTS ${WB_ICON})
 endif()
 target_link_libraries(Whiteboard PRIVATE wb_all Qt6::Quick)
 wb_options(Whiteboard)
+set_target_properties(Whiteboard PROPERTIES OUTPUT_NAME ${WB_APP_NAME})
 
 if(WB_TESTS)
   enable_testing()
