@@ -87,8 +87,9 @@ QSGNode* FlowLine::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         const QPointF p = at(s), along = at(std::min(all, s + 1.5)) - at(std::max(0.0, s - 1.5));
         const double l = std::max(1e-6, std::hypot(along.x(), along.y()));
         const QPointF n(-along.y() / l, along.x() / l);
-        const auto taper = [](double x, double over) { return over <= 0 ? 1.0 : std::sqrt(std::clamp(x / over, 0.0, 1.0)); };
-        const double half = m_thickness / 2 * taper(s - a, m_tail) * taper(b - s, m_head);
+        // Pointed, and without a corner where the full width is reached; reveal.frag does the same.
+        const auto taper = [](double x, double over) { const double t = over <= 0 ? 1 : std::clamp(x / over, 0.0, 1.0); return t * (2 - t); };
+        const double half = m_thickness / 2 * taper(s - a, m_tail) * taper(b + m_past - s, m_head);
         const QColor c = colorAt(all > 0 ? s / all : 0);
         const float strength = float(std::min(1.0, half / feather + 0.15)) * c.alphaF();
         const auto byte = [&](float x) { return uchar(std::lround(x * strength * 255)); };

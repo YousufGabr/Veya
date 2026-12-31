@@ -19,6 +19,11 @@ Column {
         }
     }
     SettingRow {
+        title: qsTr("Startup animation")
+        detail: qsTr("Draws the logo when the app opens. A click or any key skips it.")
+        WSwitch { objectName: "startupAnimation"; name: qsTr("Startup animation"); checked: Prefs.startupAnimation; onToggled: { Prefs.startupAnimation = checked; checked = Qt.binding(() => Prefs.startupAnimation) } }
+    }
+    SettingRow {
         title: qsTr("Folder for boards")
         detail: App.folder
         WButton { objectName: "changeFolder"; iconName: "folder"; text: qsTr("Change…"); enabled: App.folderProgress < 0; onClicked: files.chooseFolder(qsTr("Folder for boards"), v => page.ask(v[0])) }

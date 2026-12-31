@@ -1,5 +1,5 @@
 #version 440
-// Shows a picture from its middle outwards.
+// Shows a picture from the left to the right.
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 color;
 layout(std140, binding = 0) uniform buf {
@@ -9,6 +9,5 @@ layout(std140, binding = 0) uniform buf {
 };
 layout(binding = 1) uniform sampler2D art;
 void main() {
-    float far = abs(qt_TexCoord0.x - 0.5) * 2.0;
-    color = texture(art, qt_TexCoord0) * smoothstep(0.0, 0.45, amount * 1.45 - far) * qt_Opacity;
+    color = texture(art, qt_TexCoord0) * smoothstep(0.0, 0.4, amount * 1.4 - qt_TexCoord0.x) * qt_Opacity;
 }

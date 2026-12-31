@@ -76,7 +76,7 @@ private slots:
         auto& s = *m.services.settings;
         QCOMPARE(s.mouseTool(), ToolId::Select);
         QCOMPARE(s.tabletTool(), ToolId::Draw);
-        QVERIFY(s.scribbleToErase() && !s.exportPattern());
+        QVERIFY(s.scribbleToErase() && s.startupAnimation() && !s.exportPattern());
         QCOMPARE(s.thicknessPolicy(), ThicknessPolicy::HandwritingOnly);
         QCOMPARE(s.penButton1(), PenAction::Select);
         QCOMPARE(s.backgroundPresets().size(), 1);

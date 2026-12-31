@@ -15,6 +15,7 @@ class FlowLine : public QQuickItem {
     Q_PROPERTY(double thickness READ thickness WRITE setThickness NOTIFY changed)
     Q_PROPERTY(double tail READ tail WRITE setTail NOTIFY changed)                 // length over which it gets thinner
     Q_PROPERTY(double head READ head WRITE setHead NOTIFY changed)
+    Q_PROPERTY(double past READ past WRITE setPast NOTIFY changed)                 // how far the point has gone on beyond the end of the curve
     Q_PROPERTY(double length READ length NOTIFY curveChanged)
 public:
     explicit FlowLine(QQuickItem* parent = nullptr) : QQuickItem(parent) { setFlag(ItemHasContents); }
@@ -32,6 +33,8 @@ public:
     void setTail(double v) { set(m_tail, v); }
     double head() const { return m_head; }
     void setHead(double v) { set(m_head, v); }
+    double past() const { return m_past; }
+    void setPast(double v) { set(m_past, v); }
     double length() const { return m_lengths.isEmpty() ? 0 : m_lengths.last(); }
     Q_INVOKABLE QPointF pointAt(double part) const;
 signals:
@@ -46,6 +49,6 @@ private:
     QVector<QColor> m_colors;
     QPolygonF m_points;
     QVector<double> m_lengths;              // from the start to each point
-    double m_from = 0, m_to = 1, m_thickness = 4, m_tail = 60, m_head = 20;
+    double m_from = 0, m_to = 1, m_thickness = 4, m_tail = 60, m_head = 20, m_past = 0;
 };
 }  // namespace wb

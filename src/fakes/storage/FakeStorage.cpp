@@ -172,6 +172,7 @@ public:
     WB_VALUE(bool, scribbleToErase, ScribbleToErase, true)
     WB_VALUE(ScribbleSensitivity, scribbleSensitivity, ScribbleSensitivity, wb::ScribbleSensitivity::Normal)
     WB_VALUE(ThemeMode, theme, Theme, ThemeMode::System)
+    WB_VALUE(bool, startupAnimation, StartupAnimation, true)
     WB_VALUE(bool, exportPattern, ExportPattern, false)
     WB_VALUE(ThicknessPolicy, thicknessPolicy, ThicknessPolicy, wb::ThicknessPolicy::HandwritingOnly)
     WB_VALUE(EraseMode, eraseMode, EraseMode, wb::EraseMode::Normal)

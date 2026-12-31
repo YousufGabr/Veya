@@ -11,10 +11,9 @@ FocusScope {
     property string tab: "boards" // "boards" | "groups"
     readonly property bool narrow: width < 860
     readonly property bool showingGroup: tab === "groups" && Cloud.hasCurrentGroup
-    // The opening animation lets its logo land here and then the name appear beside it.
-    readonly property Item landing: mark
-    property real markShown: 1
-    property real wordShown: 1
+    // The opening animation lets the name of the app land here.
+    readonly property Item landing: brand.mark
+    property real brandShown: 1
     signal stirred()                      // something else shows now, so the backdrop may move
     function enter() { top.enter(); body.enter() }
     function finish() { top.finish(); body.finish() }
@@ -37,21 +36,12 @@ FocusScope {
             Row {
                 anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                 spacing: 22
-                Item {
-                    width: word.x + word.width; height: 40
+                BrandName {
+                    id: brand
+                    objectName: "brand"
+                    height: 42
                     anchors.verticalCenter: parent.verticalCenter
-                    Accessible.role: Accessible.Heading
-                    Accessible.name: "Veya"
-                    BrandMark { id: mark; height: 38; anchors.verticalCenter: parent.verticalCenter; opacity: home.markShown }
-                    Image {
-                        id: word
-                        x: mark.width + 9 - (1 - home.wordShown) * 14; y: 7
-                        width: 72; height: 30
-                        sourceSize: Qt.size(width, height)
-                        source: "image://wbicon/veya-word/" + String(Theme.text).slice(-6)
-                        opacity: home.wordShown
-                        Accessible.ignored: true
-                    }
+                    opacity: home.brandShown
                 }
                 WSegments {
                     id: homeTabs

@@ -270,7 +270,7 @@ private slots:
             auto& s = a.settings;
             s.setMouseTool(ToolId::Arrow); s.setPenButton2(PenAction::Undo); s.setTabletInput(TabletInput::WinTab);
             s.setEraseMode(EraseMode::Object); s.setThicknessPolicy(ThicknessPolicy::Never); s.setEraserSizePx(33.5f);
-            s.setScribbleToErase(false); s.setScribbleSensitivity(ScribbleSensitivity::High); s.setExportPattern(true); s.setTheme(ThemeMode::Dark);
+            s.setScribbleToErase(false); s.setScribbleSensitivity(ScribbleSensitivity::High); s.setExportPattern(true); s.setTheme(ThemeMode::Dark); s.setStartupAnimation(false);
             s.setRecentColors({0xff010203, 0xffaabbcc}); s.setRecentEmoji({QStringLiteral("1f600")});
             s.setTextFormat({{}, QStringLiteral("Arial"), 31, true, false, true, 0xff000000});
             s.setNoteFormat({{}, QStringLiteral("Georgia"), 12, false, true, false, 0xff000000});
@@ -301,7 +301,7 @@ private slots:
         auto& s = a.settings;
         QVERIFY(s.mouseTool() == ToolId::Arrow && s.penButton2() == PenAction::Undo && s.tabletInput() == TabletInput::WinTab);
         QVERIFY(s.eraseMode() == EraseMode::Object && s.thicknessPolicy() == ThicknessPolicy::Never && s.eraserSizePx() == 33.5f);
-        QVERIFY(!s.scribbleToErase() && s.scribbleSensitivity() == ScribbleSensitivity::High && s.exportPattern() && s.theme() == ThemeMode::Dark);
+        QVERIFY(!s.scribbleToErase() && s.scribbleSensitivity() == ScribbleSensitivity::High && s.exportPattern() && s.theme() == ThemeMode::Dark && !s.startupAnimation());
         QCOMPARE(s.recentColors(), (QVector<QRgb>{0xff010203, 0xffaabbcc}));
         QCOMPARE(s.recentEmoji(), QStringList{QStringLiteral("1f600")});
         QCOMPARE(s.defaultBackgroundPreset(), second);

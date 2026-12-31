@@ -6,7 +6,7 @@ import "home"
 
 T.ApplicationWindow {
     id: window
-    property bool intro: false            // set by main.cpp: play the opening animation
+    property bool intro: false            // set by main.cpp: play the opening animation, if the settings allow it
     x: App.windowPlace.x; y: App.windowPlace.y; width: App.windowPlace.width; height: App.windowPlace.height
     minimumWidth: 720; minimumHeight: 480
     visible: true
@@ -15,7 +15,7 @@ T.ApplicationWindow {
     font.pixelSize: Theme.fontSize
     readonly property color captionColor: App.screen === "board" ? Theme.surface : Theme.page
     onCaptionColorChanged: App.tintTitleBar(captionColor, Theme.text)
-    Component.onCompleted: { App.attachWindow(window); App.tintTitleBar(captionColor, Theme.text); home.forceActiveFocus() }
+    Component.onCompleted: { App.attachWindow(window); App.tintTitleBar(captionColor, Theme.text); home.forceActiveFocus(); if (!opening.active) intro = false }
     onClosing: close => { close.accepted = App.mayClose() }
     Connections {
         target: App
@@ -99,7 +99,7 @@ T.ApplicationWindow {
         objectName: "intro"
         z: 9
         anchors.fill: parent
-        active: window.intro && !App.reducedMotion
+        active: window.intro && Prefs.startupAnimation && !App.reducedMotion
         source: "Intro.qml"
         focus: active
         onLoaded: { item.home = home; item.forceActiveFocus() }

@@ -23,7 +23,8 @@ qt_add_resources(wb_ui wb_ui_icons PREFIX /wb/ui/icons BASE ${root}/assets/icons
 file(GLOB brand CONFIGURE_DEPENDS ${root}/assets/brand/*)
 qt_add_resources(wb_ui wb_ui_brand PREFIX /wb/ui/brand BASE ${root}/assets/brand FILES ${brand})
 qt_add_shaders(wb_ui wb_ui_shaders BATCHABLE PREFIX /wb/ui/shaders BASE ${root}/qml/shaders
-               FILES ${root}/qml/shaders/reveal.frag ${root}/qml/shaders/wipe.frag ${root}/qml/shaders/aurora.frag)
+               FILES ${root}/qml/shaders/reveal.frag ${root}/qml/shaders/wipe.frag ${root}/qml/shaders/pen.frag
+                     ${root}/qml/shaders/under.frag ${root}/qml/shaders/aurora.frag)
 file(GLOB notices CONFIGURE_DEPENDS ${root}/third_party/notices/*.txt)
 qt_add_resources(wb_ui wb_ui_notices PREFIX /wb/ui/notices BASE ${root}/third_party/notices FILES ${notices})
 qt_add_resources(wb_ui wb_ui_licence PREFIX /wb/ui BASE ${root} FILES ${root}/LICENSE)
