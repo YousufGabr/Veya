@@ -4,6 +4,7 @@ foreach(n flow problems shortcuts idle access settings cloud_ui live_ui intro)
     target_compile_definitions(ui_${n} PRIVATE WB_REAL_CLOUD)
   endif()
 endforeach()
+wb_add_test(ui_updates SOURCES test_updates.cpp LABELS updates)
 # Every screen, at 100 % and 150 % scaling. The pictures go to tests/ui/screens.
 wb_add_test(ui_screens SOURCES test_screens.cpp UiTest.h LABELS ui)
 if("cloud" IN_LIST _wb_real)

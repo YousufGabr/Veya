@@ -1,0 +1,164 @@
+name: Release Desktop App
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semver version X.Y.Z, e.g. 1.1.0"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as pre-release (keeps /releases/latest on current stable)"
+        required: false
+        default: false
+        type: boolean
+      release_notes:
+        description: "Optional custom release notes (defaults to auto-generated notes)"
+        required: false
+        default: ""
+        type: string
+      run_tests:
+        description: "Run headless unit tests before packaging"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-desktop
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VER: ${{ inputs.version }}
+      PRERELEASE: ${{ inputs.prerelease }}
+      RELEASE_NOTES: ${{ inputs.release_notes }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate version and tag uniqueness
+        run: |
+          $ver = $env:VER.Trim()
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid version '$ver'. Expected semver X.Y.Z (e.g. 1.1.0)."
+          }
+          $tag = "v$ver"
+          git rev-parse -q --verify "refs/tags/$tag" | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Tag '$tag' already exists."
+          }
+
+      - name: Cache build dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            C:\Qt\6.12.1\msvc2022_64
+            third_party\pdfium
+            third_party\clipper2
+            third_party\earcut
+            third_party\emoji
+            .tools\inno
+          key: deps-win-x64-${{ hashFiles('tools/setup.py') }}
+
+      - name: Fetch and verify dependencies
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -I tools/setup.py
+
+      - name: Run headless unit tests
+        if: ${{ inputs.run_tests }}
+        run: |
+          $ver = $env:VER.Trim()
+          cmd.exe /d /s /c "tools\dev.cmd cmake --preset release -B build\ci-tests -DWB_REAL=all -DWB_TESTS=ON -DWB_APP_VERSION=$ver"
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure for tests failed." }
+          cmd.exe /d /s /c "tools\dev.cmd cmake --build build\ci-tests -j 4"
+          if ($LASTEXITCODE -ne 0) { throw "Test build failed." }
+          $env:PATH = "C:\Qt\6.12.1\msvc2022_64\bin;$PWD\third_party\pdfium\bin;$env:PATH"
+          ctest --test-dir build\ci-tests --output-on-failure -L "^(core|storage|cloud|updates)$"
+          if ($LASTEXITCODE -ne 0) { throw "Unit tests failed." }
+
+      - name: Package installer
+        run: |
+          $ver = $env:VER.Trim()
+          powershell -ExecutionPolicy Bypass -File packaging\package.ps1 -Real all -Build build\release -Version $ver -Jobs 4
+
+      - name: Generate SHA256SUMS.txt and latest.json
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          $ver = $env:VER.Trim()
+          $tag = "v$ver"
+          $exeName = "Veya-$ver-Setup.exe"
+          $exePath = Join-Path "dist" $exeName
+          if (-not (Test-Path -LiteralPath $exePath)) {
+            throw "Expected installer not found: $exePath"
+          }
+          $file = Get-Item -LiteralPath $exePath
+          $sha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+          $sumsLine = "$sha256  $exeName`n"
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path "dist").Path "SHA256SUMS.txt"), $sumsLine, $utf8NoBom)
+
+          $isPre = $env:PRERELEASE -eq 'true'
+          if (-not $isPre) {
+            $notes = $env:RELEASE_NOTES.Trim()
+            if (-not $notes) {
+              $notes = "See full release notes on GitHub."
+            }
+            $manifest = [ordered]@{
+              version             = $ver
+              tag                 = $tag
+              publishedAt         = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              notes               = $notes
+              installerUrl        = "https://github.com/$($env:REPO)/releases/download/$tag/$exeName"
+              installerSize       = [int64]$file.Length
+              sha256              = $sha256
+              releaseUrl          = "https://github.com/$($env:REPO)/releases/tag/$tag"
+              minSupportedVersion = "1.0.0"
+            }
+            $json = ($manifest | ConvertTo-Json -Depth 4) + "`n"
+            [IO.File]::WriteAllText((Join-Path (Resolve-Path "dist").Path "latest.json"), $json, $utf8NoBom)
+          }
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = $env:VER.Trim()
+          $tag = "v$ver"
+          $exePath = "dist\Veya-$ver-Setup.exe"
+          $sumsPath = "dist\SHA256SUMS.txt"
+          $manifestPath = "dist\latest.json"
+          $isPre = $env:PRERELEASE -eq 'true'
+          $smartScreenNote = "> **First-time install on Windows:** If Windows SmartScreen appears, click **More info → Run anyway**. Future updates install automatically inside Veya."
+
+          $assets = @($exePath, $sumsPath)
+          if (-not $isPre) { $assets += $manifestPath }
+
+          $ghArgs = @("release", "create", $tag) + $assets + @("--title", "Veya $ver")
+          if ($isPre) { $ghArgs += "--prerelease" }
+
+          $customNotes = $env:RELEASE_NOTES.Trim()
+          $notesFile = Join-Path $env:RUNNER_TEMP "veya-release-notes.md"
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          if ($customNotes) {
+            [IO.File]::WriteAllText($notesFile, "$customNotes`n`n$smartScreenNote`n", $utf8NoBom)
+            $ghArgs += @("--notes-file", $notesFile)
+          } else {
+            [IO.File]::WriteAllText($notesFile, "$smartScreenNote`n", $utf8NoBom)
+            $ghArgs += @("--generate-notes", "--notes-file", $notesFile)
+          }
+
+          & gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)." }

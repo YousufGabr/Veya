@@ -174,6 +174,8 @@ struct UiTest {
     QTemporaryDir dir;                     // every test starts without boards and settings, also with the real storage
     bool hadLinksPath = false;
     QByteArray prevLinksPath;
+    bool hadDisableUpdateCheck = false;
+    QByteArray prevDisableUpdateCheck;
     Services services;
     TestLibrary* library = nullptr;
     TestText* text = nullptr;
@@ -199,6 +201,9 @@ struct UiTest {
         hadLinksPath = qEnvironmentVariableIsSet("WB_CLOUD_LINKS_PATH");
         prevLinksPath = qgetenv("WB_CLOUD_LINKS_PATH");
         qputenv("WB_CLOUD_LINKS_PATH", dir.filePath(QStringLiteral("cloud-links.json")).toUtf8());
+        hadDisableUpdateCheck = qEnvironmentVariableIsSet("WB_DISABLE_UPDATE_CHECK");
+        prevDisableUpdateCheck = qgetenv("WB_DISABLE_UPDATE_CHECK");
+        qputenv("WB_DISABLE_UPDATE_CHECK", "1");
         installCloud(s);
         s.exporter = exporter = s.make<TestExporter>(*s.exporter);
         s.router = router = s.make<TestRouter>(*s.router);
@@ -216,6 +221,8 @@ struct UiTest {
         Modules::clear();
         if (hadLinksPath) qputenv("WB_CLOUD_LINKS_PATH", prevLinksPath);
         else qunsetenv("WB_CLOUD_LINKS_PATH");
+        if (hadDisableUpdateCheck) qputenv("WB_DISABLE_UPDATE_CHECK", prevDisableUpdateCheck);
+        else qunsetenv("WB_DISABLE_UPDATE_CHECK");
         qInstallMessageHandler(g_previous);
     }
 

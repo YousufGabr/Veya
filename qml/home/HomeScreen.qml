@@ -68,6 +68,17 @@ FocusScope {
                 spacing: Theme.gap
                 opacity: top.part(120)
 
+                // Subtle update pill when a newer release is available
+                WButton {
+                    objectName: "updateAvailableBtn"
+                    visible: Updates.bannerVisible
+                    highlighted: true
+                    iconName: "info"
+                    text: home.narrow ? qsTr("Update") : qsTr("Update %1").arg(Updates.latestVersion)
+                    hint: qsTr("A newer version of %1 is available").arg(App.name)
+                    onClicked: Updates.openDialog()
+                }
+
                 // Live Room button (when signed in)
                 WButton {
                     objectName: "liveRoomBtn"

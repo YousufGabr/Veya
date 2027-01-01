@@ -117,6 +117,8 @@ public:
     WB_SETTING(QUuid, defaultBackgroundPreset, DefaultBackgroundPreset)          // always one of them
     WB_SETTING(QVector<PenPreset>, penPresets, PenPresets)                       // never empty
     WB_SETTING(QUuid, defaultPenPreset, DefaultPenPreset)                        // always one of them
+    WB_SETTING(qint64, lastUpdateCheckMs, LastUpdateCheckMs)                     // ms since epoch; 0 = never
+    WB_SETTING(QString, skippedUpdateVersion, SkippedUpdateVersion)              // e.g. "1.2.0"
 #undef WB_SETTING
 signals:
     void changed(QString key);  // the getter's name, e.g. "eraseMode"

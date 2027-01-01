@@ -27,9 +27,14 @@ EMOJI = "1ffb34c752ecf5d402f04cfb4b392c77f57c54bc"
 def log(*a): print(*a, flush=True)
 
 def fetch(url, tries=4):
+    headers = {"User-Agent": "setup"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and urllib.parse.urlparse(url).hostname == "api.github.com":
+        headers["Authorization"] = f"Bearer {token}"
+        headers["Accept"] = "application/vnd.github+json"
     for n in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "setup"}), timeout=60) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
                 return r.read()
         except Exception:
             if n == tries - 1: raise

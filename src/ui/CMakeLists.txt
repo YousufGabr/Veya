@@ -4,8 +4,9 @@ wb_add_module(ui SOURCES
   Images.cpp Images.h Install.cpp KeyMap.cpp KeyMap.h PenList.cpp PenList.h PresetList.h
   FlowLine.cpp FlowLine.h
   SettingsController.cpp SettingsController.h SharedBoardsModel.cpp SharedBoardsModel.h
+  UpdateController.cpp UpdateController.h
   WindowEvents.cpp WindowEvents.h
-  LIBS Qt6::Quick Qt6::Svg dwmapi)
+  LIBS Qt6::Quick Qt6::Svg Qt6::Network dwmapi)
 
 # The QML files are compiled ahead of time: faster start, and nothing is written to a cache folder.
 set(root ${CMAKE_SOURCE_DIR})
