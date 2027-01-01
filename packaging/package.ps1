@@ -8,9 +8,11 @@ Builds dist\app (the program with everything it needs) and dist\<name>-Setup.exe
 -Build   build folder, relative to the project
 -Clean   empty the build folder first
 -Jobs    parallel compile jobs
+-Version optional semver X.Y.Z overriding WB_APP_VERSION and naming the output <name>-<version>-Setup.exe
 #>
-param([string]$Real = 'all', [string]$Build = 'build\P11\release', [switch]$Clean, [int]$Jobs = 3)
+param([string]$Real = 'all', [string]$Build = 'build\P11\release', [switch]$Clean, [int]$Jobs = 3, [string]$Version = '')
 $ErrorActionPreference = 'Stop'
+if ($Version -and $Version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version '$Version' (expected X.Y.Z)." }
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 $app = Join-Path $root 'dist\app'
@@ -34,7 +36,9 @@ Step "Building (real modules: $Real)"
 if ($Clean -and (Test-Path $Build)) { Remove-Item -LiteralPath $Build -Recurse -Force -Confirm:$false }
 New-Item -ItemType Directory -Force $Build | Out-Null
 $wbReal = if ($Real -eq 'none') { '' } else { $Real }
-Dev @('cmake', '--preset', 'release', '-B', $Build, "-DWB_REAL=$wbReal", '-DWB_TESTS=OFF') "$Build\configure.log"
+$cfgArgs = @('cmake', '--preset', 'release', '-B', $Build, "-DWB_REAL=$wbReal", '-DWB_TESTS=OFF')
+if ($Version) { $cfgArgs += "-DWB_APP_VERSION=$Version" }
+Dev $cfgArgs "$Build\configure.log"
 Dev @('cmake', '--build', $Build, '--target', 'Whiteboard', '-j', "$Jobs") "$Build\build.log"
 $cache = Get-Content "$Build\CMakeCache.txt"
 $qt = (($cache | Select-String '^Qt6_DIR:').Line -replace '^.*?=', '') -replace '/lib/cmake/Qt6/?$', ''
@@ -161,10 +165,13 @@ $files = Get-ChildItem $app -Recurse -File | Sort-Object Length -Descending
 # ---- setup file
 Step 'Building the setup file'
 $iscc = Join-Path $root '.tools\inno\ISCC.exe'
-$isccOut = & $iscc /Qp "/DBranding=$root\$Build\generated\branding.iss" "/DAppFiles=$app" "/O$root\dist" "$root\installer\whiteboard.iss"
+$setupBase = if ($Version) { "$name-$Version-Setup" } else { "$name-Setup" }
+$staleSetup = Join-Path $root "dist\$setupBase.exe"
+if (Test-Path -LiteralPath $staleSetup) { Remove-Item -LiteralPath $staleSetup -Force -Confirm:$false }
+$isccOut = & $iscc /Qp "/DBranding=$root\$Build\generated\branding.iss" "/DAppFiles=$app" "/DSetupBaseName=$setupBase" "/O$root\dist" "$root\installer\whiteboard.iss"
 $isccOut | Out-File "$Build\installer.log" -Encoding utf8
 if ($LASTEXITCODE -ne 0) { $isccOut | Select-Object -Last 20 | Write-Host; throw 'Inno Setup failed.' }
-$setup = Get-ChildItem 'dist' -Filter '*-Setup.exe' | Sort-Object LastWriteTime | Select-Object -Last 1
+$setup = Get-Item -LiteralPath $staleSetup
 
 Write-Host ('{0}: {1:N1} MB (limit {2}). Installed: {3:N1} MB (limit {4}). Files: dist\app-files.txt' -f
     $setup.FullName, ($setup.Length / 1MB), $MaxSetupMB, ($appBytes / 1MB), $MaxAppMB)

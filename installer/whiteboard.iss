@@ -1,7 +1,7 @@
 ; The setup file: installs for the current user, or unpacks a portable copy. Built by packaging\package.ps1.
-; Silent use:  /VERYSILENT /SUPPRESSMSGBOXES [/DIR="..."]            install
-;              /VERYSILENT /SUPPRESSMSGBOXES /PORTABLE=1 /DIR="..."  portable copy
-;              unins000.exe /VERYSILENT [/REMOVESETTINGS=1]          uninstall
+; Silent use:  /VERYSILENT /SUPPRESSMSGBOXES [/DIR="..."] [/RELAUNCH=1]            install
+;              /VERYSILENT /SUPPRESSMSGBOXES /PORTABLE=1 /DIR="..." [/RELAUNCH=1]  portable copy
+;              unins000.exe /VERYSILENT [/REMOVESETTINGS=1]                        uninstall
 #ifndef Branding
   #error Build this with packaging\package.ps1
 #endif
@@ -18,13 +18,17 @@
   #define SetupId "D70B897F-A47B-4337-9B2A-DD406AE740B5"
 #endif
 
+#ifndef SetupBaseName
+  #define SetupBaseName AppName + "-Setup"
+#endif
+
 [Setup]
 AppId={{{#SetupId}}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}
-OutputBaseFilename={#AppName}-Setup
+OutputBaseFilename={#SetupBaseName}
 SetupIconFile={#AppIcon}
 UninstallDisplayIcon={app}\{#ExeName}
 PrivilegesRequired=lowest
@@ -77,6 +81,7 @@ Root: HKCU; Subkey: "Software\Classes\{#FileType}\shell\open\command"; ValueType
 
 [Run]
 Filename: "{app}\{#ExeName}"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#ExeName}"; Flags: nowait skipifnotsilent; Check: ShouldSilentRelaunch
 
 [Code]
 var
@@ -92,6 +97,11 @@ end;
 function IsUpdate: Boolean;
 begin
   Result := Updating;
+end;
+
+function ShouldSilentRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
 // The app, under its present or its earlier name.
@@ -124,7 +134,14 @@ end;
 function WaitUntilClosed(const Dir: String): Boolean;
 var
   Name: String;
+  Tries: Integer;
 begin
+  // Give a freshly launched auto-update a moment to finish flushing and exit cleanly.
+  Tries := 0;
+  while IsRunning(Dir) and (Tries < 40) do begin
+    Sleep(250);
+    Tries := Tries + 1;
+  end;
   Result := True;
   while Result and IsRunning(Dir) do begin
     Name := '{#AppName}';

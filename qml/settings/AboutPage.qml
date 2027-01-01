@@ -10,6 +10,39 @@ Column {
     PageTitle { text: qsTr("About"); bottomPadding: 0 }
     BrandMark { height: 72 }
     WLabel { text: qsTr("%1, version %2").arg(App.name).arg(App.version); font.weight: Font.DemiBold }
+    Row {
+        visible: Updates.configured
+        width: parent.width
+        spacing: Theme.gap
+        WButton {
+            id: checkUpdatesBtn
+            objectName: "checkUpdatesBtn"
+            busy: Updates.checking || Updates.downloading
+            enabled: !Updates.checking && !Updates.downloading
+            highlighted: Updates.available
+            text: Updates.checking
+                  ? qsTr("Checking…")
+                  : Updates.available
+                    ? qsTr("Update to %1").arg(Updates.latestVersion)
+                    : qsTr("Check for updates")
+            onClicked: Updates.available ? Updates.openDialog() : Updates.checkForUpdates(true)
+        }
+        WLabel {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(0, parent.width - checkUpdatesBtn.width - parent.spacing)
+            subtle: Updates.state !== "error"
+            color: Updates.state === "error" ? Theme.danger : Theme.subtle
+            text: Updates.state === "upToDate"
+                  ? qsTr("You're up to date.")
+                  : Updates.state === "error"
+                    ? Updates.errorText
+                    : Updates.available
+                      ? qsTr("Version %1 is ready to install.").arg(Updates.latestVersion)
+                      : Updates.lastCheckedText.length > 0
+                        ? qsTr("Last checked: %1").arg(Updates.lastCheckedText)
+                        : ""
+        }
+    }
     WLabel { width: parent.width; text: qsTr("Free software under the GNU General Public License, version 3. You may use, change and share it under the terms of that licence. It comes without any warranty.") }
     WSegments {
         width: Math.min(360, parent.width)

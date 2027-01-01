@@ -37,6 +37,8 @@ public:
     WB_VALUE(TabletInput, tabletInput, TabletInput, wb::TabletInput::Automatic)
     WB_VALUE(PenAction, penButton1, PenButton1, PenAction::Select)
     WB_VALUE(PenAction, penButton2, PenButton2, PenAction::Select)
+    WB_VALUE(qint64, lastUpdateCheckMs, LastUpdateCheckMs, 0)
+    WB_VALUE(QString, skippedUpdateVersion, SkippedUpdateVersion, {})
 #undef WB_VALUE
     // Empty = the default folder. Set by IBoardLibrary::setFolder; changing it alone moves nothing.
     QString storageFolder() const override { return m_folder; }

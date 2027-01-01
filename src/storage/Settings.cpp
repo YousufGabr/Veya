@@ -191,6 +191,8 @@ void Settings::load() {
     m_textFormat = toFormat(m_file["textFormat"]);
     m_noteFormat = toFormat(m_file["noteFormat"]);
     m_windowPlace = m_file["windowPlace"].toString().left(200);
+    m_lastUpdateCheckMs = m_file[QStringLiteral("lastUpdateCheckMs")].toInteger(0);
+    m_skippedUpdateVersion = m_file[QStringLiteral("skippedUpdateVersion")].toString().left(64);
     // Before they were separated, "presets" held a background and pens together: each becomes one of both kinds.
     // The old entries stay in the file, so that an older version still finds them.
     const auto readKind = [this](const char* list, const char* standard, auto& presets, QUuid& id) {
@@ -224,6 +226,8 @@ bool Settings::save() {
     o["textFormat"] = toJson(m_textFormat);
     o["noteFormat"] = toJson(m_noteFormat);
     o["windowPlace"] = m_windowPlace;
+    o[QStringLiteral("lastUpdateCheckMs")] = m_lastUpdateCheckMs;
+    o[QStringLiteral("skippedUpdateVersion")] = m_skippedUpdateVersion;
     QJsonArray colors;
     for (QRgb c : m_colors) colors << colorName(c);
     o["recentColors"] = colors;

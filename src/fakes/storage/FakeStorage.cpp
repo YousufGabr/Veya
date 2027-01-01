@@ -179,6 +179,8 @@ public:
     WB_VALUE(TabletInput, tabletInput, TabletInput, wb::TabletInput::Automatic)
     WB_VALUE(PenAction, penButton1, PenButton1, PenAction::Select)
     WB_VALUE(PenAction, penButton2, PenButton2, PenAction::Select)
+    WB_VALUE(qint64, lastUpdateCheckMs, LastUpdateCheckMs, 0)
+    WB_VALUE(QString, skippedUpdateVersion, SkippedUpdateVersion, {})
 #undef WB_VALUE
     float eraserSizePx() const override { return m_eraser; }
     void setEraserSizePx(float v) override {
