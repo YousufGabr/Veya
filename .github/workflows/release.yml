@@ -48,15 +48,19 @@ jobs:
 
       - name: Validate version and tag uniqueness
         run: |
-          $ver = $env:VER.Trim()
+          $ver = ("$env:VER").Trim()
           if ($ver -notmatch '^\d+\.\d+\.\d+$') {
             throw "Invalid version '$ver'. Expected semver X.Y.Z (e.g. 1.1.0)."
           }
           $tag = "v$ver"
-          git rev-parse -q --verify "refs/tags/$tag" | Out-Null
-          if ($LASTEXITCODE -eq 0) {
+          $existing = git tag --list $tag
+          if ($LASTEXITCODE -ne 0) {
+            throw "git tag check failed ($LASTEXITCODE)."
+          }
+          if ($existing) {
             throw "Tag '$tag' already exists."
           }
+          Write-Host "Validated version $ver (tag $tag is available)."
 
       - name: Cache build dependencies
         uses: actions/cache@v4
@@ -78,7 +82,7 @@ jobs:
       - name: Run headless unit tests
         if: ${{ inputs.run_tests }}
         run: |
-          $ver = $env:VER.Trim()
+          $ver = ("$env:VER").Trim()
           cmd.exe /d /s /c "tools\dev.cmd cmake --preset release -B build\ci-tests -DWB_REAL=all -DWB_TESTS=ON -DWB_APP_VERSION=$ver"
           if ($LASTEXITCODE -ne 0) { throw "CMake configure for tests failed." }
           cmd.exe /d /s /c "tools\dev.cmd cmake --build build\ci-tests -j 4"
@@ -89,14 +93,14 @@ jobs:
 
       - name: Package installer
         run: |
-          $ver = $env:VER.Trim()
+          $ver = ("$env:VER").Trim()
           powershell -ExecutionPolicy Bypass -File packaging\package.ps1 -Real all -Build build\release -Version $ver -Jobs 4
 
       - name: Generate SHA256SUMS.txt and latest.json
         env:
           REPO: ${{ github.repository }}
         run: |
-          $ver = $env:VER.Trim()
+          $ver = ("$env:VER").Trim()
           $tag = "v$ver"
           $exeName = "Veya-$ver-Setup.exe"
           $exePath = Join-Path "dist" $exeName
@@ -112,7 +116,7 @@ jobs:
 
           $isPre = $env:PRERELEASE -eq 'true'
           if (-not $isPre) {
-            $notes = $env:RELEASE_NOTES.Trim()
+            $notes = ("$env:RELEASE_NOTES").Trim()
             if (-not $notes) {
               $notes = "See full release notes on GitHub."
             }
@@ -135,7 +139,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $ver = $env:VER.Trim()
+          $ver = ("$env:VER").Trim()
           $tag = "v$ver"
           $exePath = "dist\Veya-$ver-Setup.exe"
           $sumsPath = "dist\SHA256SUMS.txt"
@@ -149,15 +153,14 @@ jobs:
           $ghArgs = @("release", "create", $tag) + $assets + @("--title", "Veya $ver")
           if ($isPre) { $ghArgs += "--prerelease" }
 
-          $customNotes = $env:RELEASE_NOTES.Trim()
+          $customNotes = ("$env:RELEASE_NOTES").Trim()
           $notesFile = Join-Path $env:RUNNER_TEMP "veya-release-notes.md"
           $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
           if ($customNotes) {
             [IO.File]::WriteAllText($notesFile, "$customNotes`n`n$smartScreenNote`n", $utf8NoBom)
             $ghArgs += @("--notes-file", $notesFile)
           } else {
-            [IO.File]::WriteAllText($notesFile, "$smartScreenNote`n", $utf8NoBom)
-            $ghArgs += @("--generate-notes", "--notes-file", $notesFile)
+            $ghArgs += @("--generate-notes", "--notes", $smartScreenNote)
           }
 
           & gh @ghArgs
