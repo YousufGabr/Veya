@@ -1,5 +1,5 @@
 """Fetch and verify build dependencies. Re-running does nothing when all is in place."""
-import concurrent.futures as cf, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
+import concurrent.futures as cf, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time
 import urllib.parse, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -8,6 +8,7 @@ DL = TOOLS / "downloads"
 QT_BASE = pathlib.Path(os.environ.get("WB_QT_ROOT", "C:/Qt"))
 QT = QT_BASE / "6.12.1" / "msvc2022_64"
 TAR = r"C:\Windows\System32\tar.exe"
+UN7Z_LOCK = threading.Lock()
 QT_URL = "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/"
 QT_VER = "6.12.1-0-202611180427"
 QT_SUFFIX = "-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z"
@@ -63,18 +64,35 @@ def untar(archive, dest, strip=0):
     if r.returncode:
         raise RuntimeError(f"tar failed on {archive.name}: {r.stderr[-400:]}")
 
+def _find_7z():
+    found = shutil.which("7z")
+    if found: return found
+    std = pathlib.Path(r"C:\Program Files\7-Zip\7z.exe")
+    return str(std) if std.exists() else None
+
 def un7z(archive, dest):
-    try: untar(archive, dest); return "tar"
-    except RuntimeError as e:
-        log("  tar could not read it, using py7zr:", e)
-    env = TOOLS / "py7zr-env"
-    py = env / "Scripts" / "python.exe"
-    if not py.exists():
-        subprocess.run([sys.executable, "-m", "venv", str(env)], check=True)
-        subprocess.run([str(py), "-m", "pip", "install", "-q", "py7zr"], check=True)
-    subprocess.run([str(py), "-I", "-c", "import sys,py7zr;py7zr.SevenZipFile(sys.argv[1]).extractall(sys.argv[2])",
-                    str(archive), str(dest)], check=True)
-    return "py7zr"
+    dest.mkdir(parents=True, exist_ok=True)
+    with UN7Z_LOCK:
+        sevenzip = _find_7z()
+        if sevenzip:
+            r = subprocess.run([sevenzip, "x", "-y", "-aoa", f"-o{dest}", str(archive)], capture_output=True, text=True)
+            if r.returncode == 0:
+                return "7z"
+            log("  7z failed, falling back:", r.stderr[-400:] or r.stdout[-400:])
+        try: untar(archive, dest); return "tar"
+        except RuntimeError as e:
+            log("  tar could not read it, using py7zr:", e)
+        env = TOOLS / "py7zr-env"
+        py = env / "Scripts" / "python.exe"
+        ready = env / ".wb-py7zr-ready"
+        if not py.exists():
+            subprocess.run([sys.executable, "-m", "venv", str(env)], check=True)
+        if not ready.exists():
+            subprocess.run([str(py), "-m", "pip", "install", "-q", "py7zr"], check=True)
+            ready.write_text("ok", encoding="utf-8")
+        subprocess.run([str(py), "-I", "-c", "import sys,py7zr;py7zr.SevenZipFile(sys.argv[1]).extractall(sys.argv[2])",
+                        str(archive), str(dest)], check=True)
+        return "py7zr"
 
 def stamp(d, text): (d / ".wb-stamp").write_text(text, encoding="utf-8")
 def stamped(d, text):
