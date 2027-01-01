@@ -48,9 +48,9 @@ if (-not (Test-Path "$qt/bin/windeployqt.exe")) { throw "windeployqt not found i
 Step 'Collecting files'
 if (Test-Path $app) { Remove-Item -LiteralPath $app -Recurse -Force -Confirm:$false }
 New-Item -ItemType Directory -Force $app | Out-Null
-$name = [regex]::Match((Get-Content "$Build\generated\branding.iss" -Raw), '#define AppName "([^"]*)"').Groups[1].Value
-$exe = Join-Path $app "$name.exe"
-Copy-Item "$Build\bin\$name.exe" $exe
+$appName = [regex]::Match((Get-Content "$Build\generated\branding.iss" -Raw), '#define AppName "([^"]*)"').Groups[1].Value
+$exe = Join-Path $app "$appName.exe"
+Copy-Item "$Build\bin\$appName.exe" $exe
 
 $qmlFolders = @('qml', 'src\fakes\ui') + @(Get-ChildItem 'qml-modules' -Directory -ErrorAction SilentlyContinue |
     ForEach-Object { "qml-modules\$($_.Name)" }) | Where-Object { Test-Path $_ }
@@ -58,7 +58,7 @@ $deploy = @("$qt/bin/windeployqt.exe", '--release', '--verbose', '1', '--no-tran
             '--no-system-dxc-compiler', '--no-compiler-runtime', '--no-ffmpeg', '--skip-plugin-types', 'qmltooling,generic,styles',
             '--plugindir', 'dist\app\plugins')
 foreach ($f in $qmlFolders) { $deploy += @('--qmldir', $f) }
-Dev ($deploy + "dist\app\$name.exe") "$Build\deploy.log"
+Dev ($deploy + "dist\app\$appName.exe") "$Build\deploy.log"
 Set-Content "$app\qt.conf" "[Paths]`r`nPrefix = .`r`nPlugins = plugins`r`nQmlImports = qml" -Encoding ascii
 
 # Styles of Qt Quick Controls that no QML file asks for. The app always uses Basic.
@@ -165,7 +165,7 @@ $files = Get-ChildItem $app -Recurse -File | Sort-Object Length -Descending
 # ---- setup file
 Step 'Building the setup file'
 $iscc = Join-Path $root '.tools\inno\ISCC.exe'
-$setupBase = if ($Version) { "$name-$Version-Setup" } else { "$name-Setup" }
+$setupBase = if ($Version) { "$appName-$Version-Setup" } else { "$appName-Setup" }
 $staleSetup = Join-Path $root "dist\$setupBase.exe"
 if (Test-Path -LiteralPath $staleSetup) { Remove-Item -LiteralPath $staleSetup -Force -Confirm:$false }
 $isccOut = & $iscc /Qp "/DBranding=$root\$Build\generated\branding.iss" "/DAppFiles=$app" "/DSetupBaseName=$setupBase" "/O$root\dist" "$root\installer\whiteboard.iss"
