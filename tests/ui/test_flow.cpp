@@ -436,6 +436,72 @@ private slots:
         QVERIFY(t.session()->pens()[0].thickness > 22);
         NO_WARNINGS;
     }
+    void colorPickerHexFollowsDrag() {
+        UiTest t;
+        QVERIFY(t.openBoard(emptyBoard()));
+        QVERIFY(t.click("background"));
+        QVERIFY(t.opened("backgroundPopup"));
+        QQuickItem* hex = t.find("hexField");
+        QQuickItem* field = t.find("colorField");
+        QQuickItem* hue = t.find("hueSlider");
+        QVERIFY(hex && field && hue);
+
+        // Enter a hex color first so hexField holds activeFocus.
+        QVERIFY(t.click("hexField"));
+        t.key(Qt::Key_A, Qt::ControlModifier);
+        t.type("ff8800");
+        t.key(Qt::Key_Return);
+        t.settle(50);
+        QCOMPARE(t.doc().style().background, 0xffff8800u);
+        QCOMPARE(hex->property("text").toString(), QStringLiteral("#FF8800"));
+
+        // Dragging inside colorField must release hexField and update its text live while held.
+        const QRectF f = t.rect(field);
+        const QPoint start = (f.topLeft() + QPointF(10, 10)).toPoint();
+        const QPoint mid = (f.bottomLeft() + QPointF(12, -12)).toPoint();
+        QTest::mouseMove(t.window, start);
+        QTest::mousePress(t.window, Qt::LeftButton, {}, start);
+        QTest::mouseMove(t.window, mid, 2);
+        t.settle(30);
+        QVERIFY(!hex->hasActiveFocus());
+        const QString duringFieldDrag = hex->property("text").toString();
+        QVERIFY2(duringFieldDrag != QLatin1String("#FF8800"), qPrintable(duringFieldDrag));
+        QTest::mouseRelease(t.window, Qt::LeftButton, {}, mid);
+        t.settle(50);
+        const QColor afterField(t.doc().style().background);
+        QCOMPARE(afterField.name().toUpper(), duringFieldDrag);
+
+        // Closing and blurring must not revert to the old hex code.
+        t.key(Qt::Key_Escape);
+        t.settle();
+        QVERIFY(!t.opened("backgroundPopup"));
+        QCOMPARE(t.doc().style().background, afterField.rgb());
+
+        // Typing a hex code without Return then dragging hueSlider must update live and not revert.
+        QVERIFY(t.click("background"));
+        QVERIFY(t.opened("backgroundPopup"));
+        hex = t.find("hexField");
+        hue = t.find("hueSlider");
+        QVERIFY(hex && hue);
+        QVERIFY(t.click("hexField"));
+        t.key(Qt::Key_A, Qt::ControlModifier);
+        t.type("00ff00");
+        t.settle(30);
+        const QRectF h = t.rect(hue);
+        const QPoint hStart = QPoint(qRound(h.left() + h.width() * 0.1), qRound(h.center().y()));
+        const QPoint hEnd = QPoint(qRound(h.left() + h.width() * 0.65), qRound(h.center().y()));
+        QTest::mouseMove(t.window, hStart);
+        QTest::mousePress(t.window, Qt::LeftButton, {}, hStart);
+        QTest::mouseMove(t.window, hEnd, 2);
+        t.settle(30);
+        QVERIFY(!hex->hasActiveFocus());
+        const QString duringHueDrag = hex->property("text").toString();
+        QVERIFY2(duringHueDrag != QLatin1String("#00FF00"), qPrintable(duringHueDrag));
+        QTest::mouseRelease(t.window, Qt::LeftButton, {}, hEnd);
+        t.settle(50);
+        QCOMPARE(QColor(t.doc().style().background).name().toUpper(), duringHueDrag);
+        NO_WARNINGS;
+    }
     void smallWindowKeepsEverythingReachable() {
         UiTest t({720, 480});
         BoardSnapshot s = emptyBoard();
