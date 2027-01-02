@@ -6,6 +6,14 @@
 namespace wb::edit {
 namespace {
 
+constexpr double MinSpeedPxPerSec = 260.0;     // slow precision erasing stays at base size
+constexpr double MaxSpeedPxPerSec = 1600.0;    // fast scrubbing reaches max adaptive scale
+constexpr double MaxAdaptiveScale = 3.5;       // e.g. 24 px base -> up to 84 px diameter
+constexpr double MaxAdaptiveRadiusPx = 140.0;  // cap screen radius (280 px diameter)
+constexpr double SpeedTauSec = 0.045;          // velocity low-pass filter
+constexpr double GrowTauSec = 0.08;            // fast smooth swell on acceleration
+constexpr double ShrinkTauSec = 0.18;          // gentle decay when slowing down
+
 QRectF around(QPointF a, QPointF b, double r) { return QRectF(a, b).normalized().adjusted(-r, -r, r, r); }
 bool meet(const QRectF& a, const QRectF& b) {      // also for areas without width or height
     return a.left() <= b.right() && b.left() <= a.right() && a.top() <= b.bottom() && b.top() <= a.bottom();
@@ -18,33 +26,77 @@ public:
 
     void event(const PointerEvent& e, ToolContext& c) override {
         if (e.phase == Phase::Cancel) { cancel(c); return; }
-        const double px = std::max(0.5, double(c.settings.eraserSizePx()) / 2);
-        c.canvas.setEraserCircle(EraserCircle{e.screen, px});
+        const double basePx = std::max(0.5, double(c.settings.eraserSizePx()) / 2.0);
         if (e.phase == Phase::Press) {
             if (m_down) finish(c, false);
+            m_radiusPx = basePx;
+            m_speedPx = 0.0;
+            m_lastScreen = e.screen;
+            m_lastTimeUs = e.timeUs;
+            c.canvas.setEraserCircle(EraserCircle{e.screen, basePx});
             if (c.services.textEditing && c.services.textEditing->active()) c.services.textEditing->commit();
             if (!m_actions.editable() || !m_actions.begin(this)) return;
             m_down = true;
             const int mode = c.options.value(QStringLiteral("mode"), int(c.settings.eraseMode())).toInt();
             m_mode = mode == int(EraseMode::Object) ? EraseMode::Object : EraseMode::Normal;
             m_last = e.board;
+        } else if (!m_down || e.phase == Phase::Hover) {
+            m_radiusPx = basePx;
+            m_speedPx = 0.0;
+            c.canvas.setEraserCircle(EraserCircle{e.screen, basePx});
+            return;
+        } else {
+            updateAdaptiveRadius(e, basePx, c.settings.adaptiveEraser());
+            c.canvas.setEraserCircle(EraserCircle{e.screen, m_radiusPx});
         }
-        if (!m_down || e.phase == Phase::Hover) return;
-        const double radius = px / c.canvas.view().zoom;
+        const double radius = m_radiusPx / c.canvas.view().zoom;
         if (e.phase != Phase::Move || std::hypot(e.board.x() - m_last.x(), e.board.y() - m_last.y()) > radius * 0.1) {
             if (m_mode == EraseMode::Normal) rub(m_last, e.board, radius, c); else mark(m_last, e.board, radius, c);
             m_last = e.board;
         }
-        if (e.phase == Phase::Release) finish(c, true);
+        if (e.phase == Phase::Release) {
+            finish(c, true);
+            m_radiusPx = basePx;
+            m_speedPx = 0.0;
+            c.canvas.setEraserCircle(EraserCircle{e.screen, basePx});
+        }
     }
     void cancel(ToolContext& c) override {
         finish(c, false);
+        m_speedPx = 0.0;
+        m_radiusPx = 0.0;
         c.canvas.setEraserCircle({});
     }
     QCursor cursor() const override { return Qt::BlankCursor; }
 
 private:
     struct Rubbed { ObjectPtr original; QVector<ObjectPtr> pieces; };
+
+    void updateAdaptiveRadius(const PointerEvent& e, double basePx, bool enabled) {
+        if (!enabled) {
+            m_radiusPx = basePx;
+            m_speedPx = 0.0;
+            m_lastScreen = e.screen;
+            m_lastTimeUs = e.timeUs;
+            return;
+        }
+        const qint64 du = e.timeUs - m_lastTimeUs;
+        if (du <= 100) return;
+        const double rawDt = double(du) * 1e-6;
+        const double dt = std::min(rawDt, 0.25);
+        const double distPx = std::hypot(e.screen.x() - m_lastScreen.x(), e.screen.y() - m_lastScreen.y());
+        const double instSpeed = distPx / rawDt;
+        const double alphaSpeed = 1.0 - std::exp(-dt / SpeedTauSec);
+        m_speedPx += (instSpeed - m_speedPx) * alphaSpeed;
+        const double t = std::clamp((m_speedPx - MinSpeedPxPerSec) / (MaxSpeedPxPerSec - MinSpeedPxPerSec), 0.0, 1.0);
+        const double smooth = t * t * (3.0 - 2.0 * t);
+        const double targetPx = std::min(std::max(basePx, MaxAdaptiveRadiusPx), basePx * (1.0 + (MaxAdaptiveScale - 1.0) * smooth));
+        const double tau = targetPx > m_radiusPx ? GrowTauSec : ShrinkTauSec;
+        const double alphaR = 1.0 - std::exp(-dt / tau);
+        m_radiusPx += (targetPx - m_radiusPx) * alphaR;
+        m_lastScreen = e.screen;
+        m_lastTimeUs = e.timeUs;
+    }
 
     void rub(QPointF a, QPointF b, double r, ToolContext& c) {
         const QRectF area = around(a, b, r);
@@ -115,6 +167,10 @@ private:
     bool m_down = false;
     EraseMode m_mode = EraseMode::Normal;
     QPointF m_last;
+    double m_radiusPx = 0.0;
+    double m_speedPx = 0.0;
+    QPointF m_lastScreen;
+    qint64 m_lastTimeUs = 0;
     QHash<ObjectId, Rubbed> m_rubbed;             // normal eraser: what is left of each object
     QHash<ObjectId, ObjectPtr> m_marked;          // object eraser: deleted on release
 };

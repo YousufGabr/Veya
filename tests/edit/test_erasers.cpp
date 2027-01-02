@@ -134,6 +134,64 @@ private slots:
         t->cancel(b.ctx);
         QVERIFY(!b.spy.circle);
     }
+    void adaptiveSizeGrowsWithSpeedAndRespectsToggle() {
+        AssetMap a;
+        EraserBoard b({}, a);
+        b.spy.setView({{0, 0}, 1.0}, false);
+        b.services.settings->setEraserSizePx(24);
+        b.services.settings->setEraseMode(EraseMode::Object);
+        b.services.settings->setAdaptiveEraser(true);
+        const auto t = b.services.newTool(ToolId::Erase);
+        qint64 nowUs = 1'000'000;
+        const auto sendTimed = [&](Phase ph, QPointF pt, qint64 dtUs) {
+            nowUs += dtUs;
+            t->event({Device::Mouse, ph, b.spy.toScreen(pt), pt, 0.5, false,
+                      ph == Phase::Release || ph == Phase::Hover ? Qt::NoButton : Qt::LeftButton, {}, 1, nowUs}, b.ctx);
+        };
+
+        // Hover starts at base radius (12 px).
+        sendTimed(Phase::Hover, {0, 0}, 10'000);
+        QVERIFY(b.spy.circle);
+        QCOMPARE(b.spy.circle->radiusPx, 12.0);
+
+        // Slow precision drag (2 px per 20 ms = 100 px/s) stays at base radius.
+        sendTimed(Phase::Press, {0, 0}, 10'000);
+        for (int i = 1; i <= 10; ++i) {
+            sendTimed(Phase::Move, {i * 2.0, 0}, 20'000);
+            QVERIFY2(b.spy.circle->radiusPx <= 12.01, qPrintable(QString::number(b.spy.circle->radiusPx)));
+        }
+
+        // Fast scrub (20 px per 10 ms = 2000 px/s) swells well past base radius and hits stroke at y = 22.
+        const auto highLine = b.add(wbtest::stroke({200, 22}, {450, 22}, Texture::Pen, 2));
+        double peakRadius = b.spy.circle->radiusPx;
+        for (int i = 1; i <= 25; ++i) {
+            sendTimed(Phase::Move, {20.0 + i * 20.0, 0}, 10'000);
+            peakRadius = std::max(peakRadius, b.spy.circle->radiusPx);
+        }
+        QVERIFY2(peakRadius > 25.0, qPrintable(QString::number(peakRadius)));
+        QVERIFY2(peakRadius <= 140.0, qPrintable(QString::number(peakRadius)));
+
+        // Slowing back down (1 px per 20 ms = 50 px/s) shrinks radius smoothly.
+        for (int i = 1; i <= 20; ++i) sendTimed(Phase::Move, {520.0 + i, 0}, 20'000);
+        QVERIFY2(b.spy.circle->radiusPx < peakRadius - 5.0,
+                 qPrintable(QStringLiteral("%1 vs peak %2").arg(b.spy.circle->radiusPx).arg(peakRadius)));
+
+        // Release resets displayed circle to base size and removes the fast-scrubbed stroke.
+        sendTimed(Phase::Release, {540, 0}, 10'000);
+        QCOMPARE(b.spy.circle->radiusPx, 12.0);
+        QVERIFY(!b.doc().object(highLine->id));
+
+        // Disabling adaptiveEraser keeps radius fixed even during a fast scrub.
+        b.services.settings->setAdaptiveEraser(false);
+        const auto keptLine = b.add(wbtest::stroke({200, 22}, {450, 22}, Texture::Pen, 2));
+        sendTimed(Phase::Press, {0, 0}, 10'000);
+        for (int i = 1; i <= 25; ++i) {
+            sendTimed(Phase::Move, {i * 20.0, 0}, 10'000);
+            QCOMPARE(b.spy.circle->radiusPx, 12.0);
+        }
+        sendTimed(Phase::Release, {500, 0}, 10'000);
+        QCOMPARE(b.doc().object(keptLine->id), keptLine);
+    }
 };
 WB_TEST_MAIN(T)
 #include "test_erasers.moc"

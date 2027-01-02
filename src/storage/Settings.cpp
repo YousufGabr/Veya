@@ -180,6 +180,7 @@ void Settings::load() {
     read(m_file["theme"], Themes, m_theme);
     m_startupAnimation = m_file["startupAnimation"].toBool(m_startupAnimation);
     read(m_file["eraseMode"], EraseModes, m_eraseMode);
+    m_adaptiveEraser = m_file[QStringLiteral("adaptiveEraser")].toBool(m_adaptiveEraser);
     read(m_file["tabletInput"], Inputs, m_tabletInput);
     read(m_file["penButton1"], Actions, m_penButton1);
     read(m_file["penButton2"], Actions, m_penButton2);
@@ -219,6 +220,7 @@ bool Settings::save() {
     o["theme"] = name(m_theme, Themes);
     o["startupAnimation"] = m_startupAnimation;
     o["eraseMode"] = name(m_eraseMode, EraseModes);
+    o[QStringLiteral("adaptiveEraser")] = m_adaptiveEraser;
     o["tabletInput"] = name(m_tabletInput, Inputs);
     o["penButton1"] = name(m_penButton1, Actions);
     o["penButton2"] = name(m_penButton2, Actions);
