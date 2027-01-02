@@ -28,12 +28,12 @@ private slots:
     }
 
     void allowedDownloadUrls() {
-        QVERIFY(UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("https://github.com/YousufGabr/Whiteboard/releases/download/v1.1.0/Veya-1.1.0-Setup.exe"))));
+        QVERIFY(UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("https://github.com/YousufGabr/veya/releases/download/v1.1.0/Veya-1.1.0-Setup.exe"))));
         QVERIFY(UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("https://objects.githubusercontent.com/github-production-release-asset/123"))));
         QVERIFY(UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("https://release-assets.githubusercontent.com/github-production-release-asset/123"))));
-        QVERIFY(UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("HTTPS://GITHUB.COM/YousufGabr/Whiteboard/releases/latest/download/latest.json"))));
+        QVERIFY(UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("HTTPS://GITHUB.COM/YousufGabr/veya/releases/latest/download/latest.json"))));
 
-        QVERIFY(!UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("http://github.com/YousufGabr/Whiteboard/releases/download/v1.1.0/Veya-1.1.0-Setup.exe"))));
+        QVERIFY(!UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("http://github.com/YousufGabr/veya/releases/download/v1.1.0/Veya-1.1.0-Setup.exe"))));
         QVERIFY(!UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("https://github.com.evil.com/Veya-1.1.0-Setup.exe"))));
         QVERIFY(!UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("https://example.com/Veya-1.1.0-Setup.exe"))));
         QVERIFY(!UpdateController::isAllowedDownloadUrl(QUrl(QStringLiteral("file:///C:/temp/Veya-1.1.0-Setup.exe"))));
@@ -47,10 +47,10 @@ private slots:
             {QStringLiteral("tag"), QStringLiteral("v1.2.3")},
             {QStringLiteral("publishedAt"), QStringLiteral("2027-01-01T00:00:00Z")},
             {QStringLiteral("notes"), QStringLiteral("- Faster sync\n- Bug fixes")},
-            {QStringLiteral("installerUrl"), QStringLiteral("https://github.com/YousufGabr/Whiteboard/releases/download/v1.2.3/Veya-1.2.3-Setup.exe")},
+            {QStringLiteral("installerUrl"), QStringLiteral("https://github.com/YousufGabr/veya/releases/download/v1.2.3/Veya-1.2.3-Setup.exe")},
             {QStringLiteral("installerSize"), 48234112},
             {QStringLiteral("sha256"), goodShaUpper},
-            {QStringLiteral("releaseUrl"), QStringLiteral("https://github.com/YousufGabr/Whiteboard/releases/tag/v1.2.3")},
+            {QStringLiteral("releaseUrl"), QStringLiteral("https://github.com/YousufGabr/veya/releases/tag/v1.2.3")},
             {QStringLiteral("minSupportedVersion"), QStringLiteral("1.0.0")}
         };
         const auto ok = UpdateController::parseManifest(QJsonDocument(validObj).toJson());
@@ -82,7 +82,7 @@ private slots:
         badUrl[QStringLiteral("installerUrl")] = QStringLiteral("https://evil.example/Veya-1.2.3-Setup.exe");
         QVERIFY(!UpdateController::parseManifest(QJsonDocument(badUrl).toJson()));
         auto httpUrl = validObj;
-        httpUrl[QStringLiteral("installerUrl")] = QStringLiteral("http://github.com/YousufGabr/Whiteboard/releases/download/v1.2.3/Veya-1.2.3-Setup.exe");
+        httpUrl[QStringLiteral("installerUrl")] = QStringLiteral("http://github.com/YousufGabr/veya/releases/download/v1.2.3/Veya-1.2.3-Setup.exe");
         QVERIFY(!UpdateController::parseManifest(QJsonDocument(httpUrl).toJson()));
 
         // Negative size

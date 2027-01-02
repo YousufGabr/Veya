@@ -31,6 +31,12 @@ Column {
     }
     function pick(c) { used = true; lastUsed = c; picked(c) }
     function remember() { if (used) { used = false; Prefs.useColor(lastUsed) } }
+    function leaveHex() {
+        if (!hexField.activeFocus) return
+        hexField.dirty = false
+        hexField.focus = false
+        hexField.show()
+    }
     onValueChanged: read()
     Component.onCompleted: read()
     onVisibleChanged: if (!visible) remember()
@@ -51,7 +57,7 @@ Column {
                 color: modelData
                 name: root.names[index] ?? String(modelData).toUpperCase()
                 chosen: root.same(modelData, root.current)
-                onClicked: root.pick(modelData)
+                onClicked: { root.leaveHex(); root.pick(modelData) }
             }
         }
     }
@@ -67,7 +73,7 @@ Column {
                     required property var modelData
                     color: modelData
                     chosen: root.same(modelData, root.current)
-                    onClicked: root.pick(modelData)
+                    onClicked: { root.leaveHex(); root.pick(modelData) }
                 }
             }
         }
@@ -108,7 +114,7 @@ Column {
         MouseArea {
             anchors.fill: parent
             preventStealing: true
-            onPressed: m => { root.dragging = true; field.at(m) }
+            onPressed: m => { root.leaveHex(); root.dragging = true; field.at(m) }
             onPositionChanged: m => field.at(m)
             onReleased: { root.pick(root.current); root.dragging = false }
             onCanceled: { root.dragging = false; root.read() }
@@ -127,14 +133,15 @@ Column {
     }
     T.Slider {
         id: hueSlider
+        objectName: "hueSlider"
         width: parent.width; height: 18
         from: 0; to: 0.999
         value: root.hue
         focusPolicy: Qt.TabFocus
         Accessible.role: Accessible.Slider
         Accessible.name: qsTr("Hue")
-        onMoved: { root.hue = value; if (!pressed) commit() }
-        onPressedChanged: if (pressed) root.dragging = true; else { commit(); root.dragging = false }
+        onMoved: { if (!pressed) root.leaveHex(); root.hue = value; if (!pressed) commit() }
+        onPressedChanged: if (pressed) { root.leaveHex(); root.dragging = true } else { commit(); root.dragging = false }
         // A grey has no hue, so choosing one makes it colorful.
         function commit() {
             if (root.sat < 0.05) root.sat = 1
@@ -177,18 +184,29 @@ Column {
             name: qsTr("Hex code")
             maximumLength: 9
             invalid: activeFocus && !Prefs.parseColor(text).valid
+            property bool dirty: false
+            property bool committing: false
             // What is being typed stays as it is until it is finished; six digits take effect at once.
             readonly property string code: "#" + root.hex(root.current)
-            function show() { text = code }
-            onCodeChanged: if (!activeFocus) show()
+            function show() { dirty = false; text = code }
+            onCodeChanged: if (!committing && (!activeFocus || !dirty)) show()
             Component.onCompleted: show()
             function enter() {
+                if (!dirty) return
+                dirty = false
                 const c = Prefs.parseColor(text)
-                if (c.valid && !root.same(c, root.value)) root.pick(c)
+                if (c.valid && !root.same(c, root.value)) {
+                    committing = true
+                    root.pick(c)
+                    committing = false
+                }
             }
-            onTextEdited: if (text.replace("#", "").length === 6) enter()
+            onTextEdited: {
+                dirty = true
+                if (text.replace("#", "").length === 6) enter()
+            }
             onEditingFinished: { enter(); show() }
-            onActiveFocusChanged: if (activeFocus) selectAll(); else show()
+            onActiveFocusChanged: if (activeFocus) { dirty = false; selectAll() } else show()
         }
         WIconButton {
             width: Theme.field; height: Theme.field
