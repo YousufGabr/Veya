@@ -256,25 +256,29 @@ function makeLikeId(boardId: string, userId: string): string {
   return `${boardId}_${userId}`;
 }
 
-// Cached MongoClient per Worker isolate
-let cachedClient: MongoClient | null = null;
-let cachedUri = "";
+export interface MongoConnection {
+  client: MongoClient;
+  db: Db;
+}
 
-export async function getMongoDb(env: Env): Promise<Db> {
+export async function connectMongo(env: Env): Promise<MongoConnection> {
   const uri = env.MONGODB_URI?.trim();
   const dbName = env.MONGODB_DB?.trim() || "whiteboard";
   if (!uri) {
     throw new HttpError(500, "server_error", "MONGODB_URI is not configured");
   }
-  if (!cachedClient || cachedUri !== uri) {
-    cachedClient = new MongoClient(uri, {
-      maxPoolSize: 5,
-      serverSelectionTimeoutMS: 5000,
-    });
-    cachedUri = uri;
-    await cachedClient.connect();
+  const client = new MongoClient(uri, {
+    maxPoolSize: 2,
+    minPoolSize: 0,
+    serverSelectionTimeoutMS: 8000,
+  });
+  try {
+    await client.connect();
+  } catch (err) {
+    await client.close().catch(() => {});
+    throw err;
   }
-  return cachedClient.db(dbName);
+  return { client, db: client.db(dbName) };
 }
 
 export class MongoRepo implements CloudRepo {

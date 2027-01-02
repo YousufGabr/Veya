@@ -103,6 +103,7 @@ public:
     WB_SETTING(ThicknessPolicy, thicknessPolicy, ThicknessPolicy)  // default HandwritingOnly
     WB_SETTING(EraseMode, eraseMode, EraseMode)                    // default Normal
     WB_SETTING(float, eraserSizePx, EraserSizePx)                  // default 24 (diameter), 4 to 200
+    WB_SETTING(bool, adaptiveEraser, AdaptiveEraser)               // default true
     WB_SETTING(TabletInput, tabletInput, TabletInput)              // default Automatic
     WB_SETTING(PenAction, penButton1, PenButton1)                  // default Select
     WB_SETTING(PenAction, penButton2, PenButton2)                  // default Select

@@ -16,6 +16,7 @@ class SettingsController final : public QObject {
     Q_PROPERTY(bool startupAnimation READ startupAnimation WRITE setStartupAnimation NOTIFY changed)
     Q_PROPERTY(int eraseMode READ eraseMode WRITE setEraseMode NOTIFY changed)
     Q_PROPERTY(double eraserSize READ eraserSize WRITE setEraserSize NOTIFY changed)
+    Q_PROPERTY(bool adaptiveEraser READ adaptiveEraser WRITE setAdaptiveEraser NOTIFY changed)
     Q_PROPERTY(int tabletInput READ tabletInput WRITE setTabletInput NOTIFY changed)
     Q_PROPERTY(int penButton1 READ penButton1 WRITE setPenButton1 NOTIFY changed)
     Q_PROPERTY(int penButton2 READ penButton2 WRITE setPenButton2 NOTIFY changed)
@@ -45,6 +46,8 @@ public:
     void setEraseMode(int v) { m_s.setEraseMode(EraseMode(v)); }
     double eraserSize() const { return m_s.eraserSizePx(); }
     void setEraserSize(double v) { m_s.setEraserSizePx(float(v)); }
+    bool adaptiveEraser() const { return m_s.adaptiveEraser(); }
+    void setAdaptiveEraser(bool v) { m_s.setAdaptiveEraser(v); }
     int tabletInput() const { return int(m_s.tabletInput()); }
     void setTabletInput(int v) { m_s.setTabletInput(TabletInput(v)); }
     int penButton1() const { return int(m_s.penButton1()); }

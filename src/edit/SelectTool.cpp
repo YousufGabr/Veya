@@ -59,6 +59,7 @@ private:
         return shapes[int(std::lround(a / 45)) % 4];
     }
     static bool lasso(const ToolContext& c) { return c.options.value(QStringLiteral("lasso")).toBool(); }
+    static bool isPicture(ObjectType t) { return t == ObjectType::Image || t == ObjectType::PdfPage; }
     void hover(const PointerEvent& e, ToolContext& c) {
         const auto& f = m_actions.frame();
         const auto h = f ? handleAt(*f, c.canvas, e.screen) : std::nullopt;
@@ -105,9 +106,14 @@ private:
             m_mode = Mode::Marquee;
             m_click = hit ? Click::Only : Click::Clear;
         } else if (hit) {
-            m_mode = Mode::Move;
-            if (m_before.contains(hit->id)) m_click = ctrl ? Click::Remove : Click::Only;
-            else c.selection.set(ctrl ? QSet<ObjectId>(m_before) << hit->id : QSet<ObjectId>{hit->id});
+            if (m_before.contains(hit->id)) {
+                m_mode = Mode::Move;
+                m_click = ctrl ? Click::Remove : Click::Only;
+            } else {
+                c.selection.set(ctrl ? QSet<ObjectId>(m_before) << hit->id : QSet<ObjectId>{hit->id});
+                // Pictures and PDF pages only select on the first click; a second click/drag moves them.
+                m_mode = isPicture(hit->type()) ? Mode::Ignore : Mode::Move;
+            }
         } else if (!ctrl && m_actions.frame() && contains(*m_actions.frame(), e.board)) {
             m_mode = Mode::Move;       // thin lines would be hard to grab otherwise
             m_click = Click::Clear;
@@ -241,6 +247,7 @@ private:
             c.selection.set(ids);
             return;
         }
+        if (mode == Mode::Ignore) { stop(c); return; }
         QVector<Change> changes;
         changes.reserve(m_objects.size());
         const auto change = [&](const ObjectPtr& from, const ObjectPtr& to) { if (from != to) changes << Change{from, to}; };

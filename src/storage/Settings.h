@@ -34,6 +34,7 @@ public:
     WB_VALUE(bool, exportPattern, ExportPattern, false)
     WB_VALUE(ThicknessPolicy, thicknessPolicy, ThicknessPolicy, wb::ThicknessPolicy::HandwritingOnly)
     WB_VALUE(EraseMode, eraseMode, EraseMode, wb::EraseMode::Normal)
+    WB_VALUE(bool, adaptiveEraser, AdaptiveEraser, true)
     WB_VALUE(TabletInput, tabletInput, TabletInput, wb::TabletInput::Automatic)
     WB_VALUE(PenAction, penButton1, PenButton1, PenAction::Select)
     WB_VALUE(PenAction, penButton2, PenButton2, PenAction::Select)

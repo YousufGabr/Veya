@@ -220,6 +220,25 @@ Panel {
                     }
                 }
             }
+            Item {
+                width: 280
+                height: Math.max(adaptiveLabel.implicitHeight, adaptiveSwitch.implicitHeight)
+                Column {
+                    id: adaptiveLabel
+                    anchors { left: parent.left; right: adaptiveSwitch.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                    spacing: 2
+                    WLabel { width: parent.width; text: qsTr("Adaptive size") }
+                    WLabel { width: parent.width; subtle: true; text: qsTr("Grows when erasing quickly.") }
+                }
+                WSwitch {
+                    id: adaptiveSwitch
+                    objectName: "adaptiveEraser"
+                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                    name: qsTr("Adaptive eraser size")
+                    checked: Prefs.adaptiveEraser
+                    onToggled: { Prefs.adaptiveEraser = checked; checked = Qt.binding(() => Prefs.adaptiveEraser) }
+                }
+            }
         }
     }
     WPopup {

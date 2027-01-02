@@ -390,6 +390,51 @@ private slots:
         b.drag(*t, {{10, 230}, {260, 180}}, {});
         QVERIFY(b.selection.isEmpty());
     }
+    void picturesMoveOnSecondClickOnly() {
+        AssetMap a;
+        EditBoard b({}, a);
+        const auto img = b.add(wbtest::image({0, 0}, a, {120, 80}));
+        const auto pdf = b.add(wbtest::pdfPage({450, 0}, a));
+        const auto noteObj = b.add(wbtest::note({-300, 0}, QStringLiteral("n")));
+        b.doc().load(b.doc().snapshot());
+        const auto t = b.services.newTool(ToolId::Select);
+
+        for (const auto& pic : {img, pdf}) {
+            const QPointF start = pic->origin;
+            b.selection.clear();
+            // First drag selects without moving.
+            b.drag(*t, {start, start + QPointF(40, 20), start + QPointF(90, 50)});
+            QCOMPARE(b.selection.ids(), QSet<ObjectId>{pic->id});
+            QCOMPARE(b.doc().object(pic->id)->origin, start);
+            QVERIFY(!b.doc().canUndo());
+            QVERIFY(b.spy.clean());
+            // Second drag (already selected) moves it in one undo step.
+            b.drag(*t, {start, start + QPointF(30, 15), start + QPointF(60, 40)});
+            QCOMPARE(b.doc().object(pic->id)->origin, start + QPointF(60, 40));
+            QVERIFY(b.doc().canUndo());
+            b.doc().undo();
+            QCOMPARE(b.doc().object(pic->id)->origin, start);
+            QVERIFY(!b.doc().canUndo());
+        }
+
+        // Ctrl+drag on unselected picture adds it to selection without moving either object.
+        b.selection.set({noteObj->id});
+        b.drag(*t, {img->origin, img->origin + QPointF(50, 30)}, Qt::ControlModifier);
+        QCOMPARE(b.selection.ids(), (QSet<ObjectId>{noteObj->id, img->id}));
+        QCOMPARE(b.doc().object(noteObj->id)->origin, noteObj->origin);
+        QCOMPARE(b.doc().object(img->id)->origin, img->origin);
+        QVERIFY(!b.doc().canUndo());
+        // Next drag moves both together.
+        b.drag(*t, {img->origin, img->origin + QPointF(40, 25)});
+        QCOMPARE(b.doc().object(noteObj->id)->origin, noteObj->origin + QPointF(40, 25));
+        QCOMPARE(b.doc().object(img->id)->origin, img->origin + QPointF(40, 25));
+        b.doc().undo();
+
+        // Non-picture objects (e.g. sticky note) still move on first drag.
+        b.selection.clear();
+        b.drag(*t, {noteObj->origin, noteObj->origin + QPointF(30, 20)});
+        QCOMPARE(b.doc().object(noteObj->id)->origin, noteObj->origin + QPointF(30, 20));
+    }
     void doubleClickEditsText() {
         EditBoard b;
         FakeEditing editing;

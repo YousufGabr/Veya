@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { MongoClient } from "mongodb";
 import {
   ClerkTokenVerifier,
   extractBearerToken,
@@ -8,7 +9,7 @@ import {
 } from "./auth";
 import { LiveRoom } from "./collab/LiveRoom";
 import { UserRooms } from "./collab/UserRooms";
-import { getMongoDb, MongoRepo, type CloudRepo } from "./db";
+import { connectMongo, MongoRepo, type CloudRepo } from "./db";
 import { API_VERSION, getLimits, HttpError, type Env } from "./env";
 import { SlidingWindowRateLimiter, type RateLimiter } from "./rateLimit";
 import { accountRoutes } from "./routes/account";
@@ -33,18 +34,12 @@ export interface AppDependencies {
 const defaultVerifier = new ClerkTokenVerifier();
 const defaultRateLimiter = new SlidingWindowRateLimiter();
 
-async function defaultGetRepo(env: Env): Promise<CloudRepo> {
-  const db = await getMongoDb(env);
-  return new MongoRepo(db);
-}
-
 function defaultGetStore(env: Env): ObjectStore {
   return new S3ObjectStore(env);
 }
 
 export function createApp(deps: AppDependencies = {}) {
   const verifier = deps.verifier ?? defaultVerifier;
-  const getRepo = deps.getRepo ?? defaultGetRepo;
   const getStore = deps.getStore ?? defaultGetStore;
   const rateLimiter = deps.rateLimiter ?? defaultRateLimiter;
   const fetchUserInfo = deps.fetchUserInfo ?? fetchClerkUserInfo;
@@ -76,22 +71,53 @@ export function createApp(deps: AppDependencies = {}) {
     const limits = getLimits(c.env);
     const isLiveRoute = c.req.path === "/v1/live" || c.req.path.startsWith("/v1/live/");
 
+    let repoPromise: Promise<CloudRepo> | null = null;
+    const mongo: { client: MongoClient | null } = { client: null };
+    const getRequestRepo = (): Promise<CloudRepo> => {
+      if (!repoPromise) {
+        repoPromise = deps.getRepo
+          ? deps.getRepo(c.env)
+          : connectMongo(c.env).then(({ client, db }) => {
+              mongo.client = client;
+              return new MongoRepo(db);
+            });
+      }
+      return repoPromise;
+    };
+
     c.set("auth", auth);
     c.set("accessToken", token);
-    c.set("getRepo", () => getRepo(c.env));
+    c.set("getRepo", getRequestRepo);
     c.set("fetchUserInfo", fetchUserInfo);
     c.set("limits", limits);
     c.set("rateLimiter", rateLimiter);
 
-    if (!isLiveRoute) {
-      const [repo, store] = await Promise.all([
-        getRepo(c.env),
-        Promise.resolve().then(() => getStore(c.env)),
-      ]);
-      c.set("repo", repo);
-      c.set("store", store);
+    try {
+      if (!isLiveRoute) {
+        const [repo, store] = await Promise.all([
+          getRequestRepo(),
+          Promise.resolve().then(() => getStore(c.env)),
+        ]);
+        c.set("repo", repo);
+        c.set("store", store);
+      }
+      await next();
+    } finally {
+      if (mongo.client) {
+        const closing = mongo.client.close().catch(() => {});
+        let ctx: { waitUntil?: (promise: Promise<unknown>) => void } | undefined;
+        try {
+          ctx = c.executionCtx;
+        } catch {
+          ctx = undefined;
+        }
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(closing);
+        } else {
+          await closing;
+        }
+      }
     }
-    return next();
   });
 
   // Mount routes
